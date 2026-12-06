@@ -1474,6 +1474,12 @@ body { background: radial-gradient(ellipse at 78% 7%, rgba(217,154,98,.095), tra
   .group-join-btn { max-width: none; }
   .state-box { padding: 28px 22px; }
   .category-bar { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .footer-inner { align-items: flex-start; }
-  .footer-btn { width: 100%; }
+  .site-footer { padding: 24px 0 calc(28px + env(safe-area-inset-bottom, 0px)); }
+  .footer-inner { flex-direction: column; align-items: stretch; gap: 16px; }
+  .footer-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .footer-btn { width: 100%; min-width: 0; padding: 0 12px; font-size: .8rem; white-space: nowrap; }
+  .toast { left: 19px; right: 19px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); justify-content: center; }
+}
+@media (max-width: 360px) {
+  .footer-actions { grid-template-columns: 1fr; }
 }
