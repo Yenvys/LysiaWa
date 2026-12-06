@@ -139,7 +139,10 @@ async function fetchStatus() {
       els.botNameLabel.textContent = data.name;
       els.loaderTitle.textContent = data.name;
       els.brandInitial.textContent = data.name.slice(0, 1).toUpperCase();
-      els.pageTitle.textContent = `Ruang obrolan yang terhubung dengan ${data.name}.`;
+      els.pageTitle.textContent = "Ruang obrolan yang terhubung dengan ";
+      const emEl = document.createElement("em");
+      emEl.textContent = `${data.name}.`;
+      els.pageTitle.appendChild(emEl);
       document.title = `${data.name} · Direktori Grup WhatsApp`;
     }
 
@@ -504,6 +507,8 @@ function renderCommands() {
     copyBtn.textContent = fullCmd;
     copyBtn.setAttribute("aria-label", `Salin perintah ${fullCmd}`);
     copyBtn.addEventListener("click", async () => {
+      copyBtn.classList.add("is-copied");
+      setTimeout(() => copyBtn.classList.remove("is-copied"), 900);
       try {
         await navigator.clipboard.writeText(fullCmd);
         showToast(`Perintah ${fullCmd} disalin`);
