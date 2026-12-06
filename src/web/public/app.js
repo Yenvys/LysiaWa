@@ -162,28 +162,28 @@ async function fetchStatus() {
     }
 
     if (typeof data.commandCount === "number") {
-      els.ledgerCommands.textContent = `${data.commandCount} perintah`;
+      els.ledgerCommands.textContent = `${data.commandCount} aktif`;
     }
 
     els.statusDot.classList.remove("is-online", "is-offline", "is-loading");
     if (data.online) {
       els.statusDot.classList.add("is-online");
       els.statusText.textContent = "Terhubung";
-      els.ledgerState.textContent = "Aktif di WhatsApp";
+      els.ledgerState.textContent = "Aktif";
     } else if (data.reconnecting) {
       els.statusDot.classList.add("is-loading");
       els.statusText.textContent = "Menyambung ulang";
-      els.ledgerState.textContent = "Menyambung ulang";
+      els.ledgerState.textContent = "Menyambung";
     } else {
       els.statusDot.classList.add("is-offline");
       els.statusText.textContent = "Terputus";
-      els.ledgerState.textContent = "Belum terhubung";
+      els.ledgerState.textContent = "Terputus";
     }
   } catch {
     els.statusDot.classList.remove("is-online", "is-loading");
     els.statusDot.classList.add("is-offline");
     els.statusText.textContent = "Tidak terjangkau";
-    els.ledgerState.textContent = "Server tidak merespons";
+    els.ledgerState.textContent = "Offline";
   }
 }
 
