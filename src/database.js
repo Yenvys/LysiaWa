@@ -86,6 +86,9 @@ try {
 try {
   db.exec(`ALTER TABLE group_settings ADD COLUMN antilinkall INTEGER DEFAULT 0`);
 } catch {}
+try {
+  db.exec(`ALTER TABLE group_settings ADD COLUMN web_public INTEGER DEFAULT 0`);
+} catch {}
 
 // Pre-compiled statements for high-throughput performance
 const stmts = {
@@ -106,6 +109,7 @@ const stmts = {
   updateGroupName: db.prepare("UPDATE group_settings SET name = ? WHERE jid = ?"),
   getWlGroups: db.prepare("SELECT jid, name FROM group_settings WHERE is_whitelist = 1"),
   getAcGroups: db.prepare("SELECT jid, name FROM group_settings WHERE auto_close = 1"),
+  getWebGroups: db.prepare("SELECT jid, name FROM group_settings WHERE web_public = 1"),
   getUserWl: db.prepare("SELECT is_whitelist FROM contacts WHERE jid = ?"),
   updateUserWlOnly: db.prepare("UPDATE contacts SET is_whitelist = ? WHERE jid = ?"),
   insertUserWl: db.prepare("INSERT INTO contacts (jid, pushname, is_whitelist) VALUES (?, ?, ?)"),
@@ -157,6 +161,7 @@ const GROUP_FIELDS = {
   antilinkall: "antilinkall",
   antidelete: "antidelete",
   autoclose: "auto_close",
+  webpublic: "web_public",
 };
 for (const [key, col] of Object.entries(GROUP_FIELDS)) {
   updateGroupFieldStmts[key] = db.prepare(`UPDATE group_settings SET ${col} = ? WHERE jid = ?`);
@@ -218,6 +223,7 @@ export function getGroupSettings(jid) {
     antilinkall: row.antilinkall === 1,
     antidelete: row.antidelete === 1,
     autoClose: row.auto_close === 1,
+    webPublic: row.web_public === 1,
     welcomeText: row.welcome_text,
     goodbyeText: row.goodbye_text,
     name: row.name,
@@ -226,6 +232,10 @@ export function getGroupSettings(jid) {
 
 export function updateGroupSettings(jid, field, value) {
   updateGroupFieldStmts[field]?.run(value, jid);
+}
+
+export function getWebPublicGroups() {
+  return stmts.getWebGroups.all();
 }
 
 export function saveMetadata(jid, name, desc, participants = []) {

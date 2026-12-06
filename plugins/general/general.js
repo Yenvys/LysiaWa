@@ -104,7 +104,7 @@ const menu = {
     const userDisplay = m.pushName && m.pushName !== "Unknown" ? `*${m.pushName.trim()}*` : "there";
     const menuCmd = prefix ? `${prefix}menu` : "menu";
 
-    let menuText = `*♯ Cevl Menu*\n> Hii ${userDisplay} 👋 ${getGreeting()}, I'm *Cevl*.\n\n*♯ Information*\n> Mode : ${handler.mode.toUpperCase()}\n> Prefix : | ${displayPrefix} |\n> Total : ${unique.length} Commands\n> Runtime : ${formatUptime(process.uptime())}\n\n_Ketik ${menuCmd} <kategori> untuk filter, atau baca selengkapnya ↓_\n${readMore}\n`;
+    let menuText = `*♯ Lysia Menu*\n> Hii ${userDisplay} 👋 ${getGreeting()}, I'm *Lysia*.\n\n*♯ Information*\n> Mode : ${handler.mode.toUpperCase()}\n> Prefix : | ${displayPrefix} |\n> Total : ${unique.length} Commands\n> Runtime : ${formatUptime(process.uptime())}\n\n_Ketik ${menuCmd} <kategori> untuk filter, atau baca selengkapnya ↓_\n${readMore}\n`;
     for (const cat of Object.keys(catMap).sort()) {
       menuText += `\n*♯ ${menuCmd} ${cat.toLowerCase()}*\n`;
       const sorted = catMap[cat].sort((a, b) => (Array.isArray(a.cmd) ? a.cmd[0] : a.cmd).localeCompare(Array.isArray(b.cmd) ? b.cmd[0] : b.cmd));

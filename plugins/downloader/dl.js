@@ -149,7 +149,7 @@ async function sendInteractiveMedia(sock, chatId, result, sender, prefix = ".") 
         footer: { text: "Pilih opsi unduhan melalui menu di bawah ini" },
         contextInfo: {
           mentionedJid: [sender],
-          forwardedNewsletterMessageInfo: { newsletterJid: NEWSLETTER_JID, serverMessageId: 142, newsletterName: "Cevl" },
+          forwardedNewsletterMessageInfo: { newsletterJid: NEWSLETTER_JID, serverMessageId: 142, newsletterName: "Lysia" },
         },
         nativeFlowMessage: { buttons },
       },
@@ -171,7 +171,7 @@ async function sendInteractiveMedia(sock, chatId, result, sender, prefix = ".") 
 async function sendMediaBuffer(sock, chatId, buffer, type, title, author, quoted) {
   const caption = `*${title}*\n${author ? `_Oleh: ${author}_` : ""}`;
   const contextInfo = {
-    forwardedNewsletterMessageInfo: { newsletterJid: NEWSLETTER_JID, serverMessageId: 142, newsletterName: "Cevl" },
+    forwardedNewsletterMessageInfo: { newsletterJid: NEWSLETTER_JID, serverMessageId: 142, newsletterName: "Lysia" },
   };
 
   const isLarge = buffer.length > 60 * 1024 * 1024;

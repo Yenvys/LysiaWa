@@ -56,7 +56,7 @@ async function handleAppleDownload(m, sock, query, num) {
           forwardedNewsletterMessageInfo: {
             newsletterJid: "120363401731165846@newsletter",
             serverMessageId: 142,
-            newsletterName: "Cevl",
+            newsletterName: "Lysia",
           },
         },
       },
@@ -151,13 +151,13 @@ const song = {
           body: {
             text: `📌 *Select a song to download:*\n${results.slice(0, 5).map((s, i) => `> ${i + 1}. *${s.title}* - ${s.artist}`).join("\n")}`,
           },
-          footer: { text: "_Cevl_" },
+          footer: { text: "_Lysia_" },
           contextInfo: {
             mentionedJid: [m.sender],
             forwardedNewsletterMessageInfo: {
               newsletterJid: "120363401731165846@newsletter",
               serverMessageId: 142,
-              newsletterName: "Cevl",
+              newsletterName: "Lysia",
             },
           },
           nativeFlowMessage: { buttons },

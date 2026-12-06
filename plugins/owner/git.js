@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import util from "node:util";
 import { res } from "../../src/response.js";
+import { config } from "../../src/config.js";
 import DATA_PATHS from "../../src/paths.js";
 
 const execFileAsync = util.promisify(execFile);
@@ -73,13 +74,17 @@ async function getCurrentBranch() {
 }
 
 async function ensureGitIdentity() {
+  const targetName = process.env.GIT_USER_NAME || config.ownerName || "Yenvys";
+  const targetEmail = process.env.GIT_USER_EMAIL || "Yenvys@users.noreply.github.com";
+
   const name = await runGit(["config", "user.name"]).then((r) => r.stdout.trim()).catch(() => "");
   const email = await runGit(["config", "user.email"]).then((r) => r.stdout.trim()).catch(() => "");
-  if (!name) {
-    await runGit(["config", "user.name", process.env.GIT_USER_NAME || "Cevl Bot"]);
+
+  if (!name || /^(?:cevl|lysia)\s*bot$/i.test(name)) {
+    await runGit(["config", "user.name", targetName]);
   }
-  if (!email) {
-    await runGit(["config", "user.email", process.env.GIT_USER_EMAIL || "cevl-bot@users.noreply.github.com"]);
+  if (!email || /^(?:cevl|lysia)-bot@/i.test(email)) {
+    await runGit(["config", "user.email", targetEmail]);
   }
 }
 

@@ -118,10 +118,10 @@ export function classifySticker(webpBuffer, msgObj = {}) {
  */
 export async function sendCustomStickerPack(sock, jid, stickerBuffers, options = {}) {
   const {
-    name = "Cevl Pack",
+    name = "Lysia Pack",
     publisher = "Yenvys",
     quoted = null,
-    packId = `cevl-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+    packId = `lysia-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
   } = options;
 
   if (!Array.isArray(stickerBuffers) || stickerBuffers.length === 0) {
@@ -216,7 +216,7 @@ export async function sendCustomStickerPack(sock, jid, stickerBuffers, options =
     // 6. Buat struktur proto.Message.StickerPackMessage
     const stickerPackMsg = {
       name: String(name || "Sticker Pack"),
-      publisher: String(publisher || "Cevl"),
+      publisher: String(publisher || "Lysia"),
       stickerPackId: packId,
       packDescription: String(name || "Sticker Pack"),
       stickerPackOrigin: proto.Message.StickerPackMessage.StickerPackOrigin.USER_CREATED,
@@ -245,7 +245,7 @@ export async function sendCustomStickerPack(sock, jid, stickerBuffers, options =
     }
 
     // 7. Kirim dengan sock.relayMessage sebagai SATU PESAN UTUH (Sticker Pack Card)
-    const msgId = (sock.generateMessageTag ? sock.generateMessageTag() : `cevl_${Date.now()}`);
+    const msgId = (sock.generateMessageTag ? sock.generateMessageTag() : `lysia_${Date.now()}`);
     await sock.relayMessage(
       jid,
       { stickerPackMessage: stickerPackMsg },

@@ -10,7 +10,7 @@ const NEWSLETTER_CONTEXT = {
   forwardedNewsletterMessageInfo: {
     newsletterJid: "120363401731165846@newsletter",
     serverMessageId: 142,
-    newsletterName: "Cevl",
+    newsletterName: "Lysia",
   },
 };
 

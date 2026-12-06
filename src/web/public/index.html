@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lysia · Direktori Grup WhatsApp</title>
+    <meta
+      name="description"
+      content="Ruang obrolan WhatsApp resmi dan daftar perintah publik yang tersedia pada bot Lysia."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#mainContent">Langsung ke konten utama</a>
+
+    <div class="intro-loader" id="introLoader" role="status" aria-live="polite">
+      <div class="loader-inner">
+        <span class="loader-mark" aria-hidden="true">L</span>
+        <span class="loader-title" id="loaderTitle">Lysia</span>
+        <div class="loader-track" aria-hidden="true">
+          <span class="loader-bar" id="introBar"></span>
+        </div>
+        <span class="loader-caption" id="introCaption">Menyiapkan ruang direktori...</span>
+      </div>
+    </div>
+
+    <main id="mainContent" class="container">
+      <section class="hero" id="top" aria-labelledby="pageTitle">
+        <div class="hero-main reveal-block" style="--delay: 0ms">
+          <div class="identity-row">
+            <div class="identity-brand">
+              <span class="brand-mark" id="brandInitial" aria-hidden="true">L</span>
+              <span class="brand-name" id="botNameLabel">Lysia</span>
+            </div>
+            <div class="live-status" id="liveStatusBadge" aria-live="polite">
+              <span class="status-dot is-loading" id="statusDot" aria-hidden="true"></span>
+              <span id="statusText">Memeriksa koneksi</span>
+            </div>
+          </div>
+
+          <div class="hero-copy">
+            <p class="hero-eyebrow">LYSIA COMMUNITY DIRECTORY</p>
+            <h1 id="pageTitle">Temukan ruang obrolan yang <em>tepat</em> bersama Lysia.</h1>
+            <p class="hero-lead">
+              Masuk ke grup WhatsApp utama untuk mencoba berbagai perintah Lysia bersama anggota lain, atau jelajahi
+              daftar fitur yang aktif sebelum bergabung.
+            </p>
+          </div>
+
+          <div class="hero-actions">
+            <a
+              class="btn btn-primary"
+              id="heroJoinBtn"
+              href="https://chat.whatsapp.com/KA3wfAjeOz2Jo7dXZJbn0f"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Gabung Grup Utama
+            </a>
+            <button type="button" class="btn btn-secondary" id="openInviteBtn">
+              Undang ke Grup
+            </button>
+          </div>
+        </div>
+
+        <aside class="status-ledger reveal-block" style="--delay: 80ms" aria-label="Ringkasan statistik grup dan bot">
+          <div class="ledger-head">
+            <p class="ledger-heading">Statistik Grup</p>
+            <span class="ledger-mode" id="ledgerMode">MODE</span>
+          </div>
+
+          <div class="ledger-grid">
+            <div class="ledger-tile">
+              <span class="ledger-label">Nama grup</span>
+              <span class="ledger-value" id="ledgerGroupName">Memuat...</span>
+            </div>
+            <div class="ledger-tile">
+              <span class="ledger-label">Total anggota</span>
+              <span class="ledger-value" id="ledgerGroupMembers">Memuat...</span>
+            </div>
+            <div class="ledger-tile">
+              <span class="ledger-label">Status WhatsApp</span>
+              <span class="ledger-value" id="ledgerState">Memuat...</span>
+            </div>
+            <div class="ledger-tile">
+              <span class="ledger-label">Waktu aktif</span>
+              <span class="ledger-value" id="ledgerUptime">Memuat...</span>
+            </div>
+          </div>
+
+          <p class="ledger-foot">
+            Awalan <code id="ledgerPrefix">.</code> · <span id="ledgerCommands">Memuat...</span> · Ketik
+            <code id="ledgerMenuHint">.menu</code> di grup.
+          </p>
+        </aside>
+      </section>
+
+      <section class="workspace reveal-block" style="--delay: 160ms" aria-label="Direktori grup dan perintah">
+        <div class="workspace-intro">
+          <div>
+            <p class="section-eyebrow">JELAJAHI LYSIA</p>
+            <h2>Temukan komunitas dan fitur.</h2>
+          </div>
+          <p class="workspace-description">Pilih ruang obrolan untuk bergabung, atau cari perintah yang ingin kamu gunakan.</p>
+        </div>
+        <div class="toolbar">
+          <div class="tablist-wrap" role="tablist" aria-label="Pilih tampilan" data-active="groups">
+            <span class="tab-glider" id="tabGlider" aria-hidden="true"></span>
+            <button
+              type="button"
+              role="tab"
+              id="tabGroups"
+              class="tab-btn is-active"
+              aria-selected="true"
+              aria-controls="panelGroups"
+              tabindex="0"
+            >
+              <span>Grup Publik</span>
+              <span class="tab-count" id="groupCountPill" hidden>0</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tabCommands"
+              class="tab-btn"
+              aria-selected="false"
+              aria-controls="panelCommands"
+              tabindex="-1"
+            >
+              <span>Daftar Perintah</span>
+              <span class="tab-count" id="commandCountPill" hidden>0</span>
+            </button>
+          </div>
+
+          <div class="search-controls">
+            <div class="search-field">
+              <label class="sr-only" for="searchInput" id="searchLabel">Cari nama atau deskripsi grup</label>
+              <svg class="search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="8.75" cy="8.75" r="5.75" stroke="currentColor" stroke-width="1.6" />
+                <path d="M13.2 13.2L17 17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+              <input
+                type="search"
+                id="searchInput"
+                class="search-input"
+                placeholder="Cari nama atau topik grup..."
+                autocomplete="off"
+              />
+              <button type="button" class="clear-search-btn" id="clearSearchBtn" hidden aria-label="Hapus kata kunci">
+                Hapus
+              </button>
+            </div>
+
+            <button type="button" class="btn btn-ghost toolbar-btn" id="refreshBtn" aria-label="Muat ulang data dari bot">
+              Segarkan
+            </button>
+          </div>
+        </div>
+
+        <div
+          id="panelGroups"
+          class="view-panel"
+          role="tabpanel"
+          aria-labelledby="tabGroups"
+        >
+          <div id="groupsStateBox" class="state-box" aria-live="polite">
+            <p class="state-title">Memuat daftar grup publik...</p>
+            <p class="state-desc">Mengambil informasi grup dan tautan undangan terbaru.</p>
+          </div>
+
+          <div id="groupsGrid" class="groups-grid" hidden></div>
+        </div>
+
+        <div
+          id="panelCommands"
+          class="view-panel"
+          role="tabpanel"
+          aria-labelledby="tabCommands"
+          hidden
+        >
+          <div class="category-bar" id="categoryBar" role="toolbar" aria-label="Filter kategori perintah" hidden></div>
+
+          <div id="commandsStateBox" class="state-box" aria-live="polite">
+            <p class="state-title">Memuat daftar perintah...</p>
+            <p class="state-desc">Mengambil daftar fitur yang aktif di bot.</p>
+          </div>
+
+          <div id="commandsList" class="commands-list" hidden></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <p class="footer-note">
+          Admin grup yang sudah terhubung dengan Lysia dapat mengaktifkan tampilan grup lewat <code>.webgc on</code>.
+        </p>
+        <div class="footer-actions">
+          <a
+            class="btn btn-ghost footer-btn"
+            href="https://github.com/Yenvys/LysiaWa"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub
+          </a>
+          <button type="button" class="btn btn-ghost footer-btn" id="footerInviteBtn">
+            Ajukan Grup Baru
+          </button>
+        </div>
+      </div>
+    </footer>
+
+    <div class="modal-backdrop" id="inviteModal" hidden aria-hidden="true">
+      <div
+        class="modal-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="inviteModalTitle"
+        aria-describedby="inviteModalDesc"
+      >
+        <div class="modal-header">
+          <div>
+            <h2 id="inviteModalTitle">Undang Lysia ke grup</h2>
+            <p id="inviteModalDesc" class="modal-subtitle">
+              Tautan akan diteruskan ke pemilik bot di WhatsApp untuk ditinjau terlebih dahulu.
+            </p>
+          </div>
+          <button type="button" class="btn btn-ghost modal-close" id="closeInviteBtn" aria-label="Tutup dialog">
+            Tutup
+          </button>
+        </div>
+
+        <form id="inviteForm" novalidate>
+          <div class="field-group">
+            <label for="inviteLink">Tautan undangan grup WhatsApp <span class="req-mark">(wajib)</span></label>
+            <input
+              type="url"
+              id="inviteLink"
+              name="link"
+              required
+              placeholder="https://chat.whatsapp.com/..."
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="field-group">
+            <label for="inviteName">Nama pengirim atau nama komunitas</label>
+            <input
+              type="text"
+              id="inviteName"
+              name="name"
+              maxlength="60"
+              placeholder="Contoh: Komunitas Belajar Web"
+              autocomplete="name"
+            />
+          </div>
+
+          <div class="field-group">
+            <label for="inviteNote">Catatan singkat</label>
+            <textarea
+              id="inviteNote"
+              name="note"
+              rows="3"
+              maxlength="300"
+              placeholder="Tuliskan topik grup dan perkiraan jumlah anggota..."
+            ></textarea>
+          </div>
+
+          <div id="inviteFeedback" class="form-feedback" role="status" aria-live="polite" hidden></div>
+
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" id="cancelInviteBtn">Batal</button>
+            <button type="submit" class="btn btn-primary" id="submitInviteBtn">Kirim Permintaan</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="toast" id="copyToast" role="status" aria-live="polite" hidden></div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

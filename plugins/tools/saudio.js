@@ -267,7 +267,7 @@ async function downloadBuffer(node, info, sock) {
 
 function buildExifPayload(packname, author) {
   const json = {
-    "sticker-pack-id": `cevl-audiosticker-${Date.now()}`,
+    "sticker-pack-id": `lysia-audiosticker-${Date.now()}`,
     "sticker-pack-name": String(packname ?? ""),
     "sticker-pack-publisher": String(author ?? ""),
     emojis: ["🔊"],
@@ -820,7 +820,7 @@ export default {
         ? parsedText.split("|").map((s) => s.trim())
         : [parsedText, ""];
 
-      const packname = customPack || config.botName || "Cevl";
+      const packname = customPack || config.botName || "Lysia";
       const author = customAuth || config.ownerName || "Yenvys";
 
       const visualNode = hasOwnVisual ? m : quoted;

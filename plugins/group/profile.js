@@ -191,7 +191,7 @@ const setnamegcPlugin = {
 
     const input = (query || text || args?.join(" ") || m.query || "").trim();
     if (!input) {
-      return m.reply(res.format(m.prefix, command, "Komunitas Cevl Official", "Ketik nama atau subjek baru untuk grup.", "Ubah Nama / Subjek Grup"));
+      return m.reply(res.format(m.prefix, command, "Komunitas Lysia Official", "Ketik nama atau subjek baru untuk grup.", "Ubah Nama / Subjek Grup"));
     }
     if (input.length > 100) return m.reply(res.warn("Nama grup maksimal 100 karakter!"));
 

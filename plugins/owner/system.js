@@ -145,7 +145,7 @@ const setnamebotPlugin = {
 
     const input = getInputText(m, { query, text, args });
     if (!input) {
-      return m.reply(res.format(m.prefix, command, "Cevl Multi-Device", "Masukkan nama baru untuk bot.", "Ubah Nama Tampilan Bot"));
+      return m.reply(res.format(m.prefix, command, "Lysia Multi-Device", "Masukkan nama baru untuk bot.", "Ubah Nama Tampilan Bot"));
     }
 
     try {

@@ -259,7 +259,7 @@ export async function startSock(sessionId, logger, onSocketReady, _retryCount = 
           }
         }, STABLE_CONNECTION_MS);
 
-        console.log(chalk.greenBright.bold(`\n Yenvy Connected Successfully! \n`));
+        console.log(chalk.greenBright.bold(`\n Lysia Connected Successfully! \n`));
         if (onSocketReady) await onSocketReady(sock, { isReconnect: _retryCount > 0, isOpenEvent: true });
 
         if (!resolvedInitial) {

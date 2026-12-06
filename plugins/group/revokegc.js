@@ -1,4 +1,5 @@
 import { res } from "../../src/response.js";
+import { invalidateWebGroupCache } from "../../src/web/server.js";
 
 const revokegcPlugin = {
   cmd: ["revokegc", "resetlinkgc", "resetlink", "revokelink", "revoke"],
@@ -13,6 +14,7 @@ const revokegcPlugin = {
       const oldCode = await sock.groupInviteCode(m.from).catch(() => null);
       const newCode = await sock.groupRevokeInvite(m.from);
       const code = typeof newCode === "string" ? newCode : await sock.groupInviteCode(m.from);
+      invalidateWebGroupCache();
       return m.reply(`✅ *Berhasil!*\n> *♯ LINK GRUP DIRESET*\n\n> *♯ Link Lama (mati):*\n> https://chat.whatsapp.com/${oldCode || "-"}\n> *♯ Link Baru:*\n> https://chat.whatsapp.com/${code}\n\n_Bagikan tautan baru ini ke anggota. Tautan lama sudah tidak berlaku._`);
     } catch (err) {
       return m.reply(res.error(`Gagal mereset link grup: ${err.message || err}`));

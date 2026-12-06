@@ -13,6 +13,7 @@ import { store, ensureAudioStickerPatched } from "./src/helper.js";
 import { listenAlertSchedule } from "./plugins/class/alert.js";
 import { backupDatabase } from "./src/database.js";
 import { suppressNoisyLogs } from "./src/utils.js";
+import { startWebServer } from "./src/web/server.js";
 
 suppressNoisyLogs();
 
@@ -84,6 +85,7 @@ async function main() {
   });
   await handler.initPlugins();
   await ensureAudioStickerPatched();
+  startWebServer({ handler, getSock: getActiveSock, getHealth: getConnectionHealth, logger: log });
 
   try {
     const onSocketReady = async (sock, { isOpenEvent = true } = {}) => {
@@ -93,7 +95,7 @@ async function main() {
 
     await startSock(sessionId, log, onSocketReady);
 
-    log.success(`Cevl [${sessionId}] siap!`);
+    log.success(`Lysia [${sessionId}] siap!`);
 
     setInterval(async () => {
       try {

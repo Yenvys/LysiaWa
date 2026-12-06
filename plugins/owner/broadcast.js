@@ -155,7 +155,7 @@ const broadcastgcPlugin = {
 
       let success = 0;
       let failed = 0;
-      const botName = config.botName || "Cevl";
+      const botName = config.botName || "Lysia";
       const broadcastCaption = [`*PENGUMUMAN RESMI [ ${botName.toUpperCase()} ]*`, "", rawContent, "", "> Disiarkan langsung oleh Owner Bot"].join("\n");
 
       let mediaBuffer = null;
