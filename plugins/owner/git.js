@@ -73,6 +73,25 @@ async function getCurrentBranch() {
   return stdout.trim() || "main";
 }
 
+function getTargetRepoUrl() {
+  return (process.env.GITHUB_REPO_URL || config.githubRepoUrl || "").trim();
+}
+
+async function ensureOriginRemote(overrideUrl = "") {
+  const targetUrl = (overrideUrl || getTargetRepoUrl()).trim();
+  const currentUrl = await runGit(["remote", "get-url", "origin"]).then((r) => r.stdout.trim()).catch(() => "");
+  if (!targetUrl) return { url: currentUrl, changed: false };
+  if (!currentUrl) {
+    await runGit(["remote", "add", "origin", targetUrl]);
+    return { url: targetUrl, changed: true };
+  }
+  if (currentUrl !== targetUrl) {
+    await runGit(["remote", "set-url", "origin", targetUrl]);
+    return { url: targetUrl, changed: true };
+  }
+  return { url: currentUrl, changed: false };
+}
+
 async function ensureGitIdentity() {
   const targetName = process.env.GIT_USER_NAME || config.ownerName || "Yenvys";
   const targetEmail = process.env.GIT_USER_EMAIL || "Yenvys@users.noreply.github.com";
@@ -139,9 +158,12 @@ export default {
             "push feat: update fitur",
             "pull",
             "discard",
+            "remote",
+            "setremote https://github.com/...",
             "settoken github_pat_...",
           ],
           `• Token GitHub: *${hasToken ? "Tersimpan" : "Belum diset"}*\n` +
+            `• Repo Target: \`${getTargetRepoUrl() || "origin default"}\`\n` +
             "• `commit` & `push` otomatis menjalankan `npm run check` terlebih dahulu sebelum mengirim ke GitHub.",
           "Git & GitHub Manager (Owner Only)"
         )
@@ -200,8 +222,22 @@ export default {
         return m.reply(res.success("Semua perubahan kode yang belum di-commit dibersihkan (`data/` & `.env` tetap aman)."));
       }
 
+      if (sub === "remote" || sub === "setremote") {
+        if (rest) {
+          if (!/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+/i.test(rest)) {
+            return m.reply(res.warn("Format URL tidak valid. Contoh: `https://github.com/Yenvys/LysiaWa.git`"));
+          }
+          await ensureOriginRemote(rest);
+          await m.react("✅");
+          return m.reply(res.success(`Remote \`origin\` diubah ke:\n\`${rest}\``));
+        }
+        const current = await runGit(["remote", "get-url", "origin"]).then((r) => r.stdout.trim()).catch(() => "-");
+        return m.reply(`*GIT REMOTE*\n> *origin aktif:* \`${current}\`\n> *Target config:* \`${getTargetRepoUrl() || "-"}\``);
+      }
+
       if (sub === "pull") {
         await m.react("⏳");
+        await ensureOriginRemote();
         const branch = await getCurrentBranch();
         const { stdout, stderr } = await runGit(["pull", "origin", branch]);
         const output = (stdout || stderr || "").trim();
@@ -249,7 +285,7 @@ export default {
           }
         }
 
-        const remoteUrl = await runGit(["remote", "get-url", "origin"]).then((r) => r.stdout.trim()).catch(() => "");
+        const { url: remoteUrl } = await ensureOriginRemote();
         const token = readGithubToken();
         const extraConfigs = [];
         if (token && /^https:\/\/github\.com\//i.test(remoteUrl)) {
