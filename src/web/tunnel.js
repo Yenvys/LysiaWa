@@ -130,20 +130,25 @@ export async function startCloudflareTunnel({ logger } = {}) {
       if (activeProc === child) activeProc = null;
       if (stopRequested) return;
       logger?.warn?.("CF_TUNNEL", `Tunnel berhenti (code=${code}), menyambung ulang dalam 10s...`);
-      setTimeout(launch, 10000);
+      const timer = setTimeout(launch, 10000);
+      timer.unref?.();
     });
   };
 
   const cleanup = () => {
     stopRequested = true;
     try {
-      activeProc?.kill();
+      activeProc?.kill("SIGKILL");
     } catch {}
   };
+  const onSignal = () => {
+    cleanup();
+    process.exit(0);
+  };
   process.once("exit", cleanup);
-  process.once("SIGINT", cleanup);
-  process.once("SIGTERM", cleanup);
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
 
   launch();
-  return () => cleanup();
+  return cleanup;
 }
