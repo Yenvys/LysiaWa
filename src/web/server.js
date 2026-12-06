@@ -50,7 +50,7 @@ function getDefaultGroupConfig() {
   return {
     code,
     inviteUrl: `https://chat.whatsapp.com/${code}`,
-    fallbackName: process.env.WEB_DEFAULT_GROUP_NAME || `Grup Utama ${config.botName || "Lysia"}`,
+    fallbackName: process.env.WEB_DEFAULT_GROUP_NAME || "Beyond the noise, Elysium",
     fallbackDesc:
       process.env.WEB_DEFAULT_GROUP_DESC ||
       `Ruang obrolan resmi untuk menggunakan fitur bot ${config.botName || "Lysia"} dan berdiskusi bersama anggota lain.`,
