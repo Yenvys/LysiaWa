@@ -32,18 +32,18 @@
 
     <main id="mainContent" class="container">
       <section class="hero" id="top" aria-labelledby="pageTitle">
-        <div class="hero-main reveal-block" style="--delay: 0ms">
-          <div class="identity-row">
-            <div class="identity-brand">
-              <span class="brand-mark" id="brandInitial" aria-hidden="true">L</span>
-              <span class="brand-name" id="botNameLabel">Lysia</span>
-            </div>
-            <div class="live-status" id="liveStatusBadge" aria-live="polite">
-              <span class="status-dot is-loading" id="statusDot" aria-hidden="true"></span>
-              <span id="statusText">Memeriksa koneksi</span>
-            </div>
+        <div class="identity-row reveal-block" style="--delay: 0ms">
+          <div class="identity-brand">
+            <span class="brand-mark" id="brandInitial" aria-hidden="true">L</span>
+            <span class="brand-name" id="botNameLabel">Lysia</span>
           </div>
+          <div class="live-status" id="liveStatusBadge" aria-live="polite">
+            <span class="status-dot is-loading" id="statusDot" aria-hidden="true"></span>
+            <span id="statusText">Memeriksa koneksi</span>
+          </div>
+        </div>
 
+        <div class="hero-main reveal-block" style="--delay: 40ms">
           <div class="hero-copy">
             <p class="hero-eyebrow">LYSIA COMMUNITY DIRECTORY</p>
             <h1 id="pageTitle">Temukan ruang obrolan yang <em>tepat</em> bersama Lysia.</h1>
@@ -201,9 +201,14 @@
 
     <footer class="site-footer">
       <div class="container footer-inner">
-        <p class="footer-note">
-          Admin grup yang sudah terhubung dengan Lysia dapat mengaktifkan tampilan grup lewat <code>.webgc on</code>.
-        </p>
+        <div class="footer-meta">
+          <p class="footer-credit">
+            Dibuat oleh <a href="https://github.com/Yenvys" target="_blank" rel="noopener noreferrer">Yenvys</a>
+          </p>
+          <p class="footer-note">
+            Admin grup yang sudah terhubung dengan Lysia dapat mengaktifkan tampilan grup lewat <code>.webgc on</code>.
+          </p>
+        </div>
         <div class="footer-actions">
           <a
             class="btn btn-ghost footer-btn"

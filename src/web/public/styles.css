@@ -1364,13 +1364,13 @@ body.is-ready .reveal-block {
 html { background: var(--bg); }
 body { background: radial-gradient(ellipse at 78% 7%, rgba(217,154,98,.095), transparent 31rem), radial-gradient(ellipse at 8% 48%, rgba(217,154,98,.035), transparent 35rem), var(--bg); }
 .container { max-width: 1160px; padding-inline: 32px; }
-.hero { position: relative; grid-template-columns: minmax(0,1.35fr) minmax(320px,.8fr); gap: clamp(42px,7vw,100px); padding: 38px 0 76px; border-bottom-color: rgba(185,170,154,.18); }
-.hero-main { min-height: 430px; }
-.identity-row { padding-bottom: 20px; }
+.hero { position: relative; grid-template-columns: minmax(0,1.35fr) minmax(320px,.8fr); gap: 36px clamp(42px,7vw,100px); padding: 38px 0 76px; border-bottom-color: rgba(185,170,154,.18); }
+.hero-main { min-height: 360px; }
+.identity-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 12px; border-bottom: 1px solid rgba(185,170,154,.12); }
 .identity-brand { gap: 13px; }
 .brand-mark { width: 42px; height: 42px; border-radius: 14px; background: #29221c; border-color: rgba(217,154,98,.32); color: var(--accent); font-size: 1.35rem; }
 .brand-name { font-size: 1.45rem; letter-spacing: -.045em; }
-.live-status { background: rgba(33,29,25,.72); border-color: rgba(185,170,154,.2); border-radius: 999px; padding-inline: 14px; font-size: .76rem; }
+.live-status { height: 40px; padding: 0 16px; gap: 8px; background: rgba(33,29,25,.82); border-color: rgba(185,170,154,.22); border-radius: 999px; font-size: .82rem; font-weight: 600; color: var(--text); }
 .hero-copy { max-width: 700px; padding: 26px 0 22px; }
 .hero-eyebrow, .section-eyebrow { margin: 0 0 20px; color: var(--accent); font-size: .68rem; font-weight: 700; letter-spacing: .19em; }
 .hero-copy h1 { max-width: 720px; margin-bottom: 24px; font-size: clamp(3.25rem,6.1vw,5.65rem); line-height: .99; letter-spacing: -.065em; font-weight: 500; }
@@ -1431,7 +1431,11 @@ body { background: radial-gradient(ellipse at 78% 7%, rgba(217,154,98,.095), tra
 .cmd-desc { font-size: .82rem; line-height: 1.7; }
 .cmd-aliases { font-size: .7rem; }
 .site-footer { padding: 28px 0; background: rgba(22,19,16,.8); border-top-color: rgba(185,170,154,.16); }
-.footer-note { max-width: 650px; font-size: .78rem; line-height: 1.8; }
+.footer-meta { display: flex; flex-direction: column; gap: 4px; }
+.footer-credit { margin: 0; font-size: .9rem; font-weight: 600; color: var(--text); }
+.footer-credit a { color: var(--accent-hover); text-decoration: none; }
+.footer-credit a:hover { text-decoration: underline; }
+.footer-note { max-width: 650px; font-size: .78rem; line-height: 1.7; }
 .footer-btn { min-width: 150px; }
 .modal-sheet { border-radius: 26px; background: #211d19; border-color: rgba(217,154,98,.25); }
 .field-group input, .field-group textarea { border-radius: 13px; background: #191512; }
