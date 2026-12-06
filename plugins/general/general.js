@@ -15,6 +15,13 @@ const getGreeting = () => {
 
 const readMore = String.fromCharCode(8206).repeat(4001);
 
+const isOwnerPlugin = (plugin) => (plugin?.category || "").toLowerCase() === "owner";
+
+const getVisiblePlugins = (handler, isOwner) =>
+  Array.from(new Set(handler.plugins.values())).filter(
+    (p) => p?.cmd && (isOwner || !isOwnerPlugin(p))
+  );
+
 const groupPluginsByCategory = (plugins) => {
   const map = {};
   for (const p of plugins) {
@@ -49,18 +56,18 @@ const menu = {
     const prefix = typeof m.prefix === "string" ? m.prefix : (handler.prefix?.[0] ?? "");
     const displayPrefix = handler.prefix?.filter(Boolean).join(" ") || (prefix || "none");
     const q = (query || "").trim().toLowerCase();
+    const visiblePlugins = getVisiblePlugins(handler, m.isOwner);
 
     if (q === "cat" || q === "category") {
-      const categories = [...new Set(Array.from(handler.plugins.values()).map((p) => p.category || "Lainnya"))].sort();
+      const categories = [...new Set(visiblePlugins.map((p) => p.category || "Lainnya"))].sort();
       const text = `*♯ CATEGORY LIST*\n${categories.map((c) => `> ♯${c}`).join("\n")}\n\n_Tip: Gunakan ${prefix ? `${prefix}menu` : "menu"} <category> untuk melihat command di dalam category._`;
       return m.reply(text);
     }
 
     if (q === "alias" || q === "aliases") {
-      const unique = Array.from(new Set(handler.plugins.values())).filter((p) => p.cmd);
-      const catMap = groupPluginsByCategory(unique);
+      const catMap = groupPluginsByCategory(visiblePlugins);
 
-      let text = `*♯ ALIAS MENU*\n> MODE : ${handler.mode.toUpperCase()}\n> PREFIX : | ${displayPrefix} |\n> TOTAL : ${unique.length} Commands\n${readMore}\n`;
+      let text = `*♯ ALIAS MENU*\n> MODE : ${handler.mode.toUpperCase()}\n> PREFIX : | ${displayPrefix} |\n> TOTAL : ${visiblePlugins.length} Commands\n${readMore}\n`;
       for (const cat of Object.keys(catMap).sort()) {
         text += `\n*♯ ${prefix ? `${prefix}menu` : "menu"} ${cat.toLowerCase()}*\n`;
         const sorted = catMap[cat].sort((a, b) => (Array.isArray(a.cmd) ? a.cmd[0] : a.cmd).localeCompare(Array.isArray(b.cmd) ? b.cmd[0] : b.cmd));
@@ -75,7 +82,7 @@ const menu = {
 
     if (q) {
       const plugin = handler.aliases.get(q);
-      if (plugin) {
+      if (plugin && (m.isOwner || !isOwnerPlugin(plugin))) {
         const name = Array.isArray(plugin.cmd) ? plugin.cmd[0] : plugin.cmd;
         const alias = Array.isArray(plugin.cmd) ? plugin.cmd.join(", ") : "-";
         return m.reply(
@@ -83,7 +90,7 @@ const menu = {
         );
       }
 
-      const catPlugins = Array.from(handler.plugins.values()).filter(
+      const catPlugins = visiblePlugins.filter(
         (p) => (p.category || "Lainnya").toLowerCase() === q
       );
       if (catPlugins.length) {
@@ -99,12 +106,11 @@ const menu = {
       return m.reply(`_Command atau Kategori dengan nama *"${query}"* tidak ditemukan!_`);
     }
 
-    const unique = Array.from(new Set(handler.plugins.values())).filter((p) => p.cmd);
-    const catMap = groupPluginsByCategory(unique);
+    const catMap = groupPluginsByCategory(visiblePlugins);
     const userDisplay = m.pushName && m.pushName !== "Unknown" ? `*${m.pushName.trim()}*` : "there";
     const menuCmd = prefix ? `${prefix}menu` : "menu";
 
-    let menuText = `*♯ Lysia Menu*\n> Hii ${userDisplay} 👋 ${getGreeting()}, I'm *Lysia*.\n\n*♯ Information*\n> Mode : ${handler.mode.toUpperCase()}\n> Prefix : | ${displayPrefix} |\n> Total : ${unique.length} Commands\n> Runtime : ${formatUptime(process.uptime())}\n\n_Ketik ${menuCmd} <kategori> untuk filter, atau baca selengkapnya ↓_\n${readMore}\n`;
+    let menuText = `*♯ Lysia Menu*\n> Hii ${userDisplay} 👋 ${getGreeting()}, I'm *Lysia*.\n\n*♯ Information*\n> Mode : ${handler.mode.toUpperCase()}\n> Prefix : | ${displayPrefix} |\n> Total : ${visiblePlugins.length} Commands\n> Runtime : ${formatUptime(process.uptime())}\n\n_Ketik ${menuCmd} <kategori> untuk filter, atau baca selengkapnya ↓_\n${readMore}\n`;
     for (const cat of Object.keys(catMap).sort()) {
       menuText += `\n*♯ ${menuCmd} ${cat.toLowerCase()}*\n`;
       const sorted = catMap[cat].sort((a, b) => (Array.isArray(a.cmd) ? a.cmd[0] : a.cmd).localeCompare(Array.isArray(b.cmd) ? b.cmd[0] : b.cmd));
