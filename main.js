@@ -14,6 +14,7 @@ import { listenAlertSchedule } from "./plugins/class/alert.js";
 import { backupDatabase } from "./src/database.js";
 import { suppressNoisyLogs } from "./src/utils.js";
 import { startWebServer } from "./src/web/server.js";
+import { startCloudflareTunnel } from "./src/web/tunnel.js";
 
 suppressNoisyLogs();
 
@@ -86,6 +87,7 @@ async function main() {
   await handler.initPlugins();
   await ensureAudioStickerPatched();
   startWebServer({ handler, getSock: getActiveSock, getHealth: getConnectionHealth, logger: log });
+  void startCloudflareTunnel({ logger: log });
 
   try {
     const onSocketReady = async (sock, { isOpenEvent = true } = {}) => {
