@@ -106,9 +106,9 @@ async function sendSeriesDetail(sock, m, seriesUrl) {
     `\n*Sinopsis:*\n${synopsisShort}\n\n` +
     (eps.length
       ? `*Download Episode (Dokumen MP4):*\n` +
-        `> *Resolusi:* \`360p\` · \`480p\` · \`720p\` _(default)_ · \`1080p\`\n` +
-        `> *Cara:* Reply pesan ini dengan \`<episode> -<resolusi>\`\n` +
-        `> *Contoh:* \`${sampleEp}\`, \`${sampleEp} -720p\`, \`${sampleEp} -480p\``
+      `> *Resolusi:* \`360p\` · \`480p\` · \`720p\` _(default)_ · \`1080p\`\n` +
+      `> *Cara:* Reply pesan ini dengan \`<episode> -<resolusi>\`\n` +
+      `> *Contoh:* \`${sampleEp}\`, \`${sampleEp} -720p\`, \`${sampleEp} -480p\``
       : `_Belum ada episode tersedia._`);
 
   const sent = posterBuf
@@ -158,7 +158,7 @@ async function sendEpisodeDocument(sock, m, episodeUrl, quality = "720") {
       await sock.sendMessage(
         m.from,
         { text: `_Mengunggah dokumen MP4 (${dl.sizeMb.toFixed(1)} MB)..._`, edit: waitMsg.key }
-      ).catch(() => {});
+      ).catch(() => { });
 
       await sock.sendMessage(
         m.from,
@@ -171,7 +171,7 @@ async function sendEpisodeDocument(sock, m, episodeUrl, quality = "720") {
         { quoted: m }
       );
 
-      await sock.sendMessage(m.from, { delete: waitMsg.key }).catch(() => {});
+      await sock.sendMessage(m.from, { delete: waitMsg.key }).catch(() => { });
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
     } finally {
       dl.cleanup();
