@@ -146,28 +146,75 @@ async function fetchDownloadUrl(youtubeUrl, targetType = "mp3") {
   throw new Error("Gagal mengambil media YouTube dari server.");
 }
 
+function ensureValidMp4File(rawPath, readyPath) {
+  if (!fs.existsSync(rawPath)) throw new Error("Berkas video tidak ditemukan.");
+  const stat = fs.statSync(rawPath);
+  if (stat.size < 4096) throw new Error("Berkas video kosong atau rusak.");
+
+  const fd = fs.openSync(rawPath, "r");
+  const head = Buffer.alloc(16);
+  try {
+    fs.readSync(fd, head, 0, 16, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  const headText = head.toString("utf8").trimStart().toLowerCase();
+  if (headText.startsWith("<!doctype") || headText.startsWith("<html") || headText.startsWith("{")) {
+    throw new Error("Server sumber mengembalikan halaman error, bukan video MP4.");
+  }
+
+  return new Promise((resolve, reject) => {
+    exec(
+      `"${ffmpegPath}" -i "${rawPath}" -c:v copy -c:a aac -movflags +faststart "${readyPath}" -y`,
+      (copyErr) => {
+        if (!copyErr && fs.existsSync(readyPath) && fs.statSync(readyPath).size > 4096) {
+          return resolve(readyPath);
+        }
+        exec(
+          `"${ffmpegPath}" -i "${rawPath}" -c:v libx264 -preset veryfast -crf 24 -pix_fmt yuv420p -c:a aac -movflags +faststart "${readyPath}" -y`,
+          (reErr) => {
+            if (!reErr && fs.existsSync(readyPath) && fs.statSync(readyPath).size > 4096) {
+              return resolve(readyPath);
+            }
+            if (head.subarray(4, 8).toString("ascii") === "ftyp") {
+              return resolve(rawPath);
+            }
+            reject(new Error("Format video MP4 tidak valid/korup."));
+          }
+        );
+      }
+    );
+  });
+}
+
 async function sendResolvedYoutubeMedia(sock, m, videoUrl, targetType = "mp3") {
   const isAudio = targetType === "mp3";
 
   // Engine 1: yt-dlp (utama)
   try {
     const dl = await ytDlpDownload(videoUrl, targetType);
+    const fixedPath = `${dl.filePath}.fixed.mp4`;
     try {
-      const payload = isAudio
-        ? {
-            audio: fs.readFileSync(dl.filePath),
-            mimetype: "audio/mpeg",
-            ptt: false,
-            fileName: `${dl.title || "YouTube_Audio"}.mp3`,
-          }
-        : {
-            video: fs.readFileSync(dl.filePath),
-            caption: `🎬 *${dl.title || "YouTube Video"}*`,
-            mimetype: "video/mp4",
-          };
+      let payload;
+      if (isAudio) {
+        payload = {
+          audio: fs.readFileSync(dl.filePath),
+          mimetype: "audio/mpeg",
+          ptt: false,
+          fileName: `${dl.title || "YouTube_Audio"}.mp3`,
+        };
+      } else {
+        const sendPath = await ensureValidMp4File(dl.filePath, fixedPath);
+        payload = {
+          video: fs.readFileSync(sendPath),
+          caption: `🎬 *${dl.title || "YouTube Video"}*`,
+          mimetype: "video/mp4",
+        };
+      }
       await sock.sendMessage(m.from, payload, { quoted: m });
       return dl.title || "YouTube Media";
     } finally {
+      if (fs.existsSync(fixedPath)) fs.unlinkSync(fixedPath);
       dl.cleanup();
     }
   } catch (ytdlpErr) {
@@ -208,25 +255,20 @@ async function sendResolvedYoutubeMedia(sock, m, videoUrl, targetType = "mp3") {
     return fileData.title || "YouTube Audio";
   }
 
-  if (fileData.cookies) {
-    const randomId = crypto.randomBytes(4).toString("hex");
-    const videoFile = path.join(tmpdir(), `yt_vid_${randomId}.mp4`);
-    await downloadToFile(fileData.fileUrl, videoFile, fileData.cookies);
-    try {
-      await sock.sendMessage(
-        m.from,
-        { video: fs.readFileSync(videoFile), caption: `🎬 *${fileData.title}*`, mimetype: "video/mp4" },
-        { quoted: m }
-      );
-    } finally {
-      if (fs.existsSync(videoFile)) fs.unlinkSync(videoFile);
-    }
-  } else {
+  const randomId = crypto.randomBytes(4).toString("hex");
+  const rawVideo = path.join(tmpdir(), `yt_vid_raw_${randomId}.mp4`);
+  const readyVideo = path.join(tmpdir(), `yt_vid_ready_${randomId}.mp4`);
+  try {
+    await downloadToFile(fileData.fileUrl, rawVideo, fileData.cookies);
+    const sendPath = await ensureValidMp4File(rawVideo, readyVideo);
     await sock.sendMessage(
       m.from,
-      { video: { url: fileData.fileUrl }, caption: `🎬 *${fileData.title}*`, mimetype: "video/mp4" },
+      { video: fs.readFileSync(sendPath), caption: `🎬 *${fileData.title}*`, mimetype: "video/mp4" },
       { quoted: m }
     );
+  } finally {
+    if (fs.existsSync(rawVideo)) fs.unlinkSync(rawVideo);
+    if (fs.existsSync(readyVideo)) fs.unlinkSync(readyVideo);
   }
   return fileData.title || "YouTube Video";
 }

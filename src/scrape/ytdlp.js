@@ -170,10 +170,14 @@ export async function ytDlpDownload(youtubeUrl, targetType = "mp3") {
   const formatArgs = isAudio
     ? ["-x", "--audio-format", "mp3", "--audio-quality", "128K"]
     : [
+        "-S",
+        "vcodec:h264,acodec:aac,res:720,ext:mp4:m4a",
         "-f",
-        "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b[height<=720]/b",
+        "bv*[vcodec^=avc1][height<=720]+ba[acodec^=mp4a]/b[vcodec^=avc1][height<=720]/bv*[height<=720]+ba/b[height<=720]/b",
         "--merge-output-format",
         "mp4",
+        "--postprocessor-args",
+        "Merger+ffmpeg:-movflags +faststart",
       ];
 
   const cleanProduced = () => {
