@@ -119,15 +119,6 @@ export default {
           audio: audio.buffer,
           mimetype: "audio/mpeg",
           fileName: `${title.slice(0, 50)}.mp3`,
-          contextInfo: {
-            externalAdReply: {
-              title: title.slice(0, 60),
-              body: vid?.author?.name || "YouTube",
-              thumbnailUrl: vid?.thumbnail || "",
-              sourceUrl: vid?.url || input,
-              mediaType: 2,
-            },
-          },
         },
         { quoted: m }
       );
