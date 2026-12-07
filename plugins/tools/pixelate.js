@@ -12,7 +12,7 @@ async function getMediaBuffer(m, q) {
   );
 }
 
-async function pixelateImage(buffer, gridSize, eightBit) {
+async function pixelateImage(buffer, level, eightBit) {
   const { data: baseBuf, info } = await sharp(buffer)
     .rotate()
     .flatten({ background: "#ffffff" })
@@ -23,14 +23,17 @@ async function pixelateImage(buffer, gridSize, eightBit) {
   const height = info.height || 0;
   if (!width || !height) throw new Error("Ukuran gambar tidak terbaca.");
 
-  const cols = Math.min(48, Math.max(2, gridSize));
-  const rows = Math.max(2, Math.round((height / width) * cols));
+  // Skala 2-100: semakin besar angka, semakin besar kotaknya (100 = 5 kotak di sisi terpendek)
+  const clamped = Math.min(100, Math.max(2, level));
+  const minSide = Math.min(width, height);
+  const targetBlockPx = Math.max(2, (clamped / 500) * minSide);
+  const cols = Math.min(120, Math.max(2, Math.round(width / targetBlockPx)));
+  const rows = Math.min(120, Math.max(2, Math.round(height / targetBlockPx)));
 
-  if (cols > 12 && !eightBit) {
-    const smallBuf = await sharp(baseBuf)
-      .resize(cols, rows, { kernel: sharp.kernel.nearest, fit: "fill" })
-      .png()
-      .toBuffer();
+  if (cols > 14) {
+    let small = sharp(baseBuf).resize(cols, rows, { kernel: sharp.kernel.nearest, fit: "fill" });
+    small = eightBit ? small.png({ palette: true, colours: 16, dither: 0 }) : small.png();
+    const smallBuf = await small.toBuffer();
 
     return await sharp(smallBuf)
       .resize(width, height, { kernel: sharp.kernel.nearest, fit: "fill" })
@@ -91,8 +94,8 @@ const pixelate = {
         res.format(
           m.prefix,
           command,
-          "[jumlah grid 2-48]",
-          "Kirim atau balas (reply) gambar yang ingin di-pixelate.\nContoh: reply gambar lalu ketik `." + command + "` (default 5x5) atau `." + command + " 8`.\nGunakan `.8bit` untuk gaya 8-bit (16 warna).",
+          "[level 2-100]",
+          "Kirim atau balas (reply) gambar yang ingin di-pixelate.\nContoh: reply gambar lalu ketik `." + command + "` (default 100 = 5x5 besar) atau `." + command + " 10` (kotak kecil).\nSemakin besar angka, semakin besar kotaknya.\nGunakan `.8bit` untuk gaya 8-bit (16 warna).",
           "Pixelate Gambar"
         )
       );
@@ -107,8 +110,8 @@ const pixelate = {
       const buffer = await getMediaBuffer(m, q);
       if (!buffer?.length) throw new Error("Gagal mengunduh gambar.");
 
-      const gridSize = Number.isFinite(parsed) ? Math.min(48, Math.max(2, parsed)) : eightBit ? 16 : 5;
-      const result = await pixelateImage(buffer, gridSize, eightBit);
+      const level = Number.isFinite(parsed) ? Math.min(100, Math.max(2, parsed)) : eightBit ? 30 : 100;
+      const result = await pixelateImage(buffer, level, eightBit);
 
       await sock.sendMessage(
         m.from,
@@ -116,8 +119,8 @@ const pixelate = {
           image: result,
           caption:
             `*PIXELATE IMAGE${eightBit ? " 8-BIT" : ""}*\n\n` +
-            `> *Grid:* ${gridSize} kolom\n` +
-            `> *Palet:* ${eightBit ? "16 warna (8-bit)" : "Soft gradient"}\n` +
+            `> *Level:* ${level}%\n` +
+            `> *Palet:* ${eightBit ? "16 warna (8-bit)" : level >= 35 ? "Soft gradient" : "Asli"}\n` +
             `> *Efek:* Mosaik kotak\n\n` +
             `_Gambar berhasil dibuat pixelate._`,
         },
