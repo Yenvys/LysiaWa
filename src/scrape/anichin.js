@@ -206,7 +206,7 @@ function buildMirrorFormatSelector(mirrorUrl, quality = "720") {
     if (q === "1080") return "full/hls-4409/hd/b[height<=1080]/b";
     return "hd/hls-3111/sd/b[height<=720]/b";
   }
-  return `b[height<=${q}][ext=mp4][acodec!=none]/bv*[height<=${q}][format_id!*=timeline]+ba/b[height<=${q}][format_id!*=timeline]/b`;
+  return `b[height<=${q}][ext=mp4][format_id!*=timeline][format_id!*=audio]/bv*[height<=${q}][format_id!*=timeline]+ba/b[height<=${q}][format_id!*=timeline]/b`;
 }
 
 function prioritizeDownloadableMirrors(mirrors = []) {
@@ -259,6 +259,12 @@ export async function downloadAnichinMirror(mirrors, { quality = "720", maxSizeM
         bin,
         [
           ...baseArgs,
+          "-N",
+          "8",
+          "--socket-timeout",
+          "20",
+          "--retries",
+          "3",
           "-f",
           fmt,
           "--merge-output-format",

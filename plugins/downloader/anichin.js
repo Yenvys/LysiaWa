@@ -41,8 +41,14 @@ function sanitizeFileName(name = "Anichin_Episode") {
 }
 
 function extractQuality(raw = "") {
-  const m = String(raw || "").match(/\b(360|480|720|1080)p?\b/i);
-  return m ? m[1] : "720";
+  const m = String(raw || "").match(/(?:^|\s)--?(360|480|720|1080)p?(?=\s|$)|\b(360|480|720|1080)p?\b/i);
+  return m ? m[1] || m[2] : "720";
+}
+
+function normalizeEpisodeKey(val = "") {
+  const s = String(val || "").trim().toLowerCase();
+  if (/^\d+(?:\.\d+)?$/.test(s)) return String(Number(s));
+  return s;
 }
 
 function formatFallbackLinks(ep) {
@@ -84,6 +90,7 @@ async function sendSeriesDetail(sock, m, seriesUrl) {
       : series.synopsis
     : "Tidak ada sinopsis.";
 
+  const sampleEp = latestNum !== "-" ? latestNum : "1";
   const caption =
     `*${series.title}*\n` +
     (series.altTitle ? `_${series.altTitle}_\n` : "") +
@@ -98,7 +105,10 @@ async function sendSeriesDetail(sock, m, seriesUrl) {
     (recentPreview ? `> *Terbaru:* ${recentPreview}\n` : "") +
     `\n*Sinopsis:*\n${synopsisShort}\n\n` +
     (eps.length
-      ? `_Reply pesan ini dengan nomor episode (contoh: *${latestNum}* atau *${latestNum} 480p*) untuk download sebagai dokumen MP4._`
+      ? `*Download Episode (Dokumen MP4):*\n` +
+        `> *Resolusi:* \`360p\` · \`480p\` · \`720p\` _(default)_ · \`1080p\`\n` +
+        `> *Cara:* Reply pesan ini dengan \`<episode> -<resolusi>\`\n` +
+        `> *Contoh:* \`${sampleEp}\`, \`${sampleEp} -720p\`, \`${sampleEp} -480p\``
       : `_Belum ada episode tersedia._`);
 
   const sent = posterBuf
@@ -185,8 +195,8 @@ const anichinPlugin = {
         res.format(
           m.prefix,
           command,
-          ["swallowed star", "https://anichin.moe/swallowed-star/", "https://anichin.moe/swallowed-star-episode-253-subtitle-indonesia/ 480p"],
-          "Cari judul donghua (balas nomor untuk lihat detail + poster, lalu balas nomor episode untuk download MP4 dokumen).\nOpsi kualitas: `360p`, `480p`, `720p` (default), `1080p`.",
+          ["swallowed star", "https://anichin.moe/swallowed-star/", "https://anichin.moe/swallowed-star-episode-253-subtitle-indonesia/ -720p"],
+          "Cari judul donghua (reply nomor untuk lihat detail + poster, lalu reply `<episode> -<resolusi>` untuk download dokumen MP4).\nResolusi tersedia: `-360p`, `-480p`, `-720p` (default), `-1080p`.",
           "Anichin Donghua Search & Downloader"
         )
       );
@@ -277,14 +287,15 @@ const anichinPlugin = {
     }
 
     if (session.step === "series") {
-      const epMatch = replyText.match(/^(?:ep(?:isode)?\s*)?(movie|dl|\d+(?:\.\d+)?)(?:\s+(360|480|720|1080)p?)?$/i);
+      const epMatch = replyText.match(/^(?:ep(?:isode)?\s*)?(movie|dl|\d+(?:\.\d+)?)(?:\s+--?(360|480|720|1080)p?|\s+(360|480|720|1080)p?)?$/i);
       if (!epMatch) return;
       const wantedRaw = epMatch[1].toLowerCase();
-      const quality = epMatch[2] || "720";
+      const wantedKey = normalizeEpisodeKey(wantedRaw);
+      const quality = epMatch[2] || epMatch[3] || "720";
 
       const episodes = session.series?.episodes || [];
-      let found = episodes.find((e) => String(e.number).toLowerCase() === wantedRaw);
-      if (!found && episodes.length === 1 && (wantedRaw === "1" || wantedRaw === "movie" || wantedRaw === "dl")) {
+      let found = episodes.find((e) => normalizeEpisodeKey(e.number) === wantedKey);
+      if (!found && episodes.length === 1 && (wantedKey === "1" || wantedRaw === "movie" || wantedRaw === "dl")) {
         found = episodes[0];
       }
       if (!found) {
