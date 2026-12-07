@@ -171,7 +171,15 @@ async function sendEpisodeDocument(sock, m, episodeUrl, quality = "720") {
         { quoted: m }
       );
 
-      await sock.sendMessage(m.from, { delete: waitMsg.key }).catch(() => { });
+      const doneSummary =
+        `✅ *ANICHIN EPISODE SELESAI DIUNDUH*\n\n` +
+        `> *Episode:* ${ep.title}\n` +
+        `> *Kualitas:* ${quality}p\n` +
+        `> *Ukuran:* ${dl.sizeMb.toFixed(1)} MB\n` +
+        `> *Server:* ${dl.mirrorLabel}\n` +
+        `> *Sumber:* ${ep.url}`;
+
+      await sock.sendMessage(m.from, { text: doneSummary, edit: waitMsg.key }).catch(() => { });
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
     } finally {
       dl.cleanup();
