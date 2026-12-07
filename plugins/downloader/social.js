@@ -1,11 +1,21 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
+import { execFile } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import util from "node:util";
 import zlib from "node:zlib";
+import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { res } from "../../src/response.js";
 import { OmDownloader } from "../../src/omdown.js";
 import { getInputText } from "../../src/utils.js";
 
+const execFileAsync = util.promisify(execFile);
+const ffmpegPath = ffmpegInstaller.path || "ffmpeg";
 const omDownloader = new OmDownloader();
+const MP3_FLAG_REGEX = /(?:^|\s)--?(?:mp3|audio|mpeg)(?=\s|$)/i;
 const NEWSLETTER_CONTEXT = {
   forwardedNewsletterMessageInfo: {
     newsletterJid: "120363401731165846@newsletter",
@@ -14,8 +24,13 @@ const NEWSLETTER_CONTEXT = {
   },
 };
 
+function hasMp3Flag(m, { query, text } = {}) {
+  const direct = [query, text, m?.text, m?.body].filter(Boolean).join(" ");
+  return MP3_FLAG_REGEX.test(direct);
+}
+
 function extractUrl(m, { query, text }, preferredPattern) {
-  const rawInput = getInputText(m, { query, text });
+  const rawInput = getInputText(m, { query, text }).replace(MP3_FLAG_REGEX, " ").trim();
   if (!rawInput) return "";
   if (preferredPattern) {
     const pref = rawInput.match(preferredPattern);
@@ -27,6 +42,62 @@ function extractUrl(m, { query, text }, preferredPattern) {
 
 const findVideoFormat = (data) =>
   (data?.formats || []).find((f) => f.dl && (f.kind === "video" || f.id.includes("video") || f.id.includes("sd") || f.id.includes("hd")));
+
+const findAudioUrl = (data) =>
+  (data?.formats || []).find((f) => f.dl && (f.kind === "audio" || f.id?.includes("audio")))?.dl ||
+  data?.music?.playUrl ||
+  "";
+
+async function extractMp3FromVideoBuffer(videoBuffer) {
+  const id = crypto.randomBytes(4).toString("hex");
+  const tmpIn = path.join(os.tmpdir(), `social_in_${id}.mp4`);
+  const tmpOut = path.join(os.tmpdir(), `social_out_${id}.mp3`);
+  fs.writeFileSync(tmpIn, videoBuffer);
+  try {
+    await execFileAsync(
+      ffmpegPath,
+      ["-hide_banner", "-loglevel", "error", "-i", tmpIn, "-vn", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", tmpOut, "-y"],
+      { timeout: 60000 }
+    );
+    return fs.readFileSync(tmpOut);
+  } finally {
+    try { if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn); } catch {}
+    try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch {}
+  }
+}
+
+async function sendSocialAudio(sock, m, { audioUrl = "", cookies = "", videoBuffer = null, title = "audio" } = {}) {
+  let audioBuffer = null;
+
+  if (audioUrl) {
+    try {
+      audioBuffer = cookies
+        ? await omDownloader.downloadBuffer(audioUrl, { cookies })
+        : Buffer.from((await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 30000 })).data);
+    } catch (err) {
+      console.warn("[SOCIAL_AUDIO_DL_WARN]", err.message);
+    }
+  }
+
+  if ((!audioBuffer || !audioBuffer.length) && videoBuffer?.length) {
+    audioBuffer = await extractMp3FromVideoBuffer(videoBuffer);
+  }
+
+  if (!audioBuffer?.length) return false;
+
+  const safeName = String(title || "audio").replace(/[^\w\s-]/g, "").trim().slice(0, 50) || "audio";
+  await sock.sendMessage(
+    m.from,
+    {
+      audio: audioBuffer,
+      mimetype: "audio/mpeg",
+      ptt: false,
+      fileName: `${safeName}.mp3`,
+    },
+    { quoted: m }
+  );
+  return true;
+}
 
 async function sendSlidesFromOm(sock, m, data, caption) {
   for (let i = 0; i < data.slides.length; i++) {
@@ -107,7 +178,7 @@ async function fallbackTiktokDL(url) {
   }
 }
 
-export async function downloadAndSendInstagram(sock, m, url, { quiet = false } = {}) {
+export async function downloadAndSendInstagram(sock, m, url, { quiet = false, withAudio = false } = {}) {
   await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
   try {
@@ -119,8 +190,9 @@ export async function downloadAndSendInstagram(sock, m, url, { quiet = false } =
     if (data.title) capt += `> *Deskripsi:* ${data.title.slice(0, 300)}\n`;
 
     const videoFmt = findVideoFormat(data);
+    let videoBuffer = null;
     if (videoFmt) {
-      const videoBuffer = await omDownloader.downloadBuffer(videoFmt.dl, { cookies: data.sessionCookies });
+      videoBuffer = await omDownloader.downloadBuffer(videoFmt.dl, { cookies: data.sessionCookies });
       await sock.sendMessage(
         m.from,
         { video: videoBuffer, caption: capt.trim(), mimetype: "video/mp4", contextInfo: NEWSLETTER_CONTEXT },
@@ -130,6 +202,21 @@ export async function downloadAndSendInstagram(sock, m, url, { quiet = false } =
       await sendSlidesFromOm(sock, m, data, capt.trim());
     } else {
       throw new Error("Tidak ada berkas video atau foto yang dapat diunduh.");
+    }
+
+    if (withAudio) {
+      const sentAudio = await sendSocialAudio(sock, m, {
+        audioUrl: findAudioUrl(data),
+        cookies: data.sessionCookies,
+        videoBuffer,
+        title: data.title || data.author || "Instagram Audio",
+      }).catch((err) => {
+        console.warn("[IG_AUDIO_WARN]", err.message);
+        return false;
+      });
+      if (!sentAudio && !quiet) {
+        await m.reply(res.warn("Media Instagram berhasil diunduh, namun audio tidak tersedia pada postingan ini."));
+      }
     }
 
     await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
@@ -145,27 +232,28 @@ export async function downloadAndSendInstagram(sock, m, url, { quiet = false } =
 const ig = {
   cmd: ["instagram", "igdl", "reels", "ig"],
   category: "downloader",
-  desc: "Download video/foto dari Instagram (reel/post/tv)",
+  desc: "Download video/foto dari Instagram (tambah -mp3 untuk media + audio)",
   exec: async (m, { sock, query, text, command }) => {
+    const withAudio = hasMp3Flag(m, { query, text });
     const url = extractUrl(m, { query, text });
     if (!/^https?:\/\//i.test(url)) {
       return m.reply(
         res.format(
           m.prefix,
           command,
-          "https://www.instagram.com/reel/...",
-          "Kirim atau reply link Instagram (reels, post, video, atau carousel slide foto).",
+          ["https://www.instagram.com/reel/...", "https://www.instagram.com/reel/... -mp3"],
+          "Kirim atau reply link Instagram (reels, post, video, atau carousel).\nTambahkan `-mp3` untuk mengirim media + audio MP3.",
           "Download video/foto dari Instagram"
         )
       );
     }
 
     if (!/instagram\.com/i.test(url)) return m.reply(res.invalidUrl("Instagram (reel/post/tv)"));
-    return downloadAndSendInstagram(sock, m, url);
+    return downloadAndSendInstagram(sock, m, url, { withAudio });
   },
 };
 
-export async function downloadAndSendTikTok(sock, m, url, { quiet = false } = {}) {
+export async function downloadAndSendTikTok(sock, m, url, { quiet = false, withAudio = false } = {}) {
   await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
   try {
@@ -177,6 +265,14 @@ export async function downloadAndSendTikTok(sock, m, url, { quiet = false } = {}
       if (videoFmt) {
         const buf = await omDownloader.downloadBuffer(videoFmt.dl, { cookies: data.sessionCookies });
         await sock.sendMessage(m.from, { video: buf, caption: capt.trim(), mimetype: "video/mp4", contextInfo: NEWSLETTER_CONTEXT }, { quoted: m });
+        if (withAudio) {
+          await sendSocialAudio(sock, m, {
+            audioUrl: findAudioUrl(data),
+            cookies: data.sessionCookies,
+            videoBuffer: buf,
+            title: data.title || data.author || "TikTok Audio",
+          }).catch((err) => console.warn("[TT_AUDIO_WARN]", err.message));
+        }
         await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
         return true;
       }
@@ -184,6 +280,13 @@ export async function downloadAndSendTikTok(sock, m, url, { quiet = false } = {}
       if (data.slides?.length) {
         await m.reply(`*TIKTOK SLIDESHOW*\n_Mengirim ${data.slides.length} foto slideshow..._`);
         await sendSlidesFromOm(sock, m, data, capt.trim());
+        if (withAudio) {
+          await sendSocialAudio(sock, m, {
+            audioUrl: findAudioUrl(data),
+            cookies: data.sessionCookies,
+            title: data.title || data.author || "TikTok Audio",
+          }).catch((err) => console.warn("[TT_SLIDE_AUDIO_WARN]", err.message));
+        }
         await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
         return true;
       }
@@ -198,6 +301,7 @@ export async function downloadAndSendTikTok(sock, m, url, { quiet = false } = {}
 
     const capt = `*TIKTOK DOWNLOADER*\n> ${data.title?.substring(0, 200) || ""}`;
     const photoLinks = data.links.filter((l) => l.text === "photo");
+    let fallbackVideoBuf = null;
 
     if (photoLinks.length) {
       await m.reply(`${capt}\n\n_Mengirim berkas slideshow (${photoLinks.length} foto)..._`);
@@ -206,7 +310,20 @@ export async function downloadAndSendTikTok(sock, m, url, { quiet = false } = {}
       }
     } else {
       const videoUrl = data.links.find((l) => l.text === "hd")?.link || data.links[0].link;
-      await sock.sendMessage(m.from, { video: { url: videoUrl }, caption: capt, mimetype: "video/mp4", contextInfo: NEWSLETTER_CONTEXT }, { quoted: m });
+      if (withAudio && !data.music) {
+        fallbackVideoBuf = Buffer.from((await axios.get(videoUrl, { responseType: "arraybuffer", timeout: 45000 })).data);
+        await sock.sendMessage(m.from, { video: fallbackVideoBuf, caption: capt, mimetype: "video/mp4", contextInfo: NEWSLETTER_CONTEXT }, { quoted: m });
+      } else {
+        await sock.sendMessage(m.from, { video: { url: videoUrl }, caption: capt, mimetype: "video/mp4", contextInfo: NEWSLETTER_CONTEXT }, { quoted: m });
+      }
+    }
+
+    if (withAudio) {
+      await sendSocialAudio(sock, m, {
+        audioUrl: data.music || "",
+        videoBuffer: fallbackVideoBuf,
+        title: data.title || data.author || "TikTok Audio",
+      }).catch((err) => console.warn("[TT_FALLBACK_AUDIO_WARN]", err.message));
     }
 
     await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
@@ -222,23 +339,24 @@ export async function downloadAndSendTikTok(sock, m, url, { quiet = false } = {}
 const tt = {
   cmd: ["tiktok", "tt", "ttdl"],
   category: "downloader",
-  desc: "Download TikTok Video / Photo Slideshow",
+  desc: "Download TikTok Video / Photo Slideshow (tambah -mp3 untuk media + audio)",
   exec: async (m, { sock, query, text, command }) => {
+    const withAudio = hasMp3Flag(m, { query, text });
     const url = extractUrl(m, { query, text });
     if (!/^https?:\/\//i.test(url)) {
       return m.reply(
         res.format(
           m.prefix,
           command,
-          "https://vt.tiktok.com/...",
-          "Kirim atau reply link video/foto TikTok (tanpa watermark dan slideshow).",
+          ["https://vt.tiktok.com/...", "https://vt.tiktok.com/... -mp3"],
+          "Kirim atau reply link video/foto TikTok (tanpa watermark dan slideshow).\nTambahkan `-mp3` untuk mengirim media + audio MP3.",
           "Download video/foto TikTok"
         )
       );
     }
 
     if (!/tiktok\.com|douyin\.com/i.test(url)) return m.reply(res.invalidUrl("TikTok"));
-    return downloadAndSendTikTok(sock, m, url);
+    return downloadAndSendTikTok(sock, m, url, { withAudio });
   },
 };
 

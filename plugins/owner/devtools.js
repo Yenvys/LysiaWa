@@ -69,7 +69,7 @@ function validateSandboxCommand(rawQuery) {
 
   const rule = SANDBOX_RULES[cmd];
   if (!rule) {
-    const allowedList = ["tree", "pwd", ...Object.keys(SANDBOX_RULES)].join(", ");
+    const allowedList = ["tree", "pwd", "cat", ...Object.keys(SANDBOX_RULES)].join(", ");
     return { ok: false, reason: `Perintah "${cmd}" tidak diizinkan.\nSandbox allowlist: \`${allowedList}\`` };
   }
 
@@ -128,7 +128,7 @@ const execPlugin = {
         res.format(
           m.prefix,
           command,
-          ["git status", "ls -la", "df -h", "pm2 status", "tree src"],
+          ["git status", "ls -la", "cat package.json", "cat -n src/config.js", "df -h", "tree src"],
           "Sandbox terminal read-only (operator shell & path sensitif diblokir, timeout 10s)",
           "Menjalankan perintah diagnostik dalam sandbox"
         )
@@ -137,6 +137,62 @@ const execPlugin = {
 
     const trimmed = query.trim();
     if (trimmed === "pwd") return m.reply(`\`\`\`${WORKSPACE_DIR}\`\`\``);
+
+    if (trimmed === "cat" || trimmed.startsWith("cat ")) {
+      if (SHELL_META_REGEX.test(trimmed)) {
+        return m.reply(res.warn("Operator shell (;, &&, ||, |, >, <, $, `) diblokir di mode sandbox."));
+      }
+      const tokens = parseSandboxArgs(trimmed).slice(1);
+      let showLineNumbers = false;
+      const positional = [];
+      for (const tok of tokens) {
+        if (tok === "-n" || tok === "--number") {
+          showLineNumbers = true;
+        } else if (tok.startsWith("-")) {
+          return m.reply(res.warn(`Flag "${tok}" tidak didukung untuk cat. Gunakan \`-n\` atau \`cat <file> [awal-akhir]\`.`));
+        } else {
+          positional.push(tok);
+        }
+      }
+
+      const fileArg = positional[0];
+      const rangeArg = positional[1];
+      if (!fileArg) {
+        return m.reply(res.format(m.prefix, `${command} cat`, ["package.json", "-n src/config.js", "plugins/downloader/social.js 1-60"], "Membaca isi file di dalam direktori bot"));
+      }
+      if (fileArg.includes("..") || isAbsolute(fileArg) || SENSITIVE_ARG_REGEX.test(fileArg)) {
+        return m.reply(res.warn(`Akses ke path sensitif atau di luar workspace "${fileArg}" ditolak.`));
+      }
+
+      const resolved = resolve(WORKSPACE_DIR, fileArg);
+      if (!isInsideWorkspace(resolved)) return m.reply(res.warn("Path di luar direktori bot."));
+      if (!fs.existsSync(resolved)) return m.reply(res.empty(`File \`${fileArg}\` tidak ditemukan.`));
+
+      const stat = fs.lstatSync(resolved);
+      if (stat.isDirectory()) return m.reply(res.warn(`\`${fileArg}\` adalah direktori, bukan file.`));
+      if (stat.size > 512 * 1024) return m.reply(res.warn(`Ukuran file terlalu besar (${(stat.size / 1024).toFixed(1)} KB, maks 512 KB).`));
+
+      const buf = await readFile(resolved);
+      if (buf.includes(0)) return m.reply(res.warn(`File \`${fileArg}\` terdeteksi sebagai berkas biner dan tidak bisa ditampilkan sebagai teks.`));
+
+      let lines = buf.toString("utf-8").split(/\r?\n/);
+      let startLine = 1;
+      if (rangeArg && /^\d+(?:-\d+)?$/.test(rangeArg)) {
+        const [sRaw, eRaw] = rangeArg.split("-");
+        const start = Math.max(1, parseInt(sRaw, 10));
+        const end = eRaw ? Math.max(start, parseInt(eRaw, 10)) : start + 80;
+        startLine = start;
+        lines = lines.slice(start - 1, end);
+      }
+
+      const content = showLineNumbers
+        ? lines.map((line, idx) => `${startLine + idx}: ${line}`).join("\n")
+        : lines.join("\n");
+
+      if (!content.trim()) return m.reply("```(File kosong)```");
+      const truncated = content.length > 3500 ? `${content.slice(0, 3500)}\n\n... (output dipotong, pakai rentang baris misal: cat ${fileArg} 1-80)` : content;
+      return m.reply(`\`\`\`${truncated}\`\`\``);
+    }
 
     if (trimmed === "tree" || trimmed.startsWith("tree ")) {
       const dirTarget = trimmed.replace(/^tree/, "").trim() || ".";
