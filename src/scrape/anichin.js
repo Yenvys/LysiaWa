@@ -1,16 +1,13 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import util from "node:util";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import sharp from "sharp";
 import { ensureYtDlpBinary } from "./ytdlp.js";
-
-const execFileAsync = util.promisify(execFile);
 
 export const ANICHIN_BASE = "https://anichin.moe";
 const ANICHIN_HEADERS = {
@@ -198,6 +195,16 @@ export async function fetchPosterJpegBuffer(imageUrl) {
   }
 }
 
+function normalizeMirrorUrl(label = "", rawUrl = "") {
+  const url = String(rawUrl || "").trim();
+  if (!url) return "";
+  if (/dailymotion/i.test(label) && !/dailymotion\.com/i.test(url)) {
+    const idMatch = url.match(/[?&]video=([a-zA-Z0-9]+)/i);
+    if (idMatch?.[1]) return `https://www.dailymotion.com/video/${idMatch[1]}`;
+  }
+  return url;
+}
+
 function buildMirrorFormatSelector(mirrorUrl, quality = "720") {
   const q = String(quality || "720").replace(/[^\d]/g, "") || "720";
   if (/ok\.ru/i.test(mirrorUrl)) {
@@ -210,27 +217,63 @@ function buildMirrorFormatSelector(mirrorUrl, quality = "720") {
 }
 
 function prioritizeDownloadableMirrors(mirrors = []) {
-  const score = (m) => {
-    const u = (m.url || "").toLowerCase();
-    if (u.includes("ok.ru")) return 1;
-    if (u.includes("rumble.com")) return 2;
-    if (u.includes("dailymotion.com")) return 3;
-    if (u.includes("d.tube")) return 4;
+  const score = (url) => {
+    const u = url.toLowerCase();
+    if (u.includes("rumble.com")) return 1;
+    if (u.includes("dailymotion.com")) return 2;
+    if (u.includes("ok.ru")) return 3;
     return 99;
   };
-  return [...mirrors]
+  return mirrors
+    .map((m) => ({ ...m, url: normalizeMirrorUrl(m.label, m.url) }))
     .filter((m) => m.url && /(?:ok\.ru|rumble\.com|dailymotion\.com)/i.test(m.url))
-    .sort((a, b) => score(a) - score(b));
+    .sort((a, b) => score(a.url) - score(b.url));
+}
+
+function spawnYtDlp(bin, args, timeoutMs = 180000) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    let stderrTail = "";
+    let stdoutTail = "";
+    let timedOut = false;
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill("SIGKILL"); } catch {}
+    }, timeoutMs);
+
+    child.stdout?.on("data", (chunk) => {
+      stdoutTail = (stdoutTail + chunk.toString("utf8")).slice(-1500);
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderrTail = (stderrTail + chunk.toString("utf8")).slice(-1500);
+    });
+
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0) return resolve({ stdoutTail, stderrTail });
+      const detail = (stderrTail || stdoutTail).trim().split(/\r?\n/).slice(-3).join(" | ");
+      const reason = timedOut
+        ? `Timeout (${Math.round(timeoutMs / 1000)}s)`
+        : `exit=${code ?? "null"} signal=${signal || "none"}${detail ? ` — ${detail}` : ""}`;
+      reject(new Error(reason));
+    });
+  });
 }
 
 export async function downloadAnichinMirror(mirrors, { quality = "720", maxSizeMb = 350 } = {}) {
   const candidates = prioritizeDownloadableMirrors(mirrors);
   if (!candidates.length) {
-    throw new Error("Tidak ada mirror video yang didukung untuk unduhan langsung (Okru/Rumble).");
+    throw new Error("Tidak ada mirror video yang didukung untuk unduhan langsung (Rumble/Dailymotion/OK.ru).");
   }
 
   const bin = await ensureYtDlpBinary();
-  const baseArgs = ["--no-playlist", "--no-warnings", "--no-check-certificates"];
+  const baseArgs = ["--no-playlist", "--no-warnings", "--no-check-certificates", "--no-progress"];
   if (ffmpegInstaller?.path && fs.existsSync(ffmpegInstaller.path)) {
     baseArgs.push("--ffmpeg-location", ffmpegInstaller.path);
   }
@@ -255,7 +298,7 @@ export async function downloadAnichinMirror(mirrors, { quality = "720", maxSizeM
 
     try {
       const fmt = buildMirrorFormatSelector(mirror.url, quality);
-      await execFileAsync(
+      await spawnYtDlp(
         bin,
         [
           ...baseArgs,
@@ -277,7 +320,7 @@ export async function downloadAnichinMirror(mirrors, { quality = "720", maxSizeM
           outTemplate,
           mirror.url,
         ],
-        { timeout: 300000, maxBuffer: 4 * 1024 * 1024 }
+        180000
       );
 
       const producedName = fs
@@ -303,7 +346,7 @@ export async function downloadAnichinMirror(mirrors, { quality = "720", maxSizeM
     } catch (err) {
       cleanup();
       lastErr = err;
-      console.warn(`[ANICHIN_DL] Mirror ${mirror.label} gagal:`, err?.stderr?.slice?.(0, 180) || err.message);
+      console.warn(`[ANICHIN_DL] Mirror ${mirror.label} gagal:`, err.message);
     }
   }
 
