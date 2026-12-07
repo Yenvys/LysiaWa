@@ -1,8 +1,11 @@
+import { GoogleGenAI } from "@google/genai";
+import { downloadContentFromMessage } from "baileys";
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import util from "node:util";
+import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
 import DATA_PATHS from "../../src/paths.js";
 import deepseek from "../../src/scrape/deepseek.js";
@@ -21,6 +24,133 @@ const SENSITIVE_HINT_MSG =
 
 let isRunning = false;
 let currentTaskDesc = "";
+let cachedVisionAi = null;
+let cachedVisionKey = "";
+
+const MEDIA_MIME_RE = /image|video|audio|webp|pdf|document|text\/|application\/(?:json|javascript|xml)/i;
+
+function getVisionClient() {
+  const apiKey = process.env.GEMINI_API_KEY || "";
+  if (!apiKey) return null;
+  if (!cachedVisionAi || cachedVisionKey !== apiKey) {
+    cachedVisionAi = new GoogleGenAI({ apiKey });
+    cachedVisionKey = apiKey;
+  }
+  return cachedVisionAi;
+}
+
+async function streamToBuffer(stream) {
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+function getTargetMediaSource(m) {
+  const selfData = m.msg || m;
+  const selfMime = selfData.mimetype || m.mimetype || selfData.mediaType || "";
+  if (MEDIA_MIME_RE.test(selfMime)) return { target: m, msgData: selfData, mime: selfMime };
+
+  if (m.quoted) {
+    const qData = m.quoted.msg || m.quoted;
+    const qMime = qData.mimetype || m.quoted.mimetype || qData.mediaType || "";
+    if (MEDIA_MIME_RE.test(qMime)) return { target: m.quoted, msgData: qData, mime: qMime };
+  }
+  return null;
+}
+
+async function downloadMediaBuffer(target, msgData, mime) {
+  let buffer = null;
+  if (typeof target?.download === "function") {
+    buffer = await target.download().catch(() => null);
+  }
+  if (!buffer && (msgData?.url || msgData?.directPath || msgData?.mediaKey)) {
+    let type = "document";
+    if (mime.startsWith("image/") || mime.includes("webp")) type = "image";
+    else if (mime.startsWith("video/")) type = "video";
+    else if (mime.startsWith("audio/")) type = "audio";
+    buffer = await streamToBuffer(await downloadContentFromMessage(msgData, type)).catch(() => null);
+  }
+  return buffer;
+}
+
+async function describeMediaForAgent(buffer, mime, userPrompt = "") {
+  const cleanMime = String(mime || "application/octet-stream").split(";")[0].trim();
+  if (/^text\/|^application\/(?:json|javascript|xml)/i.test(cleanMime)) {
+    const textPreview = buffer.toString("utf-8").slice(0, 6000);
+    return `Isi file (${cleanMime}):\n\`\`\`\n${textPreview}\n\`\`\``;
+  }
+
+  const ai = getVisionClient();
+  if (!ai) {
+    return `[Media terlampir (${cleanMime}), tetapi GEMINI_API_KEY belum diset sehingga isi visual/audio tidak dapat dianalisis.]`;
+  }
+
+  const models = [...new Set([config.geminiModel || "gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"].filter(Boolean))];
+  const instruction =
+    "Kamu adalah modul pembaca media untuk AI coding agent bot WhatsApp. " +
+    "Ekstrak seluruh detail penting dari media ini secara akurat dalam bahasa Indonesia: " +
+    "jika screenshot error/terminal/kode, salin teks error/log/kode persis; " +
+    "jika UI/desain/gambar, jelaskan tata letak, warna, elemen, teks, dan masalah visualnya; " +
+    "jika audio/video, transkrip atau rangkum isinya.\n" +
+    (userPrompt ? `Konteks permintaan user: ${userPrompt}` : "");
+
+  const contents = [
+    {
+      role: "user",
+      parts: [
+        { text: instruction },
+        { inlineData: { mimeType: cleanMime, data: buffer.toString("base64") } },
+      ],
+    },
+  ];
+
+  let lastErr = null;
+  for (const model of models) {
+    try {
+      const resp = await ai.models.generateContent({
+        model,
+        contents,
+        config: { temperature: 0.2 },
+      });
+      const text = resp?.text?.trim();
+      if (text) return text;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  return `[Gagal menganalisis media (${cleanMime}): ${lastErr?.message || "unknown error"}]`;
+}
+
+async function buildMediaAndQuoteContext(m, { existingThread, promptText, updateStream, timeline }) {
+  const sections = [];
+
+  if (m.quoted && !existingThread) {
+    const qText = (
+      m.quoted.text ||
+      m.quoted.body ||
+      m.quoted.caption ||
+      m.quoted.msg?.caption ||
+      m.quoted.msg?.text ||
+      ""
+    ).trim();
+    if (qText) sections.push(`PESAN YANG DI-REPLY USER:\n"""\n${qText.slice(0, 3000)}\n"""`);
+  }
+
+  const mediaSrc = getTargetMediaSource(m);
+  if (mediaSrc) {
+    await updateStream("⏳ *Step 0:* membaca konteks media/gambar...", { force: true });
+    const buffer = await downloadMediaBuffer(mediaSrc.target, mediaSrc.msgData, mediaSrc.mime);
+    if (buffer?.length) {
+      const analysis = await describeMediaForAgent(buffer, mediaSrc.mime, promptText);
+      sections.push(`KONTEKS MEDIA (${mediaSrc.mime.split(";")[0]}):\n${analysis}`);
+      timeline.push("✓ baca konteks media");
+    } else {
+      timeline.push("⚠️ gagal mengunduh media");
+    }
+  }
+
+  return sections.join("\n\n");
+}
 
 function readDefaultEngine() {
   try {
@@ -566,11 +696,19 @@ async function runAgentTurn(m, { sock, handler, promptText, engine, thinking = f
     );
     if (waitMsg?.key?.id) rememberAgentThread(waitMsg.key.id, thread);
 
+    const extraContext = await buildMediaAndQuoteContext(m, {
+      existingThread,
+      promptText,
+      updateStream,
+      timeline,
+    });
+    const fullUserTask = extraContext ? `${promptText}\n\n${extraContext}` : promptText;
+
     let promptForTurn = thread.initialized
-      ? `LANJUTAN USER (masih di sesi & codebase yang sama):\n${promptText}\n\n` +
+      ? `LANJUTAN USER (masih di sesi & codebase yang sama):\n${fullUserTask}\n\n` +
         `Balas HANYA 1 JSON tool valid. Jika melakukan ubahan file, jalankan run_check dulu lalu akhiri dengan done. Jika user hanya bertanya/diskusi, langsung jawab via {"tool":"done","summary":"...","commands":[]}.`
       : `${buildSystemInstruction()}\n\n` +
-        `TUGAS USER:\n${promptText}\n\n` +
+        `TUGAS USER:\n${fullUserTask}\n\n` +
         `Mulai dengan membaca file contoh plugin/helper yang relevan terlebih dahulu, lalu buat/edit plugin, jalankan run_check, dan akhiri dengan done.`;
 
     let dirtySinceLastCheck = false;
@@ -763,7 +901,10 @@ export default {
       rawPrompt = rawPrompt.replace(/(?:^|\s)(?:--?think|-t)(?=\s|$)/gi, " ").trim();
     }
 
-    if (!rawPrompt) {
+    const hasMediaContext = Boolean(getTargetMediaSource(m));
+    const hasQuotedText = Boolean(m.quoted && !quotedThread && (m.quoted.text || m.quoted.caption || m.quoted.body));
+
+    if (!rawPrompt && !hasMediaContext && !hasQuotedText) {
       return m.reply(
         res.format(
           m.prefix,
@@ -776,6 +917,7 @@ export default {
             "reset",
           ],
           `• Engine default: *${readDefaultEngine()}* (override pakai \`-ds\` / \`-claude\`, tambah \`-think\` untuk DeepThink)\n` +
+          "• Bisa kirim/reply **gambar, stiker, video, audio, atau file teks** agar Agent paham konteks visualnya.\n" +
           "• *Reply* balasan Agent untuk lanjut ngobrol/revisi di sesi yang sama (khusus Owner), atau pakai `-new` untuk sesi baru.\n" +
           "• Hak akses AI: bebas baca `src/` & `main.js`, tapi **hanya boleh menulis/edit di `plugins/` non-owner**.\n" +
           "• Selesai editing → otomatis tes `npm run check` → kalau cocok, push via `.git push`.",
@@ -784,11 +926,12 @@ export default {
       );
     }
 
+    const effectivePrompt = rawPrompt || "Analisis media/pesan yang dilampirkan dan bantu selesaikan atau tanggapi konteksnya.";
     const activeThread = !forceNew && (!engineOverridden || engine === quotedThread?.engine) ? quotedThread : null;
     return runAgentTurn(m, {
       sock,
       handler,
-      promptText: rawPrompt,
+      promptText: effectivePrompt,
       engine,
       thinking,
       existingThread: activeThread,
@@ -805,12 +948,13 @@ export default {
     if (isCommandMessage(handler, m.body)) return;
 
     const followUp = (m.text || m.body || "").trim();
-    if (!followUp) return;
+    const hasMediaContext = Boolean(getTargetMediaSource(m));
+    if (!followUp && !hasMediaContext) return;
 
     void runAgentTurn(m, {
       sock,
       handler,
-      promptText: followUp,
+      promptText: followUp || "Analisis media yang dilampirkan pada balasan ini.",
       engine: thread.engine,
       thinking: thread.thinking,
       existingThread: thread,
