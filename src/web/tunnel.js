@@ -67,7 +67,10 @@ async function ensureCloudflaredBinary(logger) {
     await new Promise((resolve, reject) => {
       writer.on("finish", resolve);
       writer.on("error", reject);
-      resp.data.on("error", reject);
+      resp.data.on("error", (err) => {
+        writer.destroy();
+        reject(err);
+      });
     });
 
     fs.renameSync(tmpFile, localPath);
@@ -98,10 +101,21 @@ export async function startCloudflareTunnel({ logger } = {}) {
 
   let loggedConnect = false;
 
+  let reconnectTimer = null;
+  const scheduleRestart = () => {
+    if (stopRequested || reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      launch();
+    }, 10000);
+    reconnectTimer.unref?.();
+  };
+
   const launch = () => {
     if (stopRequested) return;
-    const child = spawn(binPath, ["tunnel", "--no-autoupdate", "run", "--token", token], {
+    const child = spawn(binPath, ["tunnel", "--no-autoupdate", "run"], {
       stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, TUNNEL_TOKEN: token },
       windowsHide: true,
     });
     activeProc = child;
@@ -126,17 +140,26 @@ export async function startCloudflareTunnel({ logger } = {}) {
     child.stdout?.on("data", onOutput);
     child.stderr?.on("data", onOutput);
 
+    child.on("error", (err) => {
+      if (activeProc === child) activeProc = null;
+      logger?.error?.("CF_TUNNEL", `Gagal menjalankan cloudflared: ${err?.message || err}`);
+      scheduleRestart();
+    });
+
     child.on("exit", (code) => {
       if (activeProc === child) activeProc = null;
       if (stopRequested) return;
       logger?.warn?.("CF_TUNNEL", `Tunnel berhenti (code=${code}), menyambung ulang dalam 10s...`);
-      const timer = setTimeout(launch, 10000);
-      timer.unref?.();
+      scheduleRestart();
     });
   };
 
   const cleanup = () => {
     stopRequested = true;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     try {
       activeProc?.kill("SIGKILL");
     } catch {}

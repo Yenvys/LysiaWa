@@ -304,7 +304,7 @@ export async function downloadAndSendTwitter(sock, m, targetUrl, { quiet = false
   await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
   try {
-    const data = await omDownloader.parse(targetUrl);
+    const data = await omDownloader.resolve(targetUrl);
     const rawFormats = data.formats || [];
 
     const videos = rawFormats.filter((f) => f.kind === "video" || (f.dl && !f.id.includes("audio")));

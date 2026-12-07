@@ -46,6 +46,10 @@ function reloadMemoryCache() {
 // Inisialisasi awal cache
 reloadMemoryCache();
 
+export function hasAudioBlacklist() {
+  return memoryHashes.size > 0;
+}
+
 /**
  * Menghitung hash SHA-256 dari Buffer
  */

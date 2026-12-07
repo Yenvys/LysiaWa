@@ -1,7 +1,7 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
 import { res } from "../../src/response.js";
-import { getInputText } from "../../src/utils.js";
+import { assertSafePublicUrl, getInputText, safeFetch } from "../../src/utils.js";
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -52,7 +52,10 @@ const mediafire = {
   exec: async (m, { sock, query, text, command }) => {
     const targetUrl = extractUrl(m, { query, text }, /https?:\/\/(?:www\.)?mediafire\.com\/[^\s]+/i);
 
-    if (!targetUrl || !targetUrl.includes("mediafire.com")) {
+    let safeTargetUrl;
+    try {
+      safeTargetUrl = await assertSafePublicUrl(targetUrl, { allowedHosts: ["mediafire.com"] });
+    } catch {
       return m.reply(
         res.format(
           m.prefix,
@@ -67,22 +70,24 @@ const mediafire = {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const response = await axios.get(targetUrl, {
+      const response = await safeFetch(safeTargetUrl, {
         headers: { "User-Agent": BROWSER_UA },
-        timeout: 25000,
+        timeoutMs: 25000,
       });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-      const $ = cheerio.load(response.data);
-      const downloadLink =
+      const $ = cheerio.load(await response.text());
+      const rawDownloadLink =
         $("#downloadButton").attr("href") ||
         $("a#download_link").attr("href") ||
         $("a.inputpops").attr("href") ||
         $('a[aria-label="Download file"]').attr("href");
 
-      if (!downloadLink) {
+      if (!rawDownloadLink) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
         return m.reply(res.error("Gagal mengekstrak tombol unduh dari link MediaFire tersebut."));
       }
+      const downloadLink = await assertSafePublicUrl(new URL(rawDownloadLink, safeTargetUrl).href);
 
       const fileName =
         $(".dl-btn-label").attr("title") ||
@@ -188,7 +193,10 @@ const krakenfiles = {
   exec: async (m, { sock, query, text, command }) => {
     const targetUrl = extractUrl(m, { query, text }, /https?:\/\/(?:www\.)?krakenfiles\.com\/view\/[a-zA-Z0-9]+\/file\.html/i);
 
-    if (!targetUrl || !targetUrl.includes("krakenfiles.com")) {
+    let safeTargetUrl;
+    try {
+      safeTargetUrl = await assertSafePublicUrl(targetUrl, { allowedHosts: ["krakenfiles.com"] });
+    } catch {
       return m.reply(
         res.format(
           m.prefix,
@@ -203,12 +211,13 @@ const krakenfiles = {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const pageRes = await axios.get(targetUrl, {
+      const pageRes = await safeFetch(safeTargetUrl, {
         headers: { "User-Agent": BROWSER_UA },
-        timeout: 15000,
+        timeoutMs: 15000,
       });
+      if (!pageRes.ok) throw new Error(`HTTP ${pageRes.status}`);
 
-      const $ = cheerio.load(pageRes.data);
+      const $ = cheerio.load(await pageRes.text());
       const form = $("#dl-form");
       const token = form.find('input[name="token"]').val();
       const action = form.attr("action");
@@ -220,22 +229,28 @@ const krakenfiles = {
         return m.reply(res.error("Gagal mengekstrak form unduhan dari link Krakenfiles tersebut."));
       }
 
-      const downloadEndpoint = action.startsWith("http") ? action : `https://krakenfiles.com${action}`;
-      const postRes = await axios.post(downloadEndpoint, new URLSearchParams({ token }).toString(), {
+      const downloadEndpoint = await assertSafePublicUrl(new URL(action, safeTargetUrl).href, {
+        allowedHosts: ["krakenfiles.com"],
+      });
+      const postRes = await safeFetch(downloadEndpoint, {
+        method: "POST",
+        body: new URLSearchParams({ token }).toString(),
         headers: {
           "User-Agent": BROWSER_UA,
           "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
           "X-Requested-With": "XMLHttpRequest",
-          Referer: targetUrl,
+          Referer: safeTargetUrl,
         },
-        timeout: 20000,
+        timeoutMs: 20000,
       });
 
-      const directUrl = postRes.data?.url;
-      if (!directUrl) {
+      const postData = await postRes.json().catch(() => null);
+      const rawDirectUrl = postData?.url;
+      if (!rawDirectUrl) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
         return m.reply(res.error("Gagal mendapatkan link download langsung dari Krakenfiles."));
       }
+      const directUrl = await assertSafePublicUrl(new URL(rawDirectUrl, safeTargetUrl).href);
 
       const caption =
         `*KRAKENFILES DOWNLOADER*\n\n` +
@@ -264,7 +279,10 @@ const mp4upload = {
   exec: async (m, { sock, query, text, command }) => {
     const targetUrl = extractUrl(m, { query, text }, /https?:\/\/(?:www\.)?mp4upload\.com\/[a-zA-Z0-9]+/i);
 
-    if (!targetUrl || !targetUrl.includes("mp4upload.com")) {
+    let safeTargetUrl;
+    try {
+      safeTargetUrl = await assertSafePublicUrl(targetUrl, { allowedHosts: ["mp4upload.com"] });
+    } catch {
       return m.reply(
         res.format(
           m.prefix,
@@ -279,14 +297,20 @@ const mp4upload = {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const pageRes = await axios.get(targetUrl, {
+      const pageRes = await safeFetch(safeTargetUrl, {
         headers: { "User-Agent": BROWSER_UA },
-        timeout: 15000,
+        timeoutMs: 15000,
       });
+      if (!pageRes.ok) throw new Error(`HTTP ${pageRes.status}`);
+      const pageHtml = await pageRes.text();
 
-      const $ = cheerio.load(pageRes.data);
-      const form = $('form[name="F1"]') || $("form");
-      const action = form.attr("action") || targetUrl;
+      const $ = cheerio.load(pageHtml);
+      const f1 = $('form[name="F1"]');
+      const form = f1.length ? f1 : $("form");
+      const rawAction = form.attr("action") || safeTargetUrl;
+      const action = await assertSafePublicUrl(new URL(rawAction, safeTargetUrl).href, {
+        allowedHosts: ["mp4upload.com"],
+      });
 
       const postData = {};
       form.find("input").each((_, el) => {
@@ -295,34 +319,37 @@ const mp4upload = {
         if (name && val !== undefined) postData[name] = val;
       });
 
-      let directUrl = "";
+      let rawDirectUrl = "";
       if (Object.keys(postData).length > 0) {
-        const postRes = await axios.post(action, new URLSearchParams(postData).toString(), {
+        const postRes = await safeFetch(action, {
+          method: "POST",
+          body: new URLSearchParams(postData).toString(),
           headers: {
             "User-Agent": BROWSER_UA,
             "Content-Type": "application/x-www-form-urlencoded",
-            Referer: targetUrl,
+            Referer: safeTargetUrl,
           },
-          timeout: 20000,
+          timeoutMs: 20000,
         });
 
-        const $post = cheerio.load(postRes.data);
-        directUrl =
+        const $post = cheerio.load(await postRes.text());
+        rawDirectUrl =
           $post('a[href*=".mp4"]').attr("href") ||
           $post("a.btn-download").attr("href") ||
           $post("video source").attr("src") ||
           "";
       }
 
-      if (!directUrl) {
-        const srcMatch = pageRes.data.match(/src:\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i);
-        if (srcMatch) directUrl = srcMatch[1];
+      if (!rawDirectUrl) {
+        const srcMatch = pageHtml.match(/src:\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i);
+        if (srcMatch) rawDirectUrl = srcMatch[1];
       }
 
-      if (!directUrl) {
+      if (!rawDirectUrl) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
         return m.reply(res.error("Gagal mendapatkan link download langsung dari Mp4Upload."));
       }
+      const directUrl = await assertSafePublicUrl(new URL(rawDirectUrl, safeTargetUrl).href);
 
       const fileName = postData.fname || "video.mp4";
       const caption =

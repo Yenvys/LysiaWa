@@ -7,7 +7,6 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { downloadMediaMessage } from "baileys";
-import FormData from "form-data";
 import { res } from "../../src/response.js";
 
 const execFileAsync = promisify(execFile);
@@ -412,11 +411,13 @@ const stabilize = {
         return m.reply(res.warn(`Durasi video terlalu panjang (${formatDuration(duration)})! Maksimal 2 menit.`));
       }
 
+      const escapedTrf = trfFile.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+
       await execFileAsync(ffmpegPath, [
         "-y", "-loglevel", "error", "-i", tmpIn,
-        "-vf", `vidstabdetect=stepsize=6:shakiness=${shakiness}:accuracy=${accuracy}:result=${trfFile}`,
+        "-vf", `vidstabdetect=stepsize=6:shakiness=${shakiness}:accuracy=${accuracy}:result='${escapedTrf}'`,
         "-f", "null", "-",
-      ], { maxBuffer: 10 * 1024 * 1024 });
+      ], { maxBuffer: 10 * 1024 * 1024, timeout: 180000 });
 
       if (!fs.existsSync(trfFile)) {
         await execFileAsync(ffmpegPath, [
@@ -424,18 +425,18 @@ const stabilize = {
           "-vf", "deshake=edge=mirror",
           "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
           tmpOut,
-        ], { maxBuffer: 10 * 1024 * 1024 });
+        ], { maxBuffer: 10 * 1024 * 1024, timeout: 180000 });
       } else {
         const transformFilter = isTripod
-          ? `vidstabtransform=input=${trfFile}:tripod=1:crop=keep:optzoom=0:zoom=${zoom}:interpol=bilinear`
-          : `vidstabtransform=input=${trfFile}:smoothing=${smoothing}:optalgo=gauss:maxshift=${maxshift}:maxangle=${maxangle}:crop=keep:optzoom=0:zoom=${zoom}:interpol=bilinear`;
+          ? `vidstabtransform=input='${escapedTrf}':tripod=1:crop=keep:optzoom=0:zoom=${zoom}:interpol=bilinear`
+          : `vidstabtransform=input='${escapedTrf}':smoothing=${smoothing}:optalgo=gauss:maxshift=${maxshift}:maxangle=${maxangle}:crop=keep:optzoom=0:zoom=${zoom}:interpol=bilinear`;
 
         await execFileAsync(ffmpegPath, [
           "-y", "-loglevel", "error", "-i", tmpIn,
           "-vf", transformFilter,
           "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
           tmpOut,
-        ], { maxBuffer: 10 * 1024 * 1024 });
+        ], { maxBuffer: 10 * 1024 * 1024, timeout: 180000 });
       }
 
       if (!fs.existsSync(tmpOut) || fs.statSync(tmpOut).size === 0) {

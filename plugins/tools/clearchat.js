@@ -2,9 +2,10 @@ import { res } from "../../src/response.js";
 
 export default {
   cmd: ["clearchat", "clrchat"],
-  category: "tools",
-  desc: "Menghapus riwayat obrolan di chat ini untuk akun bot (tidak menghapus pesan di perangkat lawan bicara)",
+  category: "owner",
+  desc: "Menghapus riwayat obrolan di chat ini untuk akun bot (Khusus Owner)",
   exec: async (m, { sock }) => {
+    if (!m.isOwner) return m.reply(res.owner);
     try {
       const ts = Number(m.messageTimestamp) || Math.floor(Date.now() / 1000);
       await sock.chatModify(

@@ -29,7 +29,12 @@ export const getRandom = (min, max) =>
 export const refreshUser = async (user) => {
   if (!user) return null;
   const now = Date.now();
-  const diff = now - (user.lastRegen || now);
+  if (!user.lastRegen) {
+    user.lastRegen = now;
+    await user.save();
+    return user;
+  }
+  const diff = now - Number(user.lastRegen);
   const interval = 60000;
 
   if (diff >= interval) {

@@ -84,9 +84,18 @@ function readBody(req, limit = 8 * 1024) {
   });
 }
 
+const TRUSTED_PROXIES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
 function clientIp(req) {
-  const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
-  return fwd || req.socket.remoteAddress || "unknown";
+  const remote = req.socket?.remoteAddress || "unknown";
+  const trustProxy = String(process.env.TRUST_PROXY || "").toLowerCase() === "true" || TRUSTED_PROXIES.has(remote);
+  if (trustProxy) {
+    const cfIp = String(req.headers["cf-connecting-ip"] || "").trim();
+    if (cfIp) return cfIp;
+    const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+    if (fwd) return fwd;
+  }
+  return remote;
 }
 
 function listPublicCommands(handler) {
@@ -220,6 +229,16 @@ async function getPhoto(sock, id) {
 
 function allowInvite(ip) {
   const now = Date.now();
+  if (inviteHits.size > 1000) {
+    for (const [key, list] of inviteHits.entries()) {
+      const fresh = list.filter((t) => now - t < INVITE_LIMIT.windowMs);
+      if (fresh.length) inviteHits.set(key, fresh);
+      else inviteHits.delete(key);
+    }
+    if (inviteHits.size > 5000) {
+      inviteHits.delete(inviteHits.keys().next().value);
+    }
+  }
   const hits = (inviteHits.get(ip) || []).filter((t) => now - t < INVITE_LIMIT.windowMs);
   if (hits.length >= INVITE_LIMIT.max) {
     inviteHits.set(ip, hits);
@@ -291,7 +310,13 @@ function serveStatic(req, res, pathname) {
     "Content-Type": MIME[path.extname(abs)] || "application/octet-stream",
     "Cache-Control": "no-cache",
   });
-  fs.createReadStream(abs).pipe(res);
+  if (req.method === "HEAD") return res.end();
+  const stream = fs.createReadStream(abs);
+  stream.on("error", () => {
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  });
+  stream.pipe(res);
 }
 
 export function startWebServer({ handler, getSock, getHealth, logger }) {
@@ -300,11 +325,11 @@ export function startWebServer({ handler, getSock, getHealth, logger }) {
   const host = process.env.WEB_HOST || "0.0.0.0";
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url || "/", "http://localhost");
     const sock = getSock();
     const health = getHealth();
 
     try {
+      const url = new URL(req.url || "/", "http://localhost");
       if (req.method === "GET" && url.pathname === "/api/status") {
         const commands = listPublicCommands(handler);
         const def = getDefaultGroupConfig();

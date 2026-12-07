@@ -89,6 +89,9 @@ try {
 try {
   db.exec(`ALTER TABLE group_settings ADD COLUMN web_public INTEGER DEFAULT 0`);
 } catch {}
+try {
+  db.exec(`ALTER TABLE group_settings ADD COLUMN antikudeta INTEGER DEFAULT 0`);
+} catch {}
 
 // Pre-compiled statements for high-throughput performance
 const stmts = {
@@ -162,6 +165,7 @@ const GROUP_FIELDS = {
   antidelete: "antidelete",
   autoclose: "auto_close",
   webpublic: "web_public",
+  antikudeta: "antikudeta",
 };
 for (const [key, col] of Object.entries(GROUP_FIELDS)) {
   updateGroupFieldStmts[key] = db.prepare(`UPDATE group_settings SET ${col} = ? WHERE jid = ?`);
@@ -224,6 +228,7 @@ export function getGroupSettings(jid) {
     antidelete: row.antidelete === 1,
     autoClose: row.auto_close === 1,
     webPublic: row.web_public === 1,
+    antikudeta: row.antikudeta === 1,
     welcomeText: row.welcome_text,
     goodbyeText: row.goodbye_text,
     name: row.name,

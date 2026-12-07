@@ -435,42 +435,43 @@ export const store = {
 
     ev.on("messages.update", (updates) => {
       let updated = false;
-      for (const update of updates) {
-        if (!update.key?.id || !update.message) continue;
-        if (this.messages.has(update.key.id)) {
-          const prev = this.messages.get(update.key.id);
+      for (const item of updates) {
+        const nextMsg = item?.update?.message || item?.message;
+        if (!item?.key?.id || !nextMsg) continue;
+        if (this.messages.has(item.key.id)) {
+          const prev = this.messages.get(item.key.id);
           const prevMedia = prev?.imageMessage || prev?.videoMessage || prev?.audioMessage || prev?.documentMessage;
-          const newMedia = update.message?.imageMessage || update.message?.videoMessage || update.message?.audioMessage || update.message?.documentMessage;
+          const newMedia = nextMsg?.imageMessage || nextMsg?.videoMessage || nextMsg?.audioMessage || nextMsg?.documentMessage;
 
           // Jangan timpa media jika media lama sudah memiliki mediaKey sedangkan update baru tidak ada
           if (prevMedia?.mediaKey && newMedia && !newMedia.mediaKey) {
-            this.messages.set(update.key.id, {
+            this.messages.set(item.key.id, {
               ...prev,
-              ...update.message,
+              ...nextMsg,
               ...(prev.imageMessage ? { imageMessage: prev.imageMessage } : {}),
               ...(prev.videoMessage ? { videoMessage: prev.videoMessage } : {}),
               ...(prev.audioMessage ? { audioMessage: prev.audioMessage } : {}),
               ...(prev.documentMessage ? { documentMessage: prev.documentMessage } : {}),
             });
           } else {
-            this.messages.set(update.key.id, {
+            this.messages.set(item.key.id, {
               ...prev,
-              ...update.message,
+              ...nextMsg,
             });
           }
           updated = true;
         }
-        if (this.rawMessages.has(update.key.id)) {
-          const prev = this.rawMessages.get(update.key.id);
+        if (this.rawMessages.has(item.key.id)) {
+          const prev = this.rawMessages.get(item.key.id);
           const prevMedia = prev?.message?.imageMessage || prev?.message?.videoMessage || prev?.message?.audioMessage || prev?.message?.documentMessage;
-          const newMedia = update.message?.imageMessage || update.message?.videoMessage || update.message?.audioMessage || update.message?.documentMessage;
+          const newMedia = nextMsg?.imageMessage || nextMsg?.videoMessage || nextMsg?.audioMessage || nextMsg?.documentMessage;
 
           if (prevMedia?.mediaKey && newMedia && !newMedia.mediaKey) {
-            this.rawMessages.set(update.key.id, {
+            this.rawMessages.set(item.key.id, {
               ...prev,
               message: {
                 ...(prev.message || {}),
-                ...update.message,
+                ...nextMsg,
                 ...(prev.message?.imageMessage ? { imageMessage: prev.message.imageMessage } : {}),
                 ...(prev.message?.videoMessage ? { videoMessage: prev.message.videoMessage } : {}),
                 ...(prev.message?.audioMessage ? { audioMessage: prev.message.audioMessage } : {}),
@@ -478,17 +479,17 @@ export const store = {
               },
             });
           } else {
-            this.rawMessages.set(update.key.id, {
+            this.rawMessages.set(item.key.id, {
               ...prev,
               message: {
                 ...(prev.message || {}),
-                ...update.message,
+                ...nextMsg,
               },
             });
           }
         }
         try {
-          saveViewOnceMessage(update);
+          saveViewOnceMessage({ key: item.key, message: nextMsg });
         } catch {}
       }
       if (updated) this.isDirty = true;

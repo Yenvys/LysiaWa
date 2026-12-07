@@ -70,14 +70,15 @@ const antilinkPlugin = {
     if (!m.isOwner && !m.isAdmin) return m.reply(res.admin);
 
     const fullArgs = (query || text || args?.join(" ") || "").toLowerCase();
-    const isAllFlag = fullArgs.includes("--all") || fullArgs.includes("-all") || fullArgs.includes("all") || command === "antilinkall";
+    const tokens = fullArgs.split(/\s+/).filter(Boolean);
+    const isAllFlag = tokens.some((t) => ["--all", "-all", "all"].includes(t)) || command === "antilinkall";
     const group = getGroupSettings(m.from);
     const waCurrent = Boolean(group.antilink);
     const allCurrent = Boolean(group.antilinkall);
 
     let action = "";
-    if (fullArgs.includes("on") || fullArgs.includes("enable") || fullArgs.includes("1")) action = "on";
-    else if (fullArgs.includes("off") || fullArgs.includes("disable") || fullArgs.includes("0")) action = "off";
+    if (tokens.some((t) => ["on", "enable", "1"].includes(t))) action = "on";
+    else if (tokens.some((t) => ["off", "disable", "0"].includes(t))) action = "off";
 
     if (action) {
       const settingKey = isAllFlag ? "antilinkall" : "antilink";
@@ -113,12 +114,12 @@ const antilinkPlugin = {
   },
 
   before: async (m, { sock, isAdmin, isBotAdmin, isOwner }) => {
-    if (!m.isGroup || m.fromMe || !m.text) return;
+    const rawText = String(m.body || m.text || "").trim();
+    if (!m.isGroup || m.fromMe || !rawText) return;
     const settings = getGroupSettings(m.from);
     if (!settings.antilink && !settings.antilinkall) return;
     if (isAdmin || isOwner) return;
 
-    const rawText = m.text.trim();
     const senderNum = normJid(m.sender).replace(/[^0-9]/g, "");
 
     if (settings.antilinkall && /(https?:\/\/[^\s]+)|(t\.me\/[A-Za-z0-9_]+)/i.test(rawText)) {
@@ -136,7 +137,7 @@ const antilinkPlugin = {
     }
 
     if (settings.antilink) {
-      const match = rawText.match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/i);
+      const match = rawText.match(/chat\.whatsapp\.com\/(?:invite\/)?([A-Za-z0-9_-]+)/i);
       if (match) {
         const inviteCode = await sock.groupInviteCode(m.from).catch(() => null);
         if (match[1] === inviteCode) return;
@@ -211,24 +212,35 @@ const autoclosePlugin = {
     }
 
     if (opt === "list") {
+      if (!m.isOwner) return m.reply(res.owner);
       const list = getAutoCloseGroups();
       if (!list.length) return m.reply("_Tidak ada grup yang terdaftar dalam jam malam saat ini._");
       return m.reply(`⌗ *DAFTAR GRUP AUTO CLOSE*\n\n${list.map((v, i) => `${i + 1}. ${v.name || v.jid}`).join("\n")}`);
     }
 
     if (opt === "start" || opt === "stop") {
+      if (!m.isOwner) return m.reply(res.owner);
       await handler.changeFeature("autoclose", opt === "start");
       return m.reply(`_Sistem jam malam berhasil ${opt === "start" ? "diaktifkan" : "dinonaktifkan"} secara global._`);
     }
 
     if (opt === "setclose" || opt === "setopen") {
+      if (!m.isOwner) return m.reply(res.owner);
       const time = args[1];
       const days = args[2] || "*";
       if (!/^\d{2}:\d{2}$/.test(time || "")) {
         return m.reply(res.format(m.prefix, `${command} ${opt}`, "22:30 1-5", "Format waktu HH:MM [hari 1-5 / 1-7]"));
       }
-      const [hh, mm] = time.split(":");
-      const cronStr = `${parseInt(mm, 10)} ${parseInt(hh, 10)} * * ${days}`;
+      const [hhRaw, mmRaw] = time.split(":");
+      const hh = parseInt(hhRaw, 10);
+      const mm = parseInt(mmRaw, 10);
+      if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+        return m.reply(res.warn("Jam harus antara 00-23 dan menit antara 00-59."));
+      }
+      if (!/^(?:\*|[0-7](?:-[0-7])?(?:,[0-7](?:-[0-7])?)*)$/.test(days)) {
+        return m.reply(res.warn("Format hari tidak valid. Contoh yang valid: `*`, `1-5`, `1-6`, atau `1,3,5`."));
+      }
+      const cronStr = `${mm} ${hh} * * ${days}`;
 
       if (opt === "setclose") {
         await handler.changeAcTime("close", cronStr);

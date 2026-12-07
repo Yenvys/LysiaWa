@@ -554,15 +554,29 @@ const pint = {
 
       if (!pins.length) throw new Error("Tidak ditemukan hasil");
 
+      const uniquePins = [];
+      const seenImages = new Set();
+      for (const p of pins) {
+        if (p?.image && !seenImages.has(p.image)) {
+          seenImages.add(p.image);
+          uniquePins.push(p);
+        }
+      }
+      if (!uniquePins.length) throw new Error("Tidak ditemukan hasil");
+
       const used = new Set();
       const selectedPins = [];
-      while (selectedPins.length < 5 && used.size < pins.length) {
-        const pin = pickUniquePin(m.from, pins);
+      const maxAttempts = uniquePins.length * 3 + 10;
+      let attempts = 0;
+      while (selectedPins.length < 5 && used.size < uniquePins.length && attempts < maxAttempts) {
+        attempts++;
+        const pin = pickUniquePin(m.from, uniquePins);
         if (pin && !used.has(pin.image)) {
           used.add(pin.image);
           selectedPins.push(pin);
         }
       }
+      if (!selectedPins.length) selectedPins.push(...uniquePins.slice(0, 5));
 
       const carousel = await buildCarouselMessage(sock, m.from, selectedPins, query);
       await sock.relayMessage(m.from, carousel.message, {

@@ -1,10 +1,11 @@
 import { proto } from "baileys";
 import { config } from "../../src/config.js";
+import { getGroupSettings, updateGroupSettings } from "../../src/database.js";
 import { res } from "../../src/response.js";
 import { normJid, resolveTargets } from "../../src/utils.js";
 
 const raidTracker = new Map();
-const KUDETA_CMD_REGEX = /^[./!#]?\s*(kudeta|kudet|kickall|kicksemua|bantai|ratain|culikall)\b/i;
+const KUDETA_CMD_REGEX = /^[./!#]\s*(kudeta|kudet|kickall|kicksemua|bantai|ratain|culikall)\b/i;
 
 const isOwnerJid = (jid) => {
   const num = normJid(jid);
@@ -142,10 +143,19 @@ function setupParticipantListener(sock) {
       const { id: groupJid, author, participants = [], action } = update || {};
       if (!groupJid?.endsWith("@g.us") || !["remove", "demote"].includes(action) || !author) return;
 
+      const settings = getGroupSettings(groupJid);
+      if (!settings?.antikudeta) return;
+
       const botNum = normJid(sock.user?.id);
       const botLid = normJid(sock.user?.lid);
       const authorNum = normJid(author);
       if (!authorNum || authorNum === botNum || authorNum === botLid || isOwnerJid(author)) return;
+
+      const participantJids = participants
+        .map((p) => (typeof p === "string" ? p : p?.id || p?.jid || ""))
+        .filter(Boolean);
+      const affected = participantJids.filter((jid) => normJid(jid) !== authorNum);
+      if (!affected.length) return;
 
       const meta = await sock.groupMetadata(groupJid).catch(() => null);
       const botIsAdmin = meta?.participants?.some(
@@ -154,13 +164,19 @@ function setupParticipantListener(sock) {
       if (!botIsAdmin) return;
 
       const now = Date.now();
+      for (const [k, tsList] of raidTracker.entries()) {
+        const fresh = tsList.filter((t) => now - t < 60000);
+        if (fresh.length) raidTracker.set(k, fresh);
+        else raidTracker.delete(k);
+      }
+
       const events = (raidTracker.get(groupJid) || []).filter((t) => now - t < 10000);
       events.push(now);
       raidTracker.set(groupJid, events);
 
       await sock.groupParticipantsUpdate(groupJid, [author], "remove").catch(() => {});
-      if (action === "remove" && participants.length > 0) {
-        await sock.groupParticipantsUpdate(groupJid, participants, "add").catch(() => {});
+      if (action === "remove" && affected.length > 0) {
+        await sock.groupParticipantsUpdate(groupJid, affected, "add").catch(() => {});
       }
 
       if (events.length >= 2) {
@@ -191,16 +207,46 @@ function setupParticipantListener(sock) {
 const antiKudetaPlugin = {
   cmd: ["antikudeta", "kudeta"],
   category: "group",
-  desc: "Sistem keamanan anti-kudeta dan anti-kickall grup",
-  exec: async (m) =>
-    m.reply(
-      `*ANTI-KUDETA & ANTI-RAID AKTIF*\n\n` +
-        `Sistem proteksi otomatis grup:\n` +
-        `> • Mendeteksi perintah terlarang (kudeta, kickall, bantai, ratain, dll)\n` +
-        `> • Mengeluarkan admin nakal yang melakukan kick/demote tanpa izin\n` +
-        `> • Otomatis memasukkan kembali member yang dikeluarkan\n` +
-        `> • Mengunci (demote) admin lain jika terjadi raid massal (>= 2 tindakan / 10 detik)`
-    ),
+  desc: "Mengaktifkan/menonaktifkan sistem keamanan anti-kudeta dan anti-kickall grup",
+  exec: async (m, { args, command }) => {
+    if (!m.isGroup) return m.reply(res.group);
+    if (!m.isOwner && !m.isAdmin) return m.reply(res.admin);
+
+    const sub = (args[0] || "").toLowerCase();
+    const current = Boolean(getGroupSettings(m.from).antikudeta);
+
+    if (["on", "enable", "1"].includes(sub)) {
+      if (current) return m.reply(res.warn("Fitur *Anti-Kudeta* sudah aktif di grup ini."));
+      updateGroupSettings(m.from, "antikudeta", 1);
+      await m.react("✅").catch(() => {});
+      return m.reply(
+        res.success(
+          "Fitur *Anti-Kudeta* berhasil diaktifkan di grup ini.\n" +
+            "> Admin selain Owner yang melakukan kick/demote akan otomatis dikeluarkan dan target dikembalikan."
+        )
+      );
+    }
+
+    if (["off", "disable", "0"].includes(sub)) {
+      if (!current) return m.reply(res.warn("Fitur *Anti-Kudeta* sudah nonaktif di grup ini."));
+      updateGroupSettings(m.from, "antikudeta", 0);
+      await m.react("✅").catch(() => {});
+      return m.reply(res.success("Fitur *Anti-Kudeta* berhasil dinonaktifkan di grup ini."));
+    }
+
+    return m.reply(
+      res.format(
+        m.prefix,
+        `${command} <on/off>`,
+        ["on", "off"],
+        `Status saat ini: *${current ? "AKTIF" : "NONAKTIF"}*\n` +
+          `• Mendeteksi perintah terlarang ber-prefix (.kudeta, .kickall, .bantai, .ratain)\n` +
+          `• Mengeluarkan admin non-owner yang melakukan kick/demote tanpa izin\n` +
+          `• Mengunci (demote) admin lain jika terjadi raid massal (>= 2 tindakan / 10 detik)`,
+        "Sistem Proteksi Anti-Kudeta Grup"
+      )
+    );
+  },
   attach: async (sock) => {
     setupParticipantListener(sock);
   },
@@ -209,6 +255,7 @@ const antiKudetaPlugin = {
     setupParticipantListener(sock);
 
     if (m?.isGroup && !m.fromMe && !isOwner && !isAdmin && isBotAdmin) {
+      if (!getGroupSettings(m.from)?.antikudeta) return false;
       const body = String(m.body || m.text || "").trim();
       if (KUDETA_CMD_REGEX.test(body)) {
         try {

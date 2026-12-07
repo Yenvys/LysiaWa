@@ -183,7 +183,8 @@ const kerja = {
 
       user = await refreshUser(user);
       const timeout = 120000;
-      const diff = Date.now() - (user.terakhirKerja ? new Date(user.terakhirKerja).getTime() : 0);
+      const lastWorkTs = Number(user.lastKerja) || 0;
+      const diff = Date.now() - lastWorkTs;
       if (diff < timeout) {
         const sisa = Math.ceil((timeout - diff) / 1000);
         return m.reply(`Mohon tunggu selama *${sisa} detik* lagi untuk menghindari kelelahan.`);
@@ -193,6 +194,7 @@ const kerja = {
 
       const jobKey = Object.keys(jobs).find((key) => jobs[key].nama === user.pekerjaan);
       const jobData = jobs[jobKey];
+      if (!jobData?.tasks?.length) return m.reply("_Data pekerjaan tidak ditemukan. Silakan lamar pekerjaan kembali._");
       const task = jobData.tasks[Math.floor(Math.random() * jobData.tasks.length)];
 
       if (!sock.workSession) sock.workSession = {};
@@ -209,9 +211,15 @@ const kerja = {
         const session = sock.workSession?.[m.sender];
         if (session && !session.isDone) {
           delete sock.workSession[m.sender];
-          await sock.sendMessage(m.from, {
-            text: `🐌 *WAKTU HABIS!*\nAnda terlalu lama merespons. Manajemen menganggap Anda lalai dalam menjalankan tugas.`,
-          }, { quoted: m });
+          await sock
+            .sendMessage(
+              m.from,
+              {
+                text: `🐌 *WAKTU HABIS!*\nAnda terlalu lama merespons. Manajemen menganggap Anda lalai dalam menjalankan tugas.`,
+              },
+              { quoted: m }
+            )
+            .catch(() => {});
         }
       }, 10500);
     } catch (err) {
@@ -237,14 +245,15 @@ const kerja = {
       try {
         const user = await UserRPG.findOne({ noWa: m.sender });
         const jobData = jobs[session.jobKey];
+        if (!user || !jobData) return;
         const level = user.level || 1;
         const totalGaji = Number(jobData.gaji || 0) + Number(level) * 20;
         const dapetExp = Math.floor(Math.random() * 25) + 15;
 
         user.yen = Number(user.yen || 0) + totalGaji;
         user.exp = Number(user.exp || 0) + dapetExp;
-        user.stamina -= 15;
-        user.terakhirKerja = new Date();
+        user.stamina = Math.max(0, Number(user.stamina || 0) - 15);
+        user.lastKerja = Date.now();
 
         const up = checkLevelUp(user.exp, user.level);
         let levelUpMsg = "";

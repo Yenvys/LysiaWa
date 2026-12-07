@@ -1,16 +1,19 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
 import axios from "axios";
-import fetch from "node-fetch";
 import * as cheerio from "cheerio";
 import { ZipArchive } from "archiver";
 import { convertToMp4 } from "../../src/helper.js";
 import { res } from "../../src/response.js";
 import DATA_PATHS from "../../src/paths.js";
+import { assertSafePublicUrl, safeFetch } from "../../src/utils.js";
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+const MAX_FETCH_BYTES = 30 * 1024 * 1024;
 
 const fetchTool = {
   cmd: ["fetch", "get"],
@@ -23,73 +26,85 @@ const fetchTool = {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const response = await fetch(query);
+      const safeUrl = await assertSafePublicUrl(query);
+      const response = await safeFetch(safeUrl, {
+        headers: { "User-Agent": BROWSER_UA },
+        timeoutMs: 25000,
+      });
+      const contentLength = Number(response.headers.get("content-length") || 0);
+      if (contentLength > MAX_FETCH_BYTES) {
+        throw new Error("Ukuran respons melebihi batas maksimal 30 MB.");
+      }
       const contentType = response.headers.get("content-type") || "";
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (buffer.length > MAX_FETCH_BYTES) {
+        throw new Error("Ukuran respons melebihi batas maksimal 30 MB.");
+      }
 
       if (/image/.test(contentType)) {
-        await sock.sendMessage(m.from, { image: { url: query }, caption: `*Sumber:* ${query}` }, { quoted: m });
+        await sock.sendMessage(m.from, { image: buffer, caption: `*Sumber:* ${safeUrl}` }, { quoted: m });
         return await sock.sendMessage(m.from, { react: { text: "", key: m.key } });
       }
 
       if (/video/.test(contentType)) {
-        const buffer = Buffer.from(await response.arrayBuffer());
         const mp4Buffer = await convertToMp4(buffer);
         await sock.sendMessage(
           m.from,
-          { video: mp4Buffer, caption: `*Sumber:* ${query}`, mimetype: "video/mp4", fileName: "video.mp4" },
+          { video: mp4Buffer, caption: `*Sumber:* ${safeUrl}`, mimetype: "video/mp4", fileName: "video.mp4" },
           { quoted: m }
         );
         return await sock.sendMessage(m.from, { react: { text: "", key: m.key } });
       }
 
       if (/audio/.test(contentType)) {
-        await sock.sendMessage(m.from, { audio: { url: query }, mimetype: "audio/mp4" }, { quoted: m });
+        await sock.sendMessage(m.from, { audio: buffer, mimetype: contentType.split(";")[0] || "audio/mp4" }, { quoted: m });
         return await sock.sendMessage(m.from, { react: { text: "", key: m.key } });
       }
 
       if (/pdf|zip|msword/.test(contentType)) {
+        const cleanFileName = (new URL(safeUrl).pathname.split("/").pop() || "document").replace(/[^a-zA-Z0-9._-]/g, "_");
         await sock.sendMessage(
           m.from,
-          { document: { url: query }, fileName: query.split("/").pop() || "document", mimetype: contentType },
+          { document: buffer, fileName: cleanFileName, mimetype: contentType.split(";")[0] },
           { quoted: m }
         );
         return await sock.sendMessage(m.from, { react: { text: "", key: m.key } });
       }
 
-      let txt = await response.text();
+      let txt = buffer.toString("utf-8");
       try {
         txt = JSON.stringify(JSON.parse(txt), null, 2);
       } catch {}
 
       if (txt.length > 4000) {
-        const fileName = `result_${Date.now()}.html`;
+        const fileName = `result_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.html`;
         const filePath = path.join(DATA_PATHS.tmpDir, fileName);
         if (!fs.existsSync(path.dirname(filePath))) fs.mkdirSync(path.dirname(filePath), { recursive: true });
         fs.writeFileSync(filePath, txt);
 
-        await sock.sendMessage(
-          m.from,
-          {
-            document: { url: filePath },
-            mimetype: "text/html",
-            fileName,
-            caption: "_Hasil luaran data terlalu panjang, silakan baca melalui file._",
-          },
-          { quoted: m }
-        );
-
-        setTimeout(() => {
+        try {
+          await sock.sendMessage(
+            m.from,
+            {
+              document: fs.readFileSync(filePath),
+              mimetype: "text/html",
+              fileName,
+              caption: "_Hasil luaran data terlalu panjang, silakan baca melalui file._",
+            },
+            { quoted: m }
+          );
+        } finally {
           if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-        }, 5000);
+        }
       } else {
         await m.reply(txt);
       }
 
       await sock.sendMessage(m.from, { react: { text: "", key: m.key } });
     } catch (e) {
-      console.error("[FETCH_ERR]", e);
+      console.error("[FETCH_ERR]", e.message || e);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      await m.reply(res.error);
+      await m.reply(res.error(e.message || "Gagal mengambil data dari URL tersebut."));
     }
   },
 };
@@ -219,24 +234,25 @@ const getweb = {
 
     let domainName = "website";
     try {
+      targetUrl = await assertSafePublicUrl(targetUrl);
       domainName = new URL(targetUrl).hostname.replace(/[^a-zA-Z0-9.-]/g, "_");
-    } catch {
-      return m.reply(res.warn("URL yang dimasukkan tidak valid. Harap periksa kembali."));
+    } catch (err) {
+      return m.reply(res.warn(err.message || "URL yang dimasukkan tidak valid. Harap periksa kembali."));
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    const zipPath = path.join(os.tmpdir(), `${domainName}_${Date.now()}.zip`);
+    const zipPath = path.join(os.tmpdir(), `${domainName}_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.zip`);
 
     try {
-      const resp = await axios.get(targetUrl, {
+      const resp = await safeFetch(targetUrl, {
         headers: {
           "User-Agent": BROWSER_UA,
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         },
-        timeout: 25000,
+        timeoutMs: 25000,
       });
-
-      const html = typeof resp.data === "string" ? resp.data : JSON.stringify(resp.data, null, 2);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const html = await resp.text();
       const $ = cheerio.load(html);
 
       const output = fs.createWriteStream(zipPath);
@@ -270,12 +286,19 @@ const getweb = {
       await Promise.allSettled(
         assets.map(async (assetHref, idx) => {
           try {
-            const absoluteUrl = new URL(assetHref, targetUrl).href;
-            const assetRes = await axios.get(absoluteUrl, { responseType: "arraybuffer", timeout: 8000 });
-            let cleanPath = new URL(absoluteUrl).pathname.replace(/^\/+/, "");
+            const absoluteUrl = await assertSafePublicUrl(new URL(assetHref, targetUrl).href);
+            const assetRes = await safeFetch(absoluteUrl, { headers: { "User-Agent": BROWSER_UA }, timeoutMs: 8000 });
+            if (!assetRes.ok) return;
+            const buf = Buffer.from(await assetRes.arrayBuffer());
+            if (buf.length > 5 * 1024 * 1024) return;
+            let cleanPath = new URL(absoluteUrl).pathname
+              .replace(/\\/g, "/")
+              .split("/")
+              .filter((seg) => seg && seg !== "." && seg !== "..")
+              .join("/");
             if (!cleanPath || addedNames.has(cleanPath)) cleanPath = `assets/asset_${idx + 1}_${Date.now()}`;
             addedNames.add(cleanPath);
-            archive.append(Buffer.from(assetRes.data), { name: cleanPath });
+            archive.append(buf, { name: cleanPath });
           } catch {}
         })
       );

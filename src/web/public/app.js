@@ -99,7 +99,11 @@ function showToast(message) {
   }, 2200);
 }
 
-function renderStateBox(boxEl, { title, descHtml, isError = false, actions = [] }) {
+function isSafeHttpUrl(url) {
+  return typeof url === "string" && /^https?:\/\//i.test(url.trim());
+}
+
+function renderStateBox(boxEl, { title, desc, descParts = null, isError = false, actions = [] }) {
   boxEl.className = isError ? "state-box is-error" : "state-box";
   boxEl.innerHTML = "";
 
@@ -110,7 +114,19 @@ function renderStateBox(boxEl, { title, descHtml, isError = false, actions = [] 
 
   const p = document.createElement("p");
   p.className = "state-desc";
-  p.innerHTML = descHtml;
+  if (Array.isArray(descParts)) {
+    for (const part of descParts) {
+      if (part && typeof part === "object" && "code" in part) {
+        const codeEl = document.createElement("code");
+        codeEl.textContent = String(part.code);
+        p.appendChild(codeEl);
+      } else {
+        p.appendChild(document.createTextNode(String(part ?? "")));
+      }
+    }
+  } else {
+    p.textContent = String(desc ?? "");
+  }
   boxEl.appendChild(p);
 
   if (actions.length) {
@@ -146,7 +162,7 @@ async function fetchStatus() {
       document.title = `${data.name} · Direktori Grup WhatsApp`;
     }
 
-    if (data.defaultGroupUrl) {
+    if (isSafeHttpUrl(data.defaultGroupUrl)) {
       els.heroJoinBtn.href = data.defaultGroupUrl;
       els.heroJoinBtn.hidden = false;
     } else if (!state.groups.length) {
@@ -195,7 +211,7 @@ async function fetchGroups({ refresh = false } = {}) {
     els.groupsGrid.hidden = true;
     renderStateBox(els.groupsStateBox, {
       title: "Memuat daftar grup publik...",
-      descHtml: "Mengambil informasi grup dan tautan undangan terbaru.",
+      desc: "Mengambil informasi grup dan tautan undangan terbaru.",
     });
   }
 
@@ -234,7 +250,7 @@ function syncGroupStats() {
   els.ledgerGroupName.textContent =
     state.groups.length > 1 ? `${primary.name} (+${state.groups.length - 1})` : primary.name;
 
-  if (primary.inviteUrl && els.heroJoinBtn) {
+  if (isSafeHttpUrl(primary.inviteUrl) && els.heroJoinBtn) {
     els.heroJoinBtn.href = primary.inviteUrl;
     els.heroJoinBtn.hidden = false;
   }
@@ -253,7 +269,7 @@ function renderGroups() {
     els.groupsGrid.hidden = true;
     renderStateBox(els.groupsStateBox, {
       title: "Daftar grup belum dapat dimuat",
-      descHtml: state.groupsError,
+      desc: state.groupsError,
       isError: true,
       actions: [
         { label: "Coba Muat Ulang", primary: true, onClick: () => fetchGroups({ refresh: true }) },
@@ -275,8 +291,11 @@ function renderGroups() {
     els.groupsGrid.hidden = true;
     renderStateBox(els.groupsStateBox, {
       title: "Belum ada grup yang dipublikasikan",
-      descHtml:
-        `Admin di grup yang sudah memiliki bot ini dapat mengetik <code>${state.prefix}webgc on</code> agar grupnya muncul di sini, atau ajukan undangan untuk grup baru.`,
+      descParts: [
+        "Admin di grup yang sudah memiliki bot ini dapat mengetik ",
+        { code: `${state.prefix}webgc on` },
+        " agar grupnya muncul di sini, atau ajukan undangan untuk grup baru.",
+      ],
       actions: [
         { label: "Undang ke Grup Baru", primary: true, onClick: () => openModal(els.openInviteBtn) },
         { label: "Lihat Daftar Perintah", primary: false, onClick: () => switchTab("commands") },
@@ -289,7 +308,7 @@ function renderGroups() {
     els.groupsGrid.hidden = true;
     renderStateBox(els.groupsStateBox, {
       title: "Tidak ada grup yang cocok",
-      descHtml: "Coba gunakan kata kunci lain atau hapus filter pencarian untuk melihat semua grup.",
+      desc: "Coba gunakan kata kunci lain atau hapus filter pencarian untuk melihat semua grup.",
       actions: [
         {
           label: "Reset Pencarian",
@@ -366,7 +385,7 @@ function renderGroups() {
       footer.appendChild(caption);
     }
 
-    if (group.inviteUrl) {
+    if (isSafeHttpUrl(group.inviteUrl)) {
       const link = document.createElement("a");
       link.className = "btn btn-primary group-join-btn";
       link.href = group.inviteUrl;
@@ -437,7 +456,7 @@ function renderCommands() {
     els.commandsList.hidden = true;
     renderStateBox(els.commandsStateBox, {
       title: "Daftar perintah gagal dimuat",
-      descHtml: state.commandsError,
+      desc: state.commandsError,
       isError: true,
       actions: [{ label: "Coba Lagi", primary: true, onClick: () => fetchCommands() }],
     });
@@ -448,7 +467,7 @@ function renderCommands() {
     els.commandsList.hidden = true;
     renderStateBox(els.commandsStateBox, {
       title: "Belum ada perintah publik",
-      descHtml: "Daftar perintah akan tampil otomatis setelah plugin bot selesai dimuat.",
+      desc: "Daftar perintah akan tampil otomatis setelah plugin bot selesai dimuat.",
     });
     return;
   }
@@ -470,7 +489,7 @@ function renderCommands() {
     els.commandsList.hidden = true;
     renderStateBox(els.commandsStateBox, {
       title: "Perintah tidak ditemukan",
-      descHtml: "Tidak ada perintah yang cocok dengan filter atau kata kunci saat ini.",
+      desc: "Tidak ada perintah yang cocok dengan filter atau kata kunci saat ini.",
       actions: [
         {
           label: "Reset Filter",

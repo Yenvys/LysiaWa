@@ -4,6 +4,7 @@ import {
   addAudioBlacklist,
   removeAudioBlacklist,
   listAudioBlacklist,
+  hasAudioBlacklist,
   checkMessageAudioBlacklist,
   isBufferBlacklisted,
   isHashBlacklisted,
@@ -69,7 +70,7 @@ const userWhitelistPlugin = {
 
     switch (action) {
       case "add": {
-        const targetUser = m.quoted?.sender || m.mentions?.[0] || (input ? `${input.replace(/\D/g, "")}@s.whatsapp.net` : "");
+        const targetUser = m.quoted?.sender || m.mentionedJid?.[0] || (input ? `${input.replace(/\D/g, "")}@s.whatsapp.net` : "");
         if (!targetUser) return m.reply(res.format(m.prefix, `${command} add`, "@tag/628xxx", "Tag user atau masukkan nomor telepon target", "Menambahkan user ke daftar izin whitelist"));
 
         await updateUserWhitelist(targetUser, 1);
@@ -186,14 +187,14 @@ const saBlacklistPlugin = {
   },
 
   before: async (m, { sock, isBotAdmin }) => {
-    if (!m || !m.isGroup || m.fromMe) return false;
+    if (!m || !m.isGroup || m.fromMe || !hasAudioBlacklist()) return false;
 
     let check = checkMessageAudioBlacklist(m);
     const stickerObj = m.msg || m.message?.stickerMessage;
     if (!check && stickerObj?.fileSha256) {
       check = isHashBlacklisted(Buffer.from(stickerObj.fileSha256).toString("hex").toLowerCase());
     }
-    if (!check && (m.mtype === "stickerMessage" || m.message?.stickerMessage)) {
+    if (!check && (m.type === "stickerMessage" || m.message?.stickerMessage)) {
       try {
         const buf = typeof m.download === "function" ? await m.download().catch(() => null) : null;
         if (buf && Buffer.isBuffer(buf)) check = isBufferBlacklisted(buf);

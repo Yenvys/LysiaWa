@@ -101,9 +101,12 @@ const cleanPlugin = {
 
     const opt = args[0]?.toLowerCase();
     if (opt === "--session" || opt === "-s") {
-      const sessId = sock.user?.id ? sock.user.id.split(":")[0] : "default";
-      const sessionDir = DATA_PATHS.sessionDir(sessId);
-      if (!fs.existsSync(sessionDir)) return m.reply(res.error);
+      const configuredSessId = process.argv[2] || process.env.SESSION_ID || "default";
+      const fallbackSessId = sock.user?.id ? sock.user.id.split(":")[0] : "default";
+      const sessionDir = fs.existsSync(DATA_PATHS.sessionDir(configuredSessId))
+        ? DATA_PATHS.sessionDir(configuredSessId)
+        : DATA_PATHS.sessionDir(fallbackSessId);
+      if (!fs.existsSync(sessionDir)) return m.reply(res.error("Direktori sesi bot tidak ditemukan."));
 
       const files = await fsPromises.readdir(sessionDir);
       let deleted = 0;
@@ -159,7 +162,7 @@ const setnamebotPlugin = {
       const configPath = path.join(process.cwd(), "src", "config.js");
       if (fs.existsSync(configPath)) {
         let fileContent = fs.readFileSync(configPath, "utf-8");
-        fileContent = fileContent.replace(/botName:\s*["'][^"']*["']/, `botName: "${input.replace(/"/g, '\\"')}"`);
+        fileContent = fileContent.replace(/botName:\s*["'][^"']*["']/, () => `botName: ${JSON.stringify(input)}`);
         fs.writeFileSync(configPath, fileContent, "utf-8");
       }
 

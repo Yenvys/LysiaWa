@@ -333,10 +333,12 @@ const claude = {
       }
 
       if (sub === "list" || sub === "chats") {
+        if (!m.isOwner) return m.reply(res.owner);
         return await handleConversationsList(m);
       }
 
       if (sub === "new" || sub === "reset") {
+        if (!m.isOwner) return m.reply(res.owner);
         await ensureConfigReady({ requireChatId: false });
         await m.react("⏳");
         const keepCurrent = sub === "new" && !/(?:^|\s)-use(?=\s|$)/i.test(restVal) && Boolean(loadClaudeConfig().chatId);
@@ -361,6 +363,7 @@ const claude = {
       }
 
       if (sub === "rename" || sub === "ren") {
+        if (!m.isOwner) return m.reply(res.owner);
         const cfg = loadClaudeConfig();
         if (!restVal) {
           await ensureActiveMetaLoaded();
@@ -387,6 +390,7 @@ const claude = {
       }
 
       if (sub === "pin" || sub === "unpin") {
+        if (!m.isOwner) return m.reply(res.owner);
         const isUnpin = sub === "unpin" || /^(unpin|off|false|batal)\b/i.test(restVal);
         const rawTarget = restVal.replace(/^(unpin|off|false|batal)\s*/i, "").trim();
         const targetId = rawTarget ? extractUuid(rawTarget) || rawTarget : loadClaudeConfig().chatId;
@@ -398,6 +402,7 @@ const claude = {
       }
 
       if (sub === "del" || sub === "delete" || sub === "hapus") {
+        if (!m.isOwner) return m.reply(res.owner);
         if (!restVal) {
           return m.reply(res.format(m.prefix, `${command} del <id/link>`, "https://claude.ai/chat/..."));
         }

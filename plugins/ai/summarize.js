@@ -1,8 +1,8 @@
-import axios from "axios";
 import * as cheerio from "cheerio";
 import { GoogleGenAI } from "@google/genai";
 import { res } from "../../src/response.js";
 import { config } from "../../src/config.js";
+import { assertSafePublicUrl, safeFetch } from "../../src/utils.js";
 
 const MODEL = config.geminiModel || "gemini-3.5-flash-lite";
 
@@ -43,20 +43,24 @@ export default {
       const urlMatch = content.match(/https?:\/\/[^\s]+/i);
       let pageTitle = "";
       if (urlMatch) {
+        const safeUrl = await assertSafePublicUrl(urlMatch[0]);
         try {
-          const pageRes = await axios.get(urlMatch[0], {
+          const pageRes = await safeFetch(safeUrl, {
             headers: {
               "User-Agent":
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             },
-            timeout: 15000,
+            timeoutMs: 15000,
           });
-          const $ = cheerio.load(pageRes.data);
-          pageTitle = $("title").first().text().trim();
-          $("script, style, noscript, nav, footer, header").remove();
-          const extractedText = $("article, main, body").text().replace(/\s+/g, " ").trim();
-          if (extractedText.length > 80) {
-            content = `[Sumber URL: ${urlMatch[0]}]\n[Judul Artikel: ${pageTitle}]\n\n[Konten Teks]:\n${extractedText.slice(0, 9000)}`;
+          if (pageRes.ok) {
+            const html = (await pageRes.text()).slice(0, 500_000);
+            const $ = cheerio.load(html);
+            pageTitle = $("title").first().text().trim();
+            $("script, style, noscript, nav, footer, header").remove();
+            const extractedText = $("article, main, body").text().replace(/\s+/g, " ").trim();
+            if (extractedText.length > 80) {
+              content = `[Sumber URL: ${safeUrl}]\n[Judul Artikel: ${pageTitle}]\n\n[Konten Teks]:\n${extractedText.slice(0, 9000)}`;
+            }
           }
         } catch (fetchErr) {
           console.warn("[SUMMARIZE FETCH WARN]", fetchErr.message);

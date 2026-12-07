@@ -255,8 +255,18 @@ export class Handler {
     };
 
     const tz = { scheduled: true, timezone: "Asia/Jakarta" };
-    this.acCloseTask = cron.schedule(this.ac_closeCron, runAutoClose("announcement", "_Grup telah ditutup otomatis. Selamat beristirahat!_"), tz);
-    this.acOpenTask = cron.schedule(this.ac_openCron, runAutoClose("not_announcement", "_Selamat pagi! Grup telah dibuka kembali. Selamat beraktivitas!_"), tz);
+    const closeExpr = cron.validate(this.ac_closeCron) ? this.ac_closeCron : "30 22 * * 1-5";
+    const openExpr = cron.validate(this.ac_openCron) ? this.ac_openCron : "00 05 * * 1-5";
+    if (closeExpr !== this.ac_closeCron) {
+      this.log.warn("AUTOCLOSE", `Cron tutup tidak valid ("${this.ac_closeCron}"), fallback ke "${closeExpr}"`);
+      this.ac_closeCron = closeExpr;
+    }
+    if (openExpr !== this.ac_openCron) {
+      this.log.warn("AUTOCLOSE", `Cron buka tidak valid ("${this.ac_openCron}"), fallback ke "${openExpr}"`);
+      this.ac_openCron = openExpr;
+    }
+    this.acCloseTask = cron.schedule(closeExpr, runAutoClose("announcement", "_Grup telah ditutup otomatis. Selamat beristirahat!_"), tz);
+    this.acOpenTask = cron.schedule(openExpr, runAutoClose("not_announcement", "_Selamat pagi! Grup telah dibuka kembali. Selamat beraktivitas!_"), tz);
     this.log.info("AutoClose Cron Scheduler Reloaded");
   }
 
@@ -286,8 +296,9 @@ export class Handler {
         if (!settings?.isWhitelist || (!settings.welcome && !settings.goodbye)) return;
 
         const cached = groupCache.get(id);
-        const metadata = cached && Date.now() - cached._cachedAt < 300000 ? cached : await sock.groupMetadata(id).catch(() => ({ subject: "Grup" }));
-        if (metadata.participants && !cached) {
+        const isFreshCache = Boolean(cached && Date.now() - cached._cachedAt < 300000);
+        const metadata = isFreshCache ? cached : await sock.groupMetadata(id).catch(() => ({ subject: "Grup" }));
+        if (metadata.participants && !isFreshCache) {
           metadata._cachedAt = Date.now();
           groupCache.set(id, metadata);
         }
@@ -414,8 +425,14 @@ export class Handler {
     if (!m) return;
     this.log.universal(m);
 
-    const ownerNumbers = Array.isArray(config.ownerNumbers) ? config.ownerNumbers : [];
-    m.isOwner = ownerNumbers.includes(m.sender?.split("@")[0]) || m.fromMe;
+    const envOwners = process.env.OWNER_NUMBERS
+      ? process.env.OWNER_NUMBERS.split(",").map((n) => n.replace(/\D/g, "")).filter(Boolean)
+      : [];
+    const cfgOwners = Array.isArray(config.ownerNumbers)
+      ? config.ownerNumbers.map((n) => String(n).replace(/\D/g, "")).filter(Boolean)
+      : [];
+    const ownerNumbers = [...new Set([...envOwners, ...cfgOwners])];
+    m.isOwner = ownerNumbers.includes(normJid(m.sender)) || m.fromMe;
 
     const settings = m.isGroup ? await getGroupSettings(m.from) : null;
 

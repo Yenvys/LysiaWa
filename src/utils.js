@@ -1,3 +1,6 @@
+import dns from "node:dns/promises";
+import net from "node:net";
+
 export const Tools = {
   delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 
@@ -101,6 +104,122 @@ export function isCommandMessage(handler, body = "") {
 }
 
 let dependencyLogsFiltered = false;
+
+export function isPrivateIp(ip) {
+  const raw = String(ip || "").trim().replace(/^\[|\]$/g, "");
+  const version = net.isIP(raw);
+  if (!version) return true;
+
+  if (version === 4) {
+    const parts = raw.split(".").map((n) => Number(n));
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2)) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a === 198 && b === 51 && parts[2] === 100) return true;
+    if (a === 203 && b === 0 && parts[2] === 113) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+
+  const lower = raw.toLowerCase();
+  if (lower === "::" || lower === "::1") return true;
+  if (lower.startsWith("::ffff:")) {
+    const v4 = lower.slice(7);
+    if (net.isIP(v4) === 4) return isPrivateIp(v4);
+    const hexParts = v4.split(":");
+    if (hexParts.length === 2) {
+      const hi = parseInt(hexParts[0], 16);
+      const lo = parseInt(hexParts[1], 16);
+      if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
+        return isPrivateIp(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`);
+      }
+    }
+    return true;
+  }
+  const firstHextet = lower.split(":")[0] || "";
+  if (/^(fc|fd|fe[89ab]|ff)/i.test(firstHextet)) return true;
+  return false;
+}
+
+export async function assertSafePublicUrl(rawUrl, { allowedHosts = null } = {}) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || "").trim());
+  } catch {
+    throw new Error("URL tidak valid.");
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Hanya protokol http:// dan https:// yang diizinkan.");
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+    throw new Error("Akses ke host lokal/internal diblokir demi keamanan.");
+  }
+
+  if (Array.isArray(allowedHosts) && allowedHosts.length) {
+    const allowed = allowedHosts.some((d) => {
+      const clean = String(d).toLowerCase().replace(/^\.+/, "");
+      return host === clean || host.endsWith(`.${clean}`);
+    });
+    if (!allowed) {
+      throw new Error(`Domain "${host}" tidak diizinkan untuk fitur ini.`);
+    }
+  }
+
+  const bareHost = host.replace(/^\[|\]$/g, "");
+  if (net.isIP(bareHost)) {
+    if (isPrivateIp(bareHost)) {
+      throw new Error("Akses ke alamat IP lokal/privat diblokir demi keamanan.");
+    }
+    return parsed.href;
+  }
+
+  let records;
+  try {
+    records = await dns.lookup(bareHost, { all: true, verbatim: true });
+  } catch {
+    throw new Error(`Host "${bareHost}" tidak dapat di-resolve.`);
+  }
+
+  if (!records?.length || records.some((r) => isPrivateIp(r.address))) {
+    throw new Error("Akses ke alamat jaringan lokal/privat diblokir demi keamanan.");
+  }
+
+  return parsed.href;
+}
+
+export async function safeFetch(rawUrl, options = {}) {
+  const { allowedHosts = null, maxRedirects = 5, timeoutMs = 20000, ...fetchOpts } = options;
+  let currentUrl = await assertSafePublicUrl(rawUrl, { allowedHosts });
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const res = await fetch(currentUrl, {
+      ...fetchOpts,
+      redirect: "manual",
+      signal: fetchOpts.signal || AbortSignal.timeout(timeoutMs),
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc) return res;
+      if (hop === maxRedirects) throw new Error("Terlalu banyak redirect.");
+      const nextUrl = new URL(loc, currentUrl).href;
+      currentUrl = await assertSafePublicUrl(nextUrl, { allowedHosts });
+      continue;
+    }
+
+    return res;
+  }
+  throw new Error("Terlalu banyak redirect.");
+}
 
 export function suppressNoisyLogs() {
   if (dependencyLogsFiltered) return;

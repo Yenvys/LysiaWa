@@ -25,25 +25,75 @@ export const headers = {
 const DATA_TOKEN_PATH = DATA_PATHS.deepseekToken;
 const ROOT_TOKEN_PATH = path.join(process.cwd(), "token.txt");
 
+const WORKER_URL = "https://static.deepseek.com/chat/static/33614.25c7f8f220.js";
+const WASM_URL = "https://static.deepseek.com/chat/static/sha3_wasm_bg.7b9ca65ddd.wasm";
+const MAX_ASSET_BYTES = 5 * 1024 * 1024;
+const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
+
 let workerCache = null;
 let wasmCache = null;
 
 function download(url) {
   return new Promise((resolve, reject) => {
-    https
-      .get(url, (res) => {
-        const chunks = [];
-        res.on("data", (c) => chunks.push(c));
-        res.on("end", () => resolve(Buffer.concat(chunks)));
-        res.on("error", reject);
-      })
-      .on("error", reject);
+    const req = https.get(url, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`Gagal mengunduh aset DeepSeek (HTTP ${res.statusCode})`));
+      }
+      const chunks = [];
+      let total = 0;
+      res.on("data", (c) => {
+        total += c.length;
+        if (total > MAX_ASSET_BYTES) {
+          req.destroy();
+          return reject(new Error("Ukuran aset DeepSeek melebihi batas keamanan."));
+        }
+        chunks.push(c);
+      });
+      res.on("end", () => resolve(Buffer.concat(chunks)));
+      res.on("error", reject);
+    });
+    req.setTimeout(20000, () => {
+      req.destroy(new Error("Timeout saat mengunduh aset DeepSeek."));
+    });
+    req.on("error", reject);
   });
 }
 
+function verifyAssetHash(buf, expectedHex, label) {
+  const actualHex = crypto.createHash("sha256").update(buf).digest("hex");
+  const cleanExpected = String(expectedHex || "").trim().toLowerCase();
+  if (cleanExpected) {
+    if (!/^[a-f0-9]{64}$/.test(cleanExpected)) {
+      throw new Error(`Hash SHA-256 ${label} tidak valid.`);
+    }
+    const a = Buffer.from(actualHex, "hex");
+    const b = Buffer.from(cleanExpected, "hex");
+    if (!crypto.timingSafeEqual(a, b)) {
+      throw new Error(`Verifikasi integritas SHA-256 ${label} gagal (expected ${cleanExpected.slice(0, 12)}..., got ${actualHex.slice(0, 12)}...).`);
+    }
+  }
+  return actualHex;
+}
+
 async function loadAssets() {
-  if (!workerCache) workerCache = (await download("https://static.deepseek.com/chat/static/33614.25c7f8f220.js")).toString();
-  if (!wasmCache) wasmCache = await download("https://static.deepseek.com/chat/static/sha3_wasm_bg.7b9ca65ddd.wasm");
+  if (!workerCache) {
+    const workerBuf = await download(WORKER_URL);
+    verifyAssetHash(workerBuf, process.env.DEEPSEEK_WORKER_SHA256, "DeepSeek worker JS");
+    const script = workerBuf.toString("utf-8");
+    if (!script.trim() || /^\s*<!doctype|^\s*<html/i.test(script)) {
+      throw new Error("Aset worker DeepSeek bukan JavaScript yang valid.");
+    }
+    workerCache = script;
+  }
+  if (!wasmCache) {
+    const wasmBuf = await download(WASM_URL);
+    if (wasmBuf.length < 4 || !wasmBuf.subarray(0, 4).equals(WASM_MAGIC)) {
+      throw new Error("Aset WASM DeepSeek tidak valid (header magic tidak cocok).");
+    }
+    verifyAssetHash(wasmBuf, process.env.DEEPSEEK_WASM_SHA256, "DeepSeek WASM");
+    wasmCache = wasmBuf;
+  }
   return { workerScript: workerCache, wasmBuffer: wasmCache };
 }
 
@@ -72,13 +122,57 @@ export async function solvePow(payload) {
   const { workerScript, wasmBuffer } = await loadAssets();
 
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("PoW timeout")), 60000);
+    const activeTimeouts = new Set();
+    const activeIntervals = new Set();
+    let settled = false;
+
+    const cleanupTimers = () => {
+      for (const t of activeTimeouts) clearTimeout(t);
+      for (const i of activeIntervals) clearInterval(i);
+      activeTimeouts.clear();
+      activeIntervals.clear();
+    };
+
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanupTimers();
+      if (err) reject(err);
+      else resolve(val);
+    };
+
+    const timer = setTimeout(() => finish(new Error("PoW timeout")), 60000);
+    const trackedSetTimeout = (fn, ms, ...args) => {
+      const id = setTimeout(() => {
+        activeTimeouts.delete(id);
+        if (!settled) fn(...args);
+      }, ms);
+      activeTimeouts.add(id);
+      return id;
+    };
+    const trackedClearTimeout = (id) => {
+      activeTimeouts.delete(id);
+      clearTimeout(id);
+    };
+    const trackedSetInterval = (fn, ms, ...args) => {
+      const id = setInterval(() => {
+        if (!settled) fn(...args);
+      }, ms);
+      activeIntervals.add(id);
+      return id;
+    };
+    const trackedClearInterval = (id) => {
+      activeIntervals.delete(id);
+      clearInterval(id);
+    };
+
     const sandbox = {
       console: { log: () => {}, warn: () => {}, error: () => {} },
-      setTimeout,
-      clearTimeout,
-      setInterval,
-      clearInterval,
+      setTimeout: trackedSetTimeout,
+      clearTimeout: trackedClearTimeout,
+      setInterval: trackedSetInterval,
+      clearInterval: trackedClearInterval,
       TextEncoder,
       TextDecoder,
       URL,
@@ -86,9 +180,9 @@ export async function solvePow(payload) {
       WebAssembly,
       crypto,
       location: {
-        href: "https://static.deepseek.com/chat/static/33614.25c7f8f220.js",
+        href: WORKER_URL,
         origin: "https://static.deepseek.com",
-        toString: () => "https://static.deepseek.com/chat/static/33614.25c7f8f220.js",
+        toString: () => WORKER_URL,
       },
       fetch: async (input) => {
         if (String(input).includes("wasm")) {
@@ -98,32 +192,28 @@ export async function solvePow(payload) {
       },
       postMessage: (msg) => {
         if (msg && msg.type === "pow-answer") {
-          clearTimeout(timer);
-          resolve(buildPowToken(payload, msg.answer.answer));
+          finish(null, buildPowToken(payload, msg.answer.answer));
         } else if (msg && msg.type === "pow-error") {
-          clearTimeout(timer);
-          reject(new Error("PoW error: " + (msg.error?.message || JSON.stringify(msg.error))));
+          finish(new Error("PoW error: " + (msg.error?.message || JSON.stringify(msg.error))));
         }
       },
     };
     sandbox.self = sandbox;
     sandbox.window = sandbox;
     sandbox.globalThis = sandbox;
-    const ctx = vm.createContext(sandbox);
+    const ctx = vm.createContext(sandbox, { codeGeneration: { strings: false, wasm: true } });
 
     try {
-      vm.runInContext(workerScript, ctx);
-      setTimeout(() => {
+      vm.runInContext(workerScript, ctx, { timeout: 10000 });
+      trackedSetTimeout(() => {
         const handler = sandbox.onmessage || sandbox.self?.onmessage;
         if (!handler) {
-          clearTimeout(timer);
-          return reject(new Error("Worker tidak memiliki onmessage"));
+          return finish(new Error("Worker tidak memiliki onmessage"));
         }
         handler({ data: { type: "pow-challenge", challenge: cleanPayload } });
       }, 500);
     } catch (error) {
-      clearTimeout(timer);
-      reject(error);
+      finish(error);
     }
   });
 }
