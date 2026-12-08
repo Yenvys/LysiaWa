@@ -1,6 +1,7 @@
 import UserRPG, { getContactDisplayName, resolveRpgJid } from "../../src/rpg/schema.js";
 import { formatYen, getCooldown, getRandom, refreshUser } from "../../src/rpg/core.js";
 import { ROB_TACTICS, getPortfolioSummary, getStockMarket } from "../../src/rpg/marketData.js";
+import { areSameFamily } from "../../src/rpg/family.js";
 import { sendButton } from "../../src/button.js";
 import { res } from "../../src/response.js";
 import { normJid } from "../../src/utils.js";
@@ -176,7 +177,8 @@ const transfer = {
         return m.reply(res.warn(`Saldo dompetmu kurang!\nDompet: *${formatYen(sender.yen)}*\nDibutuhkan: *${formatYen(amount)}*`));
       }
 
-      const fee = Math.max(10, Math.floor(amount * TRANSFER_FEE_RATE));
+      const sameFam = areSameFamily(sender.noWa, receiver.noWa);
+      const fee = sameFam ? 0 : Math.max(10, Math.floor(amount * TRANSFER_FEE_RATE));
       const netReceived = amount - fee;
       if (netReceived <= 0) {
         return m.reply(res.warn(`Nominal terlalu kecil setelah potongan biaya admin.`));
@@ -187,12 +189,13 @@ const transfer = {
       await sender.save();
       await receiver.save();
 
+      const feeLabel = sameFam ? `${formatYen(0)} _(Bebas Pajak Keluarga!)_` : formatYen(fee);
       const teks =
         `『 💸 *TRANSFER BERHASIL* 』\n\n` +
         `> 📤 *Pengirim:* @${normJid(sender.noWa)}\n` +
         `> 📥 *Penerima:* @${normJid(receiver.noWa)}\n` +
         `> 💵 *Nominal:* ${formatYen(amount)}\n` +
-        `> 🧾 *Biaya Admin (3%):* ${formatYen(fee)}\n` +
+        `> 🧾 *Biaya Admin${sameFam ? "" : " (3%)"}:* ${feeLabel}\n` +
         `> ✅ *Diterima:* *${formatYen(netReceived)}*\n` +
         `───────────────────\n` +
         `> 👛 *Sisa Dompetmu:* ${formatYen(sender.yen)}`;

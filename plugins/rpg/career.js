@@ -9,6 +9,7 @@ import {
   prepareSidejobChallenge,
   rollWorkEvent,
 } from "../../src/rpg/marketData.js";
+import { getFamilyBuffs } from "../../src/rpg/family.js";
 import { sendButton } from "../../src/button.js";
 import { res } from "../../src/response.js";
 
@@ -277,8 +278,10 @@ const kerja = {
         const baseGaji = Number(jobData.gaji || 0) + Number(level) * 20;
         const baseExp = Math.floor(Math.random() * 25) + 15;
         const event = rollWorkEvent(baseGaji, baseExp);
+        const famBuffs = getFamilyBuffs(m.sender);
+        const famBonus = famBuffs.workBonusPct > 0 ? Math.round(baseGaji * (famBuffs.workBonusPct / 100)) : 0;
 
-        const totalGaji = Math.max(50, baseGaji + (event?.yenDelta || 0));
+        const totalGaji = Math.max(50, baseGaji + famBonus + (event?.yenDelta || 0));
         const dapetExp = Math.max(5, baseExp + (event?.expDelta || 0));
         const staminaCost = Math.max(5, 15 - (event?.staminaDelta || 0));
 
@@ -288,13 +291,14 @@ const kerja = {
         user.lastKerja = Date.now();
 
         const levelUpMsg = applyLevelUps(user);
+        const famMsg = famBonus > 0 ? `\n💕 *Bonus Keluarga (+${famBuffs.workBonusPct}%):* +${formatYen(famBonus)}` : "";
         const eventMsg = event
           ? `\n\n${event.emoji} *EVENT: ${event.title.toUpperCase()}*\n> ${event.text}`
           : "";
 
         await user.save();
         return m.reply(
-          `*TUGAS SELESAI!*\n\n💰 *Pendapatan:* +${formatYen(totalGaji)}\n✨ *Exp:* +${dapetExp}\n💪 *Stamina:* -${staminaCost} (Sisa: ${user.stamina}/100)${eventMsg}${levelUpMsg}\n\n_Total Dompet : ${formatYen(user.yen)}_`
+          `*TUGAS SELESAI!*\n\n💰 *Pendapatan:* +${formatYen(totalGaji)}${famMsg}\n✨ *Exp:* +${dapetExp}\n💪 *Stamina:* -${staminaCost} (Sisa: ${user.stamina}/100)${eventMsg}${levelUpMsg}\n\n_Total Dompet : ${formatYen(user.yen)}_`
         );
       } catch (err) {
         console.error(err);

@@ -1,6 +1,7 @@
-import UserRPG from "../../src/rpg/schema.js";
+import UserRPG, { getContactDisplayName } from "../../src/rpg/schema.js";
 import { refreshUser, formatYen, getCooldown } from "../../src/rpg/core.js";
 import { BUSINESSES, getPortfolioSummary, getStockMarket } from "../../src/rpg/marketData.js";
+import { getFamilyBuffs, getFamilyContext } from "../../src/rpg/family.js";
 import { setAfk } from "../../src/database.js";
 import { res } from "../../src/response.js";
 import { MARKET_ITEMS } from "./economy.js";
@@ -59,6 +60,13 @@ const profile = {
       const bizLabel = bizDef ? `${bizDef.emoji} ${bizDef.name} (Lv.${user.business.level || 1})` : "Belum ada";
       const porto = getPortfolioSummary(user.stocks, getStockMarket().stocks);
       const totalWealth = (Number(user.yen) || 0) + (Number(user.bank) || 0) + porto.totalValue;
+      const famCtx = getFamilyContext(m.sender);
+      const famBuffs = getFamilyBuffs(m.sender);
+      const relLabel = famCtx.spouseJid
+        ? `💑 Menikah dgn ${getContactDisplayName(famCtx.spouseJid)} (Lv.${famBuffs.affection?.level || 1})`
+        : famCtx.parentFamily
+          ? `👶 Anak Keluarga ${getContactDisplayName(famCtx.parentFamily.partnerA)}`
+          : "Lajang";
 
       const teks =
         `『 👤 *USER STATUS* 』\n\n` +
@@ -72,6 +80,8 @@ const profile = {
         `> 📈 *Saham* : ${formatYen(porto.totalValue)}\n` +
         `> 🏢 *Bisnis* : ${bizLabel}\n` +
         `> 💰 *Total Aset* : *${formatYen(totalWealth)}*\n` +
+        `> 👪 *Keluarga* : ${relLabel}\n` +
+        `> 🏡 *Rumah* : ${famBuffs.house.emoji} ${famBuffs.house.name}\n` +
         `───────────────────\n` +
         `> 🎮 *Status* : ${displayStatus}\n`;
 
@@ -145,14 +155,15 @@ const tidur = {
       if (!user) return m.reply(`_Anda belum terdaftar. Silakan ketik ${m.prefix ?? "."}daftar terlebih dahulu._`);
       if (user.stamina >= 100) return m.reply("_Stamina Anda masih penuh, tidak perlu beristirahat._");
 
-      const cd = getCooldown(user.lastTidur, 60 * 60 * 1000);
-      if (!cd.isReady) return m.reply(`Anda baru saja tidur. Silakan tunggu selama ${Math.ceil(cd.sisaWaktu / 60)} menit lagi.`);
+      const famBuffs = getFamilyBuffs(m.sender);
+      const cd = getCooldown(user.lastTidur, famBuffs.sleepCooldownMs);
+      if (!cd.isReady) return m.reply(`Anda baru saja tidur di *${famBuffs.house.emoji} ${famBuffs.house.name}*. Silakan tunggu selama ${Math.ceil(cd.sisaWaktu / 60)} menit lagi.`);
 
       user.stamina = 100;
       user.lastTidur = Date.now();
       await user.save();
 
-      return m.reply("_Sesi istirahat selesai. Stamina Anda telah sepenuhnya pulih._");
+      return m.reply(`_Sesi istirahat di *${famBuffs.house.emoji} ${famBuffs.house.name}* selesai. Stamina Anda pulih penuh (Cooldown berikutnya: ${famBuffs.house.sleepCooldownMin} menit)._`);
     } catch (e) {
       console.error(e);
       return m.reply(res.error);
