@@ -35,6 +35,15 @@ db.exec(`
     prevPrice INTEGER NOT NULL,
     updatedAt INTEGER NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS rpg_market_news (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    symbol TEXT NOT NULL,
+    sentiment TEXT NOT NULL,
+    headline TEXT NOT NULL,
+    hint TEXT NOT NULL,
+    updatedAt INTEGER NOT NULL
+  );
 `);
 
 // Migrasi kolom baru untuk database rpg_users yang sudah ada sebelumnya

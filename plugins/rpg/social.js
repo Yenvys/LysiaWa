@@ -1,6 +1,7 @@
 import UserRPG, { getContactDisplayName, resolveRpgJid } from "../../src/rpg/schema.js";
 import { formatYen, getCooldown, getRandom, refreshUser } from "../../src/rpg/core.js";
-import { getPortfolioSummary, getStockMarket } from "../../src/rpg/marketData.js";
+import { ROB_TACTICS, getPortfolioSummary, getStockMarket } from "../../src/rpg/marketData.js";
+import { sendButton } from "../../src/button.js";
 import { res } from "../../src/response.js";
 import { normJid } from "../../src/utils.js";
 
@@ -11,7 +12,6 @@ const ROB_COOLDOWN_MS = 15 * 60 * 1000; // 15 menit cooldown pelaku
 const ROB_SHIELD_MS = 30 * 60 * 1000; // 30 menit proteksi korban
 const ROB_STAMINA_COST = 15;
 const ROB_MIN_TARGET_WALLET = 500;
-const ROB_MAX_LOOT = 15000;
 
 function formatMinutes(seconds) {
   const s = Math.max(1, Math.ceil(Number(seconds) || 0));
@@ -149,7 +149,7 @@ const transfer = {
         return m.reply(
           res.format(
             pfx,
-            `${command} @user <nominal>`,
+            `${command} <@user> <nominal>`,
             ["@user 5000", "@user all"],
             `Bisa juga reply pesan target lalu ketik \`${pfx}${command} 5000\`. Minimal ${formatYen(TRANSFER_MIN)}, biaya admin 3%.`,
             "Transfer Yen ke pemain RPG lain"
@@ -208,8 +208,8 @@ const transfer = {
 const rob = {
   cmd: ["rob", "copet", "rampok"],
   category: "rpg",
-  desc: "Coba ambil Yen dari dompet pemain lain (uang di Bank 100% aman)",
-  exec: async (m, { args, command }) => {
+  desc: "Pilih taktik untuk mengambil Yen dari dompet pemain lain (uang Bank aman)",
+  exec: async (m, { sock, args, command }) => {
     try {
       const pfx = m.prefix ?? ".";
       if (!m.isGroup) return m.reply(res.group);
@@ -223,10 +223,10 @@ const rob = {
         return m.reply(
           res.format(
             pfx,
-            `${command} @user`,
+            `${command} <@user>`,
             "@user",
             `Bisa juga reply pesan target. Hanya uang di *dompet* yang bisa diambil — simpan uangmu di Bank (\`${pfx}deposit\`) biar aman!`,
-            "Coba rob dompet pemain lain"
+            "Pilih taktik rob ke dompet pemain lain"
           )
         );
       }
@@ -264,14 +264,108 @@ const rob = {
         );
       }
 
+      if (!sock.robSession) sock.robSession = {};
+      const sessionId = Date.now();
+      sock.robSession[m.sender] = {
+        sessionId,
+        targetNoWa: victim.noWa,
+        expired: Date.now() + 25000,
+        isDone: false,
+      };
+
+      const tactics = Object.values(ROB_TACTICS);
+      const body =
+        `Target terkunci: *${getContactDisplayName(victim.noWa)}*\n` +
+        `Pilih taktik aksimu (biaya ${ROB_STAMINA_COST} Stamina):\n\n` +
+        tactics.map((t) => `> *${t.key}.* ${t.emoji} *${t.name}*\n> ${t.desc}`).join("\n\n") +
+        `\n\n_Batas pilih: 25 detik • Klik tombol atau ketik 1 / 2 / 3._`;
+
+      const buttons = [
+        ...tactics.map((t) => ({
+          name: "quick_reply",
+          displayText: `${t.emoji} ${t.name}`,
+          id: `rob_${t.id}`,
+        })),
+        { name: "quick_reply", displayText: "❌ Batal", id: "rob_cancel" },
+      ];
+
+      await sendButton(
+        sock,
+        m.from,
+        "🥷 *PILIH TAKTIK ROB*",
+        body,
+        "Klik taktik atau ketik 1 / 2 / 3 / batal",
+        buttons,
+        { quoted: m }
+      );
+
+      setTimeout(() => {
+        const s = sock.robSession?.[m.sender];
+        if (s && s.sessionId === sessionId && !s.isDone) {
+          delete sock.robSession[m.sender];
+        }
+      }, 26000);
+    } catch (err) {
+      console.error("[RPG_ROB_ERR]", err);
+      return m.reply(res.error("Terjadi kesalahan saat memulai aksi rob."));
+    }
+  },
+
+  async after(m, { sock }) {
+    const session = sock.robSession?.[m.sender];
+    if (!session || session.isDone) return;
+
+    if (Date.now() > session.expired) {
+      delete sock.robSession[m.sender];
+      return;
+    }
+
+    const raw = (m.text || m.body || "").toLowerCase().trim();
+    if (!raw) return;
+
+    if (raw === "rob_cancel" || raw === "cancel" || raw === "batal") {
+      session.isDone = true;
+      delete sock.robSession[m.sender];
+      return m.reply("🚪 Aksi dibatalkan. Kamu mundur pelan-pelan sebelum dicurigai warga.");
+    }
+
+    const tacticMap = {
+      "1": ROB_TACTICS.sneak,
+      sneak: ROB_TACTICS.sneak,
+      rob_sneak: ROB_TACTICS.sneak,
+      "2": ROB_TACTICS.dash,
+      dash: ROB_TACTICS.dash,
+      rob_dash: ROB_TACTICS.dash,
+      "3": ROB_TACTICS.bluff,
+      bluff: ROB_TACTICS.bluff,
+      rob_bluff: ROB_TACTICS.bluff,
+    };
+
+    const tactic = tacticMap[raw];
+    if (!tactic) return;
+
+    session.isDone = true;
+    delete sock.robSession[m.sender];
+
+    try {
+      const pfx = m.prefix ?? ".";
+      const robber = await UserRPG.findOne({ noWa: m.sender });
+      const victim = await UserRPG.findOne({ noWa: session.targetNoWa });
+      if (!robber || !victim) return;
+
+      if (victim.yen < ROB_MIN_TARGET_WALLET) {
+        return m.reply(`💨 Dompet @${normJid(victim.noWa)} keburu dipindah ke Bank! Aksi gagal tanpa penalti.`, {
+          mentions: [victim.noWa],
+        });
+      }
+
       robber.stamina = Math.max(0, robber.stamina - ROB_STAMINA_COST);
       robber.lastRob = Date.now();
 
-      // Peluang berhasil 45%
-      const success = Math.random() < 0.45;
+      const success = Math.random() < tactic.chance;
       if (success) {
-        const pct = getRandom(15, 35) / 100;
-        const loot = Math.min(ROB_MAX_LOOT, Math.max(100, Math.floor(victim.yen * pct)));
+        const pct = getRandom(tactic.lootMin, tactic.lootMax) / 100;
+        const loot = Math.min(tactic.maxLoot, Math.max(100, Math.floor(victim.yen * pct)));
 
         victim.yen = Math.max(0, victim.yen - loot);
         victim.lastRobbed = Date.now();
@@ -280,20 +374,19 @@ const rob = {
         await robber.save();
         await victim.save();
 
-        const teks =
+        return m.reply(
           `『 🥷 *AKSI ROB BERHASIL!* 』\n\n` +
-          `Kamu berhasil menggasak dompet @${normJid(victim.noWa)} saat dia lengah!\n\n` +
+          `Taktik *${tactic.emoji} ${tactic.name}* sukses menggasak dompet @${normJid(victim.noWa)}!\n\n` +
           `> 💰 *Hasil Jarahan:* +${formatYen(loot)}\n` +
           `> ⚡ *Stamina:* -${ROB_STAMINA_COST} (Sisa: ${robber.stamina}/100)\n` +
           `> 👛 *Dompetmu:* ${formatYen(robber.yen)}\n\n` +
-          `_Tip untuk korban: Simpan uang di Bank pakai *${pfx}deposit all* biar 100% aman!_`;
-
-        return m.reply(teks, { mentions: [victim.noWa] });
+          `_Tip untuk korban: Simpan uang di Bank pakai *${pfx}deposit all* biar 100% aman!_`,
+          { mentions: [victim.noWa] }
+        );
       }
 
-      // Gagal -> ketangkap satpam, kena denda!
-      const rawFine = Math.floor(Math.max(robber.yen, 1000) * (getRandom(10, 20) / 100));
-      const fine = Math.min(robber.yen, Math.min(5000, Math.max(200, rawFine)));
+      const rawFine = Math.floor(Math.max(robber.yen, 1000) * (getRandom(tactic.fineMin, tactic.fineMax) / 100));
+      const fine = Math.min(robber.yen, Math.min(tactic.maxFine, Math.max(200, rawFine)));
       const compensation = Math.floor(fine * 0.5);
 
       robber.yen = Math.max(0, robber.yen - fine);
@@ -302,18 +395,17 @@ const rob = {
       await robber.save();
       if (compensation > 0) await victim.save();
 
-      const teks =
+      return m.reply(
         `『 🚨 *TERTANGKAP SATPAM KOMPLEK!* 』\n\n` +
-        `Aksi rob ke @${normJid(victim.noWa)} ketahuan warga! Kamu diseret ke pos ronda.\n\n` +
+        `Taktik *${tactic.emoji} ${tactic.name}* ke @${normJid(victim.noWa)} ketahuan warga! Kamu diseret ke pos ronda.\n\n` +
         `> 💸 *Denda:* -${formatYen(fine)}\n` +
         (compensation > 0 ? `> 🤝 *Ganti Rugi ke Korban:* +${formatYen(compensation)}\n` : "") +
         `> ⚡ *Stamina:* -${ROB_STAMINA_COST} (Sisa: ${robber.stamina}/100)\n` +
-        `> 👛 *Sisa Dompetmu:* ${formatYen(robber.yen)}`;
-
-      return m.reply(teks, { mentions: [victim.noWa] });
+        `> 👛 *Sisa Dompetmu:* ${formatYen(robber.yen)}`,
+        { mentions: [victim.noWa] }
+      );
     } catch (err) {
-      console.error("[RPG_ROB_ERR]", err);
-      return m.reply(res.error("Terjadi kesalahan saat memproses aksi rob."));
+      console.error("[RPG_ROB_AFTER_ERR]", err);
     }
   },
 };

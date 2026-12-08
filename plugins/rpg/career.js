@@ -4,7 +4,9 @@ import { refreshUser, formatYen, checkLevelUp, getCooldown, getRandom } from "..
 import {
   SIDEJOB_COOLDOWN_MS,
   SIDEJOB_STAMINA_COST,
-  pickSidejob,
+  pickNgulikQuiz,
+  pickSidejobOffers,
+  prepareSidejobChallenge,
   rollWorkEvent,
 } from "../../src/rpg/marketData.js";
 import { sendButton } from "../../src/button.js";
@@ -14,24 +16,41 @@ const parseState = (raw) => {
   try { return JSON.parse(raw); } catch { return null; }
 };
 
-const TECH_TEXTS = [
-  "_Sedang menganalisis dan memperbaiki kegagalan sistem pada bot WhatsApp..._",
-  "_Melakukan konfigurasi lingkungan kerja perangkat lunak di sistem operasi Linux..._",
-  "_Mempelajari dokumentasi struktur skema database Mongoose secara mendalam..._",
-  "_Mengintegrasikan API kecerdasan buatan Gemini guna mengoptimalkan kinerja bot..._",
-  "_Melakukan pembersihan data digital secara berkala guna menjaga stabilitas sistem..._",
-];
+function applyLevelUps(user) {
+  const startLevel = user.level;
+  let totalBonus = 0;
+  while (true) {
+    const up = checkLevelUp(user.exp, user.level);
+    if (!up.isNaik) break;
+    user.level = up.levelBaru;
+    user.exp = up.sisaXp;
+    user.yen += up.hadiah;
+    totalBonus += up.hadiah;
+  }
+  if (user.level > startLevel) {
+    return `\n\n🎊 *LEVEL UP!* 🎊\n📈 Level: *${startLevel}* ➔ *${user.level}*\n🎁 Bonus Kenaikan: *${formatYen(totalBonus)}*`;
+  }
+  return "";
+}
+
+function formatWait(seconds) {
+  const s = Math.max(1, Math.ceil(Number(seconds) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return m > 0 ? `${m} menit ${rem} detik` : `${rem} detik`;
+}
 
 const loker = {
   cmd: ["bursakerja", "loker", "joblist"],
   category: "rpg",
   desc: "Lihat daftar lowongan pekerjaan yang tersedia",
   exec: async (m) => {
-    let teks = `『 🏢 *BURSA KERJA/LOWONGAN PEKERJAAN* 』\n\nCari loker yang sesuai kapasitas level karakter kamu.\n\n`;
+    const pfx = m.prefix ?? ".";
+    let teks = `『 🏢 *BURSA KERJA / LOWONGAN PEKERJAAN* 』\n\nCari loker yang sesuai kapasitas level karakter kamu.\n\n`;
     for (const [key, job] of Object.entries(jobs)) {
       teks += `> 🔑 *ID Lamaran* : \`${key}\`\n> 💼 *Profesi* : ${job.nama}\n> 📈 *Syarat* : Minimal Level ${job.reqLevel}\n> 💵 *Gaji/Task* : ${formatYen(job.gaji)}\n───────────────────\n`;
     }
-    teks += `\n⚙️ *Cara Melamar*:\nKetik: \`${m.prefix ?? "."}apply <ID Lamaran>\`\nContoh: \`${m.prefix ?? "."}apply kuli\``;
+    teks += `\n⚙️ *Cara Melamar*:\nKetik: \`${pfx}apply <ID Lamaran>\`\nContoh: \`${pfx}apply kuli\``;
     return m.reply(teks);
   },
 };
@@ -93,8 +112,9 @@ const apply = {
         m.from,
         `📋 *DIVISI INTERVIEW: ${jobData.nama.toUpperCase()}*`,
         `*Pertanyaan 1:* ${soal1.soal}\n\n❤️ Sisa kesempatan: 2\n_(Ketik *cancel* jika ingin membatalkan)_`,
-        "_Pilih satu opsi jawaban yang benar dari tombol di bawah ini!_",
-        buildOptionButtons(soal1)
+        "Pilih satu opsi jawaban yang benar dari tombol di bawah ini!",
+        buildOptionButtons(soal1),
+        { quoted: m }
       );
     } catch (err) {
       console.error(err);
@@ -146,7 +166,8 @@ const apply = {
             "✅ *JAWABAN BENAR!*",
             `*Pertanyaan 2 (Terakhir):* ${soal2.soal}\n\nSisa Kesempatan: ❤️ ${nyawa}\n_(Ketik *cancel* jika ingin membatalkan)_`,
             "Pilih jawaban yang benar!",
-            buildOptionButtons(soal2)
+            buildOptionButtons(soal2),
+            { quoted: m }
           );
         } else {
           user.pekerjaan = jobData.nama;
@@ -155,7 +176,7 @@ const apply = {
           return m.reply(
             `🎉 *CONGRATS! KAMU DITERIMA!*\n` +
             `> Mulai sekarang kamu sah kerja sebagai *${user.pekerjaan}*.\n` +
-            `> Kontrak upah per task: *¥${jobData.gaji}*.\n` +
+            `> Kontrak upah per task: *${formatYen(jobData.gaji)}*.\n` +
             `_💡 Ketik *${m.prefix ?? "."}kerja* untuk langsung menyelesaikan tugas mu!_`
           );
         }
@@ -180,7 +201,7 @@ const apply = {
 const kerja = {
   cmd: ["kerja", "work"],
   category: "rpg",
-  desc: "Selesaikan pekerjaan untuk mendapatkan gaji dan XP",
+  desc: "Selesaikan tugas kerja interaktif untuk mendapatkan gaji, XP, dan random event",
   exec: async (m, { sock }) => {
     try {
       let user = await UserRPG.findOne({ noWa: m.sender });
@@ -206,12 +227,12 @@ const kerja = {
       if (!sock.workSession) sock.workSession = {};
       sock.workSession[m.sender] = {
         jawaban: task.jawab,
-        expired: Date.now() + 10000,
+        expired: Date.now() + 12000,
         jobKey,
         isDone: false,
       };
 
-      await m.reply(`*💼 ${user.pekerjaan.toUpperCase()}*\n\n*Ketik Cepat:*\n> ${task.soal}\n\n_Waktu pengerjaan: 10 detik!_`);
+      await m.reply(`*💼 ${user.pekerjaan.toUpperCase()}*\n\n*Ketik Cepat:*\n> ${task.soal}\n\n_Waktu pengerjaan: 12 detik!_`);
 
       setTimeout(async () => {
         const session = sock.workSession?.[m.sender];
@@ -227,7 +248,7 @@ const kerja = {
             )
             .catch(() => {});
         }
-      }, 10500);
+      }, 12500);
     } catch (err) {
       console.error(err);
       m.reply("Terjadi kesalahan pada server.");
@@ -266,23 +287,7 @@ const kerja = {
         user.stamina = Math.max(0, Number(user.stamina || 0) - staminaCost);
         user.lastKerja = Date.now();
 
-        let levelUpMsg = "";
-        let levelsGained = 0;
-        let totalBonus = 0;
-        const startLevel = user.level;
-        while (true) {
-          const up = checkLevelUp(user.exp, user.level);
-          if (!up.isNaik) break;
-          user.level = up.levelBaru;
-          user.exp = up.sisaXp;
-          user.yen += up.hadiah;
-          totalBonus += up.hadiah;
-          levelsGained += 1;
-        }
-        if (levelsGained > 0) {
-          levelUpMsg = `\n\n🎊 *LEVEL UP!* 🎊\n📈 Level: *${startLevel}* ➔ *${user.level}*\n🎁 Bonus Kenaikan: *${formatYen(totalBonus)}*`;
-        }
-
+        const levelUpMsg = applyLevelUps(user);
         const eventMsg = event
           ? `\n\n${event.emoji} *EVENT: ${event.title.toUpperCase()}*\n> ${event.text}`
           : "";
@@ -325,48 +330,120 @@ const resign = {
   },
 };
 
+// ==========================================
+// NGULIK INTERAKTIF (KUIS CEPAT VIA BUTTON)
+// ==========================================
 const ngulik = {
   cmd: ["ngulik", "belajar"],
   category: "rpg",
-  desc: "Belajar dan meningkatkan pengalaman teknis",
-  exec: async (m) => {
+  desc: "Sesi kuis belajar tech interaktif untuk menaikkan XP & Level",
+  exec: async (m, { sock }) => {
     try {
-      const user = await UserRPG.findOne({ noWa: m.sender });
-      if (!user) return m.reply(`_Anda belum terdaftar. Silakan ketik ${m.prefix ?? "."}daftar terlebih dahulu._`);
-      if (user.stamina < 20) return m.reply(`_Stamina Anda habis. Silakan istirahat menggunakan perintah ${m.prefix ?? "."}tidur._`);
+      const pfx = m.prefix ?? ".";
+      let user = await UserRPG.findOne({ noWa: m.sender });
+      if (!user) return m.reply(`_Anda belum terdaftar. Silakan ketik ${pfx}daftar terlebih dahulu._`);
+      user = await refreshUser(user);
+
+      if (user.stamina < 20) return m.reply(`_Stamina Anda habis (butuh 20). Istirahat pakai *${pfx}tidur* atau *${pfx}use* item._`);
 
       const cd = getCooldown(user.lastNgulik, 5 * 60 * 1000);
-      if (!cd.isReady) return m.reply(`Kondisi mental Anda belum stabil. Silakan tunggu selama ${cd.sisaWaktu} detik lagi.`);
+      if (!cd.isReady) return m.reply(`🧠 Otak lagi panas! Tunggu *${formatWait(cd.sisaWaktu)}* lagi sebelum ngulik berikutnya.`);
 
-      const xpDapet = getRandom(50, 150);
-      const teks = TECH_TEXTS[Math.floor(Math.random() * TECH_TEXTS.length)];
+      const quiz = pickNgulikQuiz();
+      if (!sock.ngulikSession) sock.ngulikSession = {};
+      const sessionId = Date.now();
+      sock.ngulikSession[m.sender] = {
+        sessionId,
+        quiz,
+        expired: Date.now() + 25000,
+        isDone: false,
+      };
 
-      user.exp = (user.exp || 0) + xpDapet;
-      user.stamina -= 20;
+      const body =
+        `*Kuis Tech:*\n> ${quiz.q}\n\n` +
+        `> *A.* ${quiz.options[0].text}\n` +
+        `> *B.* ${quiz.options[1].text}\n` +
+        `> *C.* ${quiz.options[2].text}\n\n` +
+        `_Jawab benar = XP penuh (90–150 XP) • Waktu: 25 detik!_`;
+
+      const buttons = quiz.options.map((opt) => ({
+        name: "quick_reply",
+        displayText: `${opt.key.toUpperCase()}. ${opt.text}`,
+        id: `ng_${opt.key}`,
+      }));
+
+      await sendButton(sock, m.from, "💻 *SESI NGULIK INTERAKTIF*", body, "Klik tombol jawaban atau ketik A / B / C", buttons, {
+        quoted: m,
+      });
+
+      setTimeout(() => {
+        const s = sock.ngulikSession?.[m.sender];
+        if (s && s.sessionId === sessionId && !s.isDone) {
+          delete sock.ngulikSession[m.sender];
+        }
+      }, 26000);
+    } catch (e) {
+      console.error("[NGULIK_ERR]", e);
+      return m.reply(res.error("Gagal memulai sesi ngulik."));
+    }
+  },
+
+  async after(m, { sock }) {
+    const session = sock.ngulikSession?.[m.sender];
+    if (!session || session.isDone) return;
+
+    if (Date.now() > session.expired) {
+      delete sock.ngulikSession[m.sender];
+      return;
+    }
+
+    const raw = (m.text || m.body || "").toLowerCase().trim();
+    const match = raw.match(/^(?:ng_)?([abc])$/);
+    if (!match) return;
+
+    session.isDone = true;
+    delete sock.ngulikSession[m.sender];
+
+    try {
+      const user = await UserRPG.findOne({ noWa: m.sender });
+      if (!user) return;
+
+      const picked = session.quiz.options.find((o) => o.key === match[1]);
+      const correctOpt = session.quiz.options.find((o) => o.isCorrect);
+      const isRight = Boolean(picked?.isCorrect);
+
+      const xpGain = isRight ? getRandom(90, 150) : getRandom(25, 40);
+      user.exp = (user.exp || 0) + xpGain;
+      user.stamina = Math.max(0, (user.stamina || 0) - 20);
       user.lastNgulik = Date.now();
 
-      const levelUp = checkLevelUp(user.exp, user.level);
-      let pesan = `『 *SESI PEMBELAJARAN TECH* 』\n\n${teks}\n\nXP didapat: +${xpDapet}\nStamina berkurang: -20 (Sisa: ${user.stamina})`;
-      if (levelUp.isNaik) {
-        user.level = levelUp.levelBaru;
-        user.exp = levelUp.sisaXp;
-        pesan += `\n\n🎉 *LEVEL UP!* Anda sekarang berada di Level ${user.level}!`;
-      }
-
+      const levelUpMsg = applyLevelUps(user);
       await user.save();
-      return m.reply(pesan);
-    } catch (e) {
-      console.error(e);
-      return m.reply("Terjadi kesalahan pada sistem database.");
+
+      const header = isRight ? "✅ *JAWABAN BENAR! PAHAM BANGET!*" : "❌ *KURANG TEPAT, TAPI TETAP DAPAT ILMU!*";
+      const answerInfo = isRight
+        ? `> 🎯 Pilihanmu tepat: *${correctOpt.text}*`
+        : `> 💡 Jawaban yang benar: *${correctOpt.key.toUpperCase()}. ${correctOpt.text}*`;
+
+      return m.reply(
+        `『 💻 *HASIL NGULIK* 』\n\n${header}\n${answerInfo}\n\n` +
+        `> ✨ *XP Didapat:* +${xpGain}\n` +
+        `> ⚡ *Stamina:* -20 (Sisa: ${user.stamina}/100)${levelUpMsg}`
+      );
+    } catch (err) {
+      console.error("[NGULIK_AFTER_ERR]", err);
     }
   },
 };
 
+// ==========================================
+// SIDEJOB INTERAKTIF (PILIH PROYEK -> TANTANGAN)
+// ==========================================
 const sidejob = {
   cmd: ["sidejob", "freelance", "sampingan"],
   category: "rpg",
-  desc: "Ambil proyek sampingan / freelance berbayar tinggi (cooldown 20 menit)",
-  exec: async (m) => {
+  desc: "Pilih tawaran proyek sampingan & selesaikan tantangan klien secara interaktif",
+  exec: async (m, { sock }) => {
     try {
       const pfx = m.prefix ?? ".";
       let user = await UserRPG.findOne({ noWa: m.sender });
@@ -375,67 +452,203 @@ const sidejob = {
       user = await refreshUser(user);
       const cd = getCooldown(user.lastSidejob, SIDEJOB_COOLDOWN_MS);
       if (!cd.isReady) {
-        const mins = Math.floor(cd.sisaWaktu / 60);
-        const secs = cd.sisaWaktu % 60;
-        const waitText = mins > 0 ? `${mins} menit ${secs} detik` : `${secs} detik`;
-        return m.reply(`⏳ Belum ada proyek baru yang masuk. Tunggu *${waitText}* lagi untuk ambil sidejob berikutnya.`);
+        return m.reply(`⏳ Belum ada proyek baru yang masuk. Tunggu *${formatWait(cd.sisaWaktu)}* lagi untuk ambil sidejob berikutnya.`);
       }
 
       if (user.stamina < SIDEJOB_STAMINA_COST) {
         return m.reply(`_Stamina tidak mencukupi (butuh ${SIDEJOB_STAMINA_COST}). Istirahat pakai *${pfx}tidur* atau makan item dari *${pfx}inv*._`);
       }
 
-      const gig = pickSidejob(user.level);
-      const levelBonus = user.level * 180;
-      const variance = getRandom(-10, 20) / 100;
-      let pay = Math.max(200, Math.round((gig.basePay + levelBonus) * (1 + variance)));
-      let expGain = getRandom(gig.expMin, gig.expMax);
+      const offers = pickSidejobOffers(user.level);
+      if (!sock.sidejobSession) sock.sidejobSession = {};
+      const sessionId = Date.now();
+      sock.sidejobSession[m.sender] = {
+        sessionId,
+        stage: "pick",
+        offers,
+        expired: Date.now() + 30000,
+        isDone: false,
+      };
 
-      // 30% peluang klien puas banget -> bonus tip!
-      let bonusNote = "";
-      if (Math.random() < 0.3) {
-        const tip = Math.round(pay * (getRandom(20, 35) / 100));
-        pay += tip;
-        expGain += 15;
-        bonusNote = `\n> 🌟 *Bonus Klien Puas:* +${formatYen(tip)} & +15 XP!`;
-      }
+      let body = `Pilih 1 tawaran proyek yang ingin kamu kerjakan (biaya ${SIDEJOB_STAMINA_COST} Stamina):\n\n`;
+      offers.forEach((gig, idx) => {
+        const estPay = gig.basePay + user.level * 180;
+        body += `> *${idx + 1}.* ${gig.emoji} *${gig.title}* _[${gig.tier}]_\n`;
+        body += `> Estimasi bayaran: ~${formatYen(estPay)} • Mode: ${gig.challenge.type === "type" ? "Ketik Cepat" : "Keputusan Klien"}\n\n`;
+      });
+      body += `_Batas pilih: 30 detik • Ketik *cancel* untuk batal._`;
 
-      user.yen += pay;
-      user.exp += expGain;
-      user.stamina = Math.max(0, user.stamina - SIDEJOB_STAMINA_COST);
-      user.lastSidejob = Date.now();
+      const buttons = [
+        ...offers.map((gig, idx) => ({
+          name: "quick_reply",
+          displayText: `${idx + 1}. ${gig.emoji} ${gig.title.slice(0, 22)}`,
+          id: `sj_pick_${idx + 1}`,
+        })),
+        { name: "quick_reply", displayText: "❌ Batal", id: "sj_cancel" },
+      ];
 
-      let levelUpMsg = "";
-      const startLevel = user.level;
-      let totalBonus = 0;
-      while (true) {
-        const up = checkLevelUp(user.exp, user.level);
-        if (!up.isNaik) break;
-        user.level = up.levelBaru;
-        user.exp = up.sisaXp;
-        user.yen += up.hadiah;
-        totalBonus += up.hadiah;
-      }
-      if (user.level > startLevel) {
-        levelUpMsg = `\n\n🎊 *LEVEL UP!* 🎊\n📈 Level: *${startLevel}* ➔ *${user.level}*\n🎁 Bonus Kenaikan: *${formatYen(totalBonus)}*`;
-      }
+      await sendButton(
+        sock,
+        m.from,
+        "🧑‍💻 *PAPAN PROYEK SIDEJOB*",
+        body.trim(),
+        "Klik tombol proyek di bawah atau ketik 1 / 2 / 3",
+        buttons,
+        { quoted: m }
+      );
 
-      await user.save();
-
-      const teks =
-        `『 🧑‍💻 *SIDEJOB SELESAI!* 』\n\n` +
-        `> 📌 *Proyek:* ${gig.title}\n` +
-        `> 📝 _${gig.story}_\n\n` +
-        `> 💰 *Bayaran:* +${formatYen(pay)}\n` +
-        `> ✨ *Exp:* +${expGain}\n` +
-        `> ⚡ *Stamina:* -${SIDEJOB_STAMINA_COST} (Sisa: ${user.stamina}/100)` +
-        `${bonusNote}${levelUpMsg}\n\n` +
-        `_Total Dompet : ${formatYen(user.yen)}_`;
-
-      return m.reply(teks);
+      setTimeout(() => {
+        const s = sock.sidejobSession?.[m.sender];
+        if (s && s.sessionId === sessionId && !s.isDone && s.stage === "pick") {
+          delete sock.sidejobSession[m.sender];
+        }
+      }, 31000);
     } catch (err) {
       console.error("[RPG_SIDEJOB_ERR]", err);
-      return m.reply(res.error("Gagal memproses sidejob."));
+      return m.reply(res.error("Gagal memuat papan proyek sidejob."));
+    }
+  },
+
+  async after(m, { sock }) {
+    const session = sock.sidejobSession?.[m.sender];
+    if (!session || session.isDone) return;
+
+    if (Date.now() > session.expired) {
+      delete sock.sidejobSession[m.sender];
+      return;
+    }
+
+    const raw = (m.text || m.body || "").toLowerCase().trim();
+    if (!raw) return;
+
+    if (raw === "sj_cancel" || raw === "cancel" || raw === "batal") {
+      session.isDone = true;
+      delete sock.sidejobSession[m.sender];
+      return m.reply("🚪 Sesi sidejob dibatalkan. Staminamu tidak terpotong.");
+    }
+
+    // TAHAP 1: PILIH PROYEK
+    if (session.stage === "pick") {
+      const pickMatch = raw.match(/^(?:sj_pick_)?([123])$/);
+      if (!pickMatch) return;
+
+      const idx = parseInt(pickMatch[1], 10) - 1;
+      const gig = session.offers[idx];
+      if (!gig) return;
+
+      const challenge = prepareSidejobChallenge(gig);
+      const challengeSessionId = Date.now();
+      session.stage = "challenge";
+      session.gig = gig;
+      session.challenge = challenge;
+      session.challengeSessionId = challengeSessionId;
+      session.expired = Date.now() + 25000;
+
+      if (challenge.type === "type") {
+        await m.reply(
+          `『 ${gig.emoji} *PROYEK: ${gig.title.toUpperCase()}* 』\n\n` +
+          `*Tantangan Klien (Ketik Cepat):*\n> ${challenge.prompt}\n\n` +
+          `_Waktu pengerjaan: 25 detik!_`
+        );
+      } else {
+        const body =
+          `*Situasi Klien:*\n> ${challenge.prompt}\n\n` +
+          challenge.options.map((o) => `> *${o.key.toUpperCase()}.* ${o.label}`).join("\n") +
+          `\n\n_Pilih tindakan terbaik dalam 25 detik!_`;
+
+        const buttons = challenge.options.map((o) => ({
+          name: "quick_reply",
+          displayText: `${o.key.toUpperCase()}. ${o.label.slice(0, 24)}`,
+          id: `sj_ans_${o.key}`,
+        }));
+
+        await sendButton(
+          sock,
+          m.from,
+          `${gig.emoji} *PROYEK: ${gig.title.toUpperCase()}*`,
+          body,
+          "Klik tombol pilihan atau ketik A / B / C",
+          buttons,
+          { quoted: m }
+        );
+      }
+
+      setTimeout(async () => {
+        const s = sock.sidejobSession?.[m.sender];
+        if (s && s.challengeSessionId === challengeSessionId && !s.isDone) {
+          delete sock.sidejobSession[m.sender];
+          await sock
+            .sendMessage(
+              m.from,
+              { text: `🐌 *DEADLINE TERLEWAT!*\nProyek *${gig.title}* dibatalkan klien karena kamu tidak merespons tepat waktu.` },
+              { quoted: m }
+            )
+            .catch(() => {});
+        }
+      }, 25500);
+      return;
+    }
+
+    // TAHAP 2: SELESAIKAN TANTANGAN PROYEK
+    if (session.stage === "challenge") {
+      const { gig, challenge } = session;
+      let mult = 1.0;
+      let expBonus = 0;
+      let feedback = "";
+      let verdict = "";
+
+      if (challenge.type === "choice") {
+        const ansMatch = raw.match(/^(?:sj_ans_)?([abc])$/);
+        if (!ansMatch) return;
+        const chosen = challenge.options.find((o) => o.key === ansMatch[1]);
+        if (!chosen) return;
+        mult = chosen.mult;
+        expBonus = chosen.expBonus;
+        feedback = chosen.feedback;
+        verdict = mult >= 1.2 ? "🌟 *HASIL SEMPURNA!*" : mult >= 0.8 ? "✅ *PROYEK SELESAI*" : "⚠️ *KLIEN KURANG PUAS*";
+      } else {
+        // Ignore unrelated bot commands while typing answer
+        if (/^[./!#]/.test(raw)) return;
+        const normalizedInput = raw.replace(/\s+/g, " ").trim();
+        const isCorrect = normalizedInput === challenge.answer.toLowerCase();
+        mult = isCorrect ? 1.25 : 0.4;
+        expBonus = isCorrect ? 25 : 0;
+        feedback = isCorrect ? challenge.successFeedback : `${challenge.failFeedback} (Jawaban tepat: *${challenge.answer}*)`;
+        verdict = isCorrect ? "🌟 *EKSEKUSI SEMPURNA!*" : "⚠️ *KURANG TEPAT*";
+      }
+
+      session.isDone = true;
+      delete sock.sidejobSession[m.sender];
+
+      try {
+        const user = await UserRPG.findOne({ noWa: m.sender });
+        if (!user) return;
+
+        const basePay = gig.basePay + user.level * 180;
+        const pay = Math.max(150, Math.round(basePay * mult));
+        const expGain = Math.max(15, Math.round(getRandom(gig.expMin, gig.expMax) * Math.min(1.1, mult)) + expBonus);
+
+        user.yen += pay;
+        user.exp += expGain;
+        user.stamina = Math.max(0, user.stamina - SIDEJOB_STAMINA_COST);
+        user.lastSidejob = Date.now();
+
+        const levelUpMsg = applyLevelUps(user);
+        await user.save();
+
+        return m.reply(
+          `『 ${gig.emoji} *LAPORAN SIDEJOB* 』\n\n` +
+          `${verdict}\n` +
+          `> 📌 *Proyek:* ${gig.title}\n` +
+          `> 💬 _${feedback}_\n\n` +
+          `> 💰 *Bayaran:* +${formatYen(pay)}\n` +
+          `> ✨ *Exp:* +${expGain}\n` +
+          `> ⚡ *Stamina:* -${SIDEJOB_STAMINA_COST} (Sisa: ${user.stamina}/100)${levelUpMsg}\n\n` +
+          `_Total Dompet : ${formatYen(user.yen)}_`
+        );
+      } catch (err) {
+        console.error("[RPG_SIDEJOB_AFTER_ERR]", err);
+      }
     }
   },
 };

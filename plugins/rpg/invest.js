@@ -11,7 +11,9 @@ import {
   getPendingBusinessIncome,
   getPortfolioSummary,
   getStockMarket,
+  pickBusinessScenario,
 } from "../../src/rpg/marketData.js";
+import { sendButton } from "../../src/button.js";
 import { res } from "../../src/response.js";
 
 function formatDurationShort(ms) {
@@ -24,13 +26,13 @@ function formatDurationShort(ms) {
 }
 
 // ==========================================
-// 1. BISNIS (PASSIVE INCOME)
+// 1. BISNIS (INTERAKTIF DENGAN BUTTON & KEPUTUSAN OPERASIONAL)
 // ==========================================
 const bisnis = {
   cmd: ["bisnis", "usaha", "collect"],
   category: "rpg",
-  desc: "Bangun usaha, upgrade level, dan klaim omzet pasif tiap jam",
-  exec: async (m, { args, command }) => {
+  desc: "Bangun usaha, kelola keputusan operasional, upgrade level, dan klaim omzet",
+  exec: async (m, { sock, args, command }) => {
     try {
       const pfx = m.prefix ?? ".";
       const user = await UserRPG.findOne({ noWa: m.sender });
@@ -42,8 +44,8 @@ const bisnis = {
 
       const hasBiz = Boolean(user.business?.id && BUSINESSES[user.business.id]);
 
-      // Klaim omzet (.bisnis klaim / .collect)
-      if (["klaim", "claim", "collect", "panen", "omzet"].includes(sub)) {
+      // Klaim omzet interaktif (.bisnis klaim / .collect) -> mini keputusan operasional
+      if (["klaim", "claim", "collect", "panen", "omzet", "kelola"].includes(sub)) {
         if (!hasBiz) {
           return m.reply(`_Kamu belum punya bisnis! Ketik *${pfx}bisnis* untuk lihat daftar usaha._`);
         }
@@ -55,17 +57,47 @@ const bisnis = {
           );
         }
 
-        user.yen += pending.amount;
-        user.business.lastCollect = Date.now();
-        await user.save();
+        const scenario = pickBusinessScenario();
+        if (!sock.bizOpsSession) sock.bizOpsSession = {};
+        const sessionId = Date.now();
+        sock.bizOpsSession[m.sender] = {
+          sessionId,
+          bizId: def.id,
+          scenario,
+          expired: Date.now() + 25000,
+          isDone: false,
+        };
 
-        return m.reply(
-          `『 💰 *OMZET BISNIS CAIR* 』\n\n` +
+        const body =
           `> ${def.emoji} *Usaha:* ${def.name} (Lv.${user.business.level})\n` +
-          `> ⏱️ *Durasi:* ${formatDurationShort(pending.elapsedMs)}${pending.capped ? ` _(Maks ${MAX_COLLECT_HOURS} jam)_` : ""}\n` +
-          `> 💵 *Omzet Masuk:* +${formatYen(pending.amount)}\n` +
-          `> 👛 *Dompet Sekarang:* ${formatYen(user.yen)}`
+          `> 💰 *Omzet Terkumpul:* ${formatYen(pending.amount)} (${formatDurationShort(pending.elapsedMs)})\n\n` +
+          `*Keputusan Operasional Sebelum Tutup Kas:*\n> ${scenario.prompt}\n\n` +
+          scenario.options.map((o) => `> *${o.key.toUpperCase()}.* ${o.label}`).join("\n") +
+          `\n\n_Keputusan tepat memberi bonus omzet hingga +30%! Waktu: 25 detik._`;
+
+        const buttons = scenario.options.map((o) => ({
+          name: "quick_reply",
+          displayText: `${o.key.toUpperCase()}. ${o.label.slice(0, 24)}`,
+          id: `biz_${o.key}`,
+        }));
+
+        await sendButton(
+          sock,
+          m.from,
+          `🏢 *KELOLA & CAIRKAN OMZET*`,
+          body,
+          "Klik keputusan terbaik atau ketik A / B / C",
+          buttons,
+          { quoted: m }
         );
+
+        setTimeout(() => {
+          const s = sock.bizOpsSession?.[m.sender];
+          if (s && s.sessionId === sessionId && !s.isDone) {
+            delete sock.bizOpsSession[m.sender];
+          }
+        }, 26000);
+        return;
       }
 
       // Buka bisnis baru (.bisnis buka <id>)
@@ -79,7 +111,7 @@ const bisnis = {
         const def = BUSINESSES[arg1];
         if (!def) {
           return m.reply(
-            res.format(pfx, "bisnis buka <id>", Object.keys(BUSINESSES).map((id) => `buka ${id}`), "Pilih ID usaha dari daftar bisnis.")
+            res.format(pfx, "bisnis buka <id>", Object.keys(BUSINESSES), "Pilih ID usaha dari daftar bisnis.", "Buka usaha baru")
           );
         }
         if (user.level < def.reqLevel) {
@@ -101,7 +133,7 @@ const bisnis = {
           `> 💸 *Modal:* ${formatYen(def.cost)}\n` +
           `> 📈 *Omzet:* ${formatYen(def.incomePerHour)} / jam\n` +
           `> 👛 *Sisa Dompet:* ${formatYen(user.yen)}\n\n` +
-          `_Omzet otomatis jalan tiap jam (maks tampung ${MAX_COLLECT_HOURS} jam). Cairkan kapan saja dengan *${pfx}collect*!_`
+          `_Omzet berjalan otomatis (maks tampung ${MAX_COLLECT_HOURS} jam). Kelola & cairkan pakai *${pfx}collect*!_`
         );
       }
 
@@ -121,7 +153,6 @@ const bisnis = {
           );
         }
 
-        // Cairkan otomatis omzet lama sebelum naik level
         const pending = getPendingBusinessIncome(user.business);
         user.yen = user.yen - cost + pending.amount;
         user.business.level = curLv + 1;
@@ -161,58 +192,133 @@ const bisnis = {
         );
       }
 
-      // Overview status bisnis + daftar usaha
-      let teks = `『 🏢 *PUSAT BISNIS & USAHA* 』\n\n`;
+      // Overview status bisnis + tombol interaktif
+      let body = `> 👛 *Dompet:* ${formatYen(user.yen)} • 🆙 *Level:* Lv.${user.level}\n\n`;
+      const buttons = [];
+
       if (hasBiz) {
         const def = BUSINESSES[user.business.id];
         const curLv = Number(user.business.level) || 1;
         const pending = getPendingBusinessIncome(user.business);
         const upCost = getBusinessUpgradeCost(def.id, curLv);
 
-        teks += `*♯ Bisnismu Saat Ini*\n`;
-        teks += `> ${def.emoji} *Nama:* ${def.name} (Lv.${curLv}/${MAX_BUSINESS_LEVEL})\n`;
-        teks += `> 📈 *Omzet:* ${formatYen(pending.ratePerHour)} / jam\n`;
-        teks += `> 💰 *Siap Klaim:* *${formatYen(pending.amount)}* (${formatDurationShort(pending.elapsedMs)}${pending.capped ? " — PENUH!" : ""})\n`;
-        teks += upCost
+        body += `*♯ Bisnismu Saat Ini*\n`;
+        body += `> ${def.emoji} *Nama:* ${def.name} (Lv.${curLv}/${MAX_BUSINESS_LEVEL})\n`;
+        body += `> 📈 *Omzet:* ${formatYen(pending.ratePerHour)} / jam\n`;
+        body += `> 💰 *Siap Klaim:* *${formatYen(pending.amount)}* (${formatDurationShort(pending.elapsedMs)}${pending.capped ? " — PENUH!" : ""})\n`;
+        body += upCost
           ? `> ⬆️ *Upgrade Lv.${curLv + 1}:* ${formatYen(upCost)}\n`
           : `> 🏆 *Status:* Level Maksimal\n`;
-        teks += `\n*Perintah Cepat:*\n> • \`${pfx}collect\` — Cairkan omzet\n> • \`${pfx}bisnis upgrade\` — Naikkan level\n> • \`${pfx}bisnis jual\` — Jual usaha (refund 60%)\n\n`;
+
+        buttons.push({ name: "quick_reply", displayText: "💰 Kelola & Klaim Omzet", id: `${pfx}collect` });
+        if (upCost) {
+          buttons.push({ name: "quick_reply", displayText: `⬆️ Upgrade (${formatYen(upCost)})`, id: `${pfx}bisnis upgrade` });
+        }
+        buttons.push({ name: "quick_reply", displayText: "🏷️ Jual Usaha", id: `${pfx}bisnis jual` });
       } else {
-        teks += `_Kamu belum memiliki bisnis aktif._\n\n`;
+        body += `_Kamu belum memiliki bisnis aktif. Pilih usaha di bawah untuk mulai membangun passive income!_\n\n`;
+        body += `*♯ Daftar Peluang Usaha*\n`;
+        const rows = [];
+        for (const def of Object.values(BUSINESSES)) {
+          const unlocked = user.level >= def.reqLevel;
+          body += `> ${unlocked ? "✅" : "🔒"} ${def.emoji} *${def.name}* (ID: \`${def.id}\`)\n`;
+          body += `> Min Lv.${def.reqLevel} • Modal ${formatYen(def.cost)} • ${formatYen(def.incomePerHour)}/jam\n`;
+          rows.push({
+            title: `${def.emoji} ${def.name} ${unlocked ? "" : "(Terkunci)"}`.trim(),
+            description: `Min Lv.${def.reqLevel} | Modal ${formatYen(def.cost)} | ${formatYen(def.incomePerHour)}/jam`,
+            id: `${pfx}bisnis buka ${def.id}`,
+          });
+        }
+        buttons.push({
+          name: "single_select",
+          displayText: "🏪 Pilih & Buka Usaha",
+          sections: [{ title: "Daftar Usaha Tersedia", rows }],
+        });
       }
 
-      teks += `*♯ Daftar Peluang Usaha*\n`;
-      for (const def of Object.values(BUSINESSES)) {
-        const lock = user.level >= def.reqLevel ? "✅" : "🔒";
-        teks += `> ${lock} ${def.emoji} *${def.name}* (\`${def.id}\`)\n`;
-        teks += `>    Min Lv.${def.reqLevel} • Modal ${formatYen(def.cost)} • ${formatYen(def.incomePerHour)}/jam\n`;
-      }
-      if (!hasBiz) {
-        teks += `\n_Mulai usaha: \`${pfx}bisnis buka <id>\` (contoh: \`${pfx}bisnis buka angkringan\`)_`;
-      }
-
-      return m.reply(teks.trim());
+      return await sendButton(
+        sock,
+        m.from,
+        "🏢 *PUSAT BISNIS & USAHA*",
+        body.trim(),
+        hasBiz ? "Gunakan tombol di bawah untuk mengelola usahamu" : `Klik tombol atau ketik ${pfx}bisnis buka <id>`,
+        buttons,
+        { quoted: m }
+      );
     } catch (err) {
       console.error("[RPG_BISNIS_ERR]", err);
       return m.reply(res.error("Gagal memproses sistem bisnis."));
     }
   },
+
+  async after(m, { sock }) {
+    const session = sock.bizOpsSession?.[m.sender];
+    if (!session || session.isDone) return;
+
+    if (Date.now() > session.expired) {
+      delete sock.bizOpsSession[m.sender];
+      return;
+    }
+
+    const raw = (m.text || m.body || "").toLowerCase().trim();
+    const match = raw.match(/^(?:biz_)?([abc])$/);
+    if (!match) return;
+
+    session.isDone = true;
+    delete sock.bizOpsSession[m.sender];
+
+    try {
+      const user = await UserRPG.findOne({ noWa: m.sender });
+      if (!user || user.business?.id !== session.bizId) return;
+
+      const def = BUSINESSES[session.bizId];
+      const chosen = session.scenario.options.find((o) => o.key === match[1]);
+      if (!def || !chosen) return;
+
+      const pending = getPendingBusinessIncome(user.business);
+      const finalAmount = Math.max(10, Math.round(pending.amount * chosen.mult));
+
+      user.yen += finalAmount;
+      user.business.lastCollect = Date.now();
+      await user.save();
+
+      const bonusDiff = finalAmount - pending.amount;
+      const bonusLine =
+        bonusDiff > 0
+          ? `> 🌟 *Bonus Keputusan:* +${formatYen(bonusDiff)}\n`
+          : bonusDiff < 0
+            ? `> ⚠️ *Penyesuaian:* -${formatYen(Math.abs(bonusDiff))}\n`
+            : "";
+
+      return m.reply(
+        `『 💰 *OMZET BISNIS CAIR* 』\n\n` +
+        `> ${def.emoji} *Usaha:* ${def.name} (Lv.${user.business.level})\n` +
+        `> 💬 _${chosen.result}_\n\n` +
+        `> 💵 *Omzet Dasar:* ${formatYen(pending.amount)}\n` +
+        `${bonusLine}` +
+        `> ✅ *Total Masuk:* *+${formatYen(finalAmount)}*\n` +
+        `> 👛 *Dompet Sekarang:* ${formatYen(user.yen)}`
+      );
+    } catch (err) {
+      console.error("[RPG_BISNIS_AFTER_ERR]", err);
+    }
+  },
 };
 
 // ==========================================
-// 2. SAHAM (PASAR DINAMIS)
+// 2. SAHAM (PASAR DINAMIS + BERITA + BUTTON TRADING)
 // ==========================================
 const saham = {
   cmd: ["saham", "invest", "porto"],
   category: "rpg",
-  desc: "Beli & jual saham emiten lokal dengan harga dinamis tiap 15 menit",
-  exec: async (m, { args, command }) => {
+  desc: "Trading saham emiten lokal dengan berita pasar & harga dinamis tiap 15 menit",
+  exec: async (m, { sock, args, command }) => {
     try {
       const pfx = m.prefix ?? ".";
       const user = await UserRPG.findOne({ noWa: m.sender });
       if (!user) return m.reply(`_Kamu belum terdaftar! Ketik *${pfx}daftar* terlebih dahulu._`);
 
-      const { stocks: market, nextUpdateInMs } = getStockMarket();
+      const { stocks: market, news, nextUpdateInMs } = getStockMarket();
       const invoked = (command || "").toLowerCase();
       const sub = invoked === "porto" ? "porto" : (args[0] || "").toLowerCase();
 
@@ -227,15 +333,22 @@ const saham = {
             res.format(
               pfx,
               "saham beli <KODE> <jumlah>",
-              ["beli KULI 5", "beli LYSA all"],
-              `Kode tersedia: ${Object.keys(STOCK_DEFS).join(", ")}.`
+              ["KULI 5", "LYSA all"],
+              `KODE = singkatan saham di papan bursa (${Object.keys(STOCK_DEFS).join(", ")}).`,
+              "Beli saham di Bursa Saham Lysia"
             )
           );
         }
 
         const qty = qtyRaw === "all" ? Math.floor(user.yen / stock.price) : parseInt(qtyRaw, 10);
         if (!Number.isFinite(qty) || qty <= 0) {
-          return m.reply(res.warn(qtyRaw === "all" ? `Dompetmu tidak cukup untuk membeli 1 lembar *${symbol}* (${formatYen(stock.price)}).` : "Jumlah pembelian tidak valid."));
+          return m.reply(
+            res.warn(
+              qtyRaw === "all"
+                ? `Dompetmu tidak cukup untuk membeli 1 lembar *${symbol}* (${formatYen(stock.price)}).`
+                : "Jumlah pembelian tidak valid."
+            )
+          );
         }
 
         const totalCost = qty * stock.price;
@@ -255,7 +368,7 @@ const saham = {
 
         return m.reply(
           `『 📈 *PEMBELIAN SAHAM BERHASIL* 』\n\n` +
-          `> 🏷️ *Emiten:* ${stock.symbol} (${stock.name})\n` +
+          `> 🏷️ *Kode:* \`${stock.symbol}\` — ${stock.name}\n` +
           `> 📦 *Dibeli:* ${qty} lembar @ ${formatYen(stock.price)}\n` +
           `> 💸 *Total Bayar:* -${formatYen(totalCost)}\n` +
           `> 📊 *Total Kepemilikan:* ${newQty} lembar (Avg ${formatYen(Math.round(newAvg))})\n` +
@@ -271,7 +384,13 @@ const saham = {
 
         if (!stock || !qtyRaw) {
           return m.reply(
-            res.format(pfx, "saham jual <KODE> <jumlah>", ["jual KULI 5", "jual KULI all"], "Jual saham dari portofoliomu.")
+            res.format(
+              pfx,
+              "saham jual <KODE> <jumlah>",
+              ["KULI 5", "KULI all"],
+              `KODE = singkatan saham yang kamu miliki (${Object.keys(STOCK_DEFS).join(", ")}).`,
+              "Jual saham dari portofolio"
+            )
           );
         }
 
@@ -301,7 +420,7 @@ const saham = {
 
         return m.reply(
           `『 💵 *PENJUALAN SAHAM BERHASIL* 』\n\n` +
-          `> 🏷️ *Emiten:* ${stock.symbol} (${stock.name})\n` +
+          `> 🏷️ *Kode:* \`${stock.symbol}\` — ${stock.name}\n` +
           `> 📦 *Dijual:* ${qty} lembar @ ${formatYen(stock.price)}\n` +
           `> 💰 *Hasil Jual:* +${formatYen(proceeds)}\n` +
           `> ${pnl >= 0 ? "🟢" : "🔴"} *Profit/Loss:* ${pnlSign}${formatYen(Math.abs(pnl))}\n` +
@@ -313,42 +432,117 @@ const saham = {
       const porto = getPortfolioSummary(user.stocks, market);
       if (["porto", "portofolio", "portfolio", "cek"].includes(sub)) {
         if (!porto.holdings.length) {
-          return m.reply(`📊 *PORTOFOLIO SAHAM*\n\n_Belum ada saham yang kamu miliki. Cek bursa di *${pfx}saham*!_`);
+          return m.reply(`📊 *PORTOFOLIO SAHAM*\n\n_Belum ada saham yang kamu miliki. Buka bursa di *${pfx}saham* untuk mulai trading!_`);
         }
 
-        let teks = `『 📊 *PORTOFOLIO SAHAM* 』\n\n`;
+        let body = "";
+        const sellRows = [];
         for (const h of porto.holdings) {
           const sign = h.pnl >= 0 ? "+" : "-";
           const dot = h.pnl > 0 ? "🟢" : h.pnl < 0 ? "🔴" : "⚪";
-          teks += `> *${h.symbol}* — ${h.qty} lembar\n`;
-          teks += `>   Avg ${formatYen(h.avgPrice)} ➔ Kini *${formatYen(h.currentPrice)}*\n`;
-          teks += `>   Nilai: ${formatYen(h.value)} (${dot} ${sign}${formatYen(Math.abs(h.pnl))} / ${sign}${Math.abs(h.pnlPct).toFixed(1)}%)\n`;
+          body += `> *${h.symbol}* — ${h.qty} lembar\n`;
+          body += `> Avg ${formatYen(h.avgPrice)} ➔ Kini *${formatYen(h.currentPrice)}*\n`;
+          body += `> Nilai: ${formatYen(h.value)} (${dot} ${sign}${formatYen(Math.abs(h.pnl))} / ${sign}${Math.abs(h.pnlPct).toFixed(1)}%)\n\n`;
+          sellRows.push({
+            title: `Jual Semua ${h.symbol} (${h.qty} lembar)`,
+            description: `Estimasi cair ${formatYen(h.value)} (${sign}${formatYen(Math.abs(h.pnl))})`,
+            id: `${pfx}saham jual ${h.symbol} all`,
+          });
         }
         const totalSign = porto.totalPnl >= 0 ? "+" : "-";
-        teks += `───────────────────\n`;
-        teks += `> 💼 *Total Nilai Saham:* *${formatYen(porto.totalValue)}*\n`;
-        teks += `> ${porto.totalPnl >= 0 ? "🟢" : "🔴"} *Total P/L:* ${totalSign}${formatYen(Math.abs(porto.totalPnl))} (${totalSign}${Math.abs(porto.totalPnlPct).toFixed(1)}%)\n`;
-        teks += `\n_Jual saham: \`${pfx}saham jual <KODE> <jumlah|all>\`_`;
-        return m.reply(teks.trim());
+        body += `───────────────────\n`;
+        body += `> 💼 *Total Nilai Saham:* *${formatYen(porto.totalValue)}*\n`;
+        body += `> ${porto.totalPnl >= 0 ? "🟢" : "🔴"} *Total P/L:* ${totalSign}${formatYen(Math.abs(porto.totalPnl))} (${totalSign}${Math.abs(porto.totalPnlPct).toFixed(1)}%)`;
+
+        return await sendButton(
+          sock,
+          m.from,
+          "📊 *PORTOFOLIO SAHAM*",
+          body.trim(),
+          "Pilih saham untuk jual cepat atau kembali ke bursa",
+          [
+            { name: "single_select", displayText: "💵 Jual Saham Cepat", sections: [{ title: "Portofoliomu", rows: sellRows }] },
+            { name: "quick_reply", displayText: "📈 Buka Bursa Saham", id: `${pfx}saham` },
+          ],
+          { quoted: m }
+        );
       }
 
-      // Papan bursa saham (.saham)
-      let teks = `『 📈 *BURSA SAHAM LYSIA* 』\n> ⏱️ *Update harga berikutnya:* ${formatDurationShort(nextUpdateInMs)}\n> 👛 *Dompet:* ${formatYen(user.yen)}\n\n`;
+      // Papan bursa saham interaktif (.saham)
+      let body =
+        `> ⏱️ *Update harga berikutnya:* ${formatDurationShort(nextUpdateInMs)}\n` +
+        `> 👛 *Dompet:* ${formatYen(user.yen)}\n`;
+
+      if (news) {
+        const badge = news.sentiment === "bull" ? "🟢 SINYAL NAIK" : "🔴 SINYAL TURUN";
+        body += `\n*📰 Berita Pasar (${badge} • \`${news.symbol}\`)*\n`;
+        body += `> ${news.headline}\n`;
+        body += `> _${news.hint}_\n`;
+      }
+
+      body += `\n*♯ Daftar Emiten (Gunakan Kode untuk Beli/Jual)*\n`;
+      const buyRows = [];
       for (const s of Object.values(market)) {
         const icon = s.diff > 0 ? "📈" : s.diff < 0 ? "📉" : "➖";
         const sign = s.diff > 0 ? "+" : "";
         const owned = Number(user.stocks?.[s.symbol]?.qty) || 0;
-        teks += `> ${icon} *${s.symbol}* — *${formatYen(s.price)}* (${sign}${s.pct.toFixed(1)}%)\n`;
-        teks += `>    _${s.name}_ • ${s.sector}${owned > 0 ? ` • Punya: *${owned}*` : ""}\n`;
+        body += `> ${icon} Kode *\`${s.symbol}\`* — *${formatYen(s.price)}* (${sign}${s.pct.toFixed(1)}%)\n`;
+        body += `> _${s.name}_ • ${s.sector} (${s.riskLabel})${owned > 0 ? ` • Punya: *${owned}*` : ""}\n`;
+
+        buyRows.push({
+          title: `Beli 1x ${s.symbol} (${formatYen(s.price)})`,
+          description: `${s.name} • Risiko ${s.riskLabel}`,
+          id: `${pfx}saham beli ${s.symbol} 1`,
+        });
+        buyRows.push({
+          title: `Beli 5x ${s.symbol} (${formatYen(s.price * 5)})`,
+          description: `Borong 5 lembar ${s.symbol}`,
+          id: `${pfx}saham beli ${s.symbol} 5`,
+        });
       }
 
       if (porto.totalValue > 0) {
         const sign = porto.totalPnl >= 0 ? "+" : "-";
-        teks += `\n───────────────────\n> 💼 *Portofoliomu:* ${formatYen(porto.totalValue)} (${sign}${formatYen(Math.abs(porto.totalPnl))})`;
+        body += `\n───────────────────\n> 💼 *Portofoliomu:* ${formatYen(porto.totalValue)} (${sign}${formatYen(Math.abs(porto.totalPnl))})`;
       }
 
-      teks += `\n\n*Perintah:*\n> • \`${pfx}saham beli <KODE> <jumlah|all>\`\n> • \`${pfx}saham jual <KODE> <jumlah|all>\`\n> • \`${pfx}porto\` — Detail portofolio`;
-      return m.reply(teks.trim());
+      const buttons = [
+        {
+          name: "single_select",
+          displayText: "🛒 Beli Saham Cepat",
+          sections: [{ title: "Pilih Emiten & Jumlah", rows: buyRows }],
+        },
+      ];
+
+      if (porto.holdings.length) {
+        buttons.push({
+          name: "single_select",
+          displayText: "💵 Jual Saham",
+          sections: [
+            {
+              title: "Saham yang Kamu Miliki",
+              rows: porto.holdings.map((h) => ({
+                title: `Jual Semua ${h.symbol} (${h.qty}x)`,
+                description: `Harga ${formatYen(h.currentPrice)} | Total ${formatYen(h.value)}`,
+                id: `${pfx}saham jual ${h.symbol} all`,
+              })),
+            },
+          ],
+        });
+      }
+
+      buttons.push({ name: "quick_reply", displayText: "📊 Cek Portofolio", id: `${pfx}porto` });
+      buttons.push({ name: "quick_reply", displayText: "🔄 Refresh Bursa", id: `${pfx}saham` });
+
+      return await sendButton(
+        sock,
+        m.from,
+        "📈 *BURSA SAHAM LYSIA*",
+        body.trim(),
+        `Contoh manual: ${pfx}saham beli KULI 5 | ${pfx}saham jual KULI all`,
+        buttons,
+        { quoted: m }
+      );
     } catch (err) {
       console.error("[RPG_SAHAM_ERR]", err);
       return m.reply(res.error("Gagal memuat data bursa saham."));
