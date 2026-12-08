@@ -132,12 +132,21 @@ async function sendMediaAlbumWithCaption(sock, m, mediaItems, caption) {
     return { count: 1, firstVideoBuffer };
   }
 
-  // Multiple media items: send native WhatsApp albumMessage first, then caption bubble replying to it
+  // Multiple media items: send caption text bubble first (replying to user), then native album replying to caption
+  let captionMsg = null;
+  if (caption?.trim()) {
+    captionMsg = await sock.sendMessage(
+      m.from,
+      { text: caption.trim(), contextInfo: NEWSLETTER_CONTEXT },
+      { quoted: m }
+    );
+  }
+
+  const albumQuoted = captionMsg || m;
   const imageCount = valid.filter((it) => !it.isVideo).length;
   const videoCount = valid.filter((it) => it.isVideo).length;
   const userJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : undefined;
 
-  let albumAnchor = null;
   try {
     if (typeof sock.relayMessage === "function" && typeof sock.waUploadToServer === "function") {
       const albumMsg = generateWAMessageFromContent(
@@ -149,7 +158,7 @@ async function sendMediaAlbumWithCaption(sock, m, mediaItems, caption) {
             expectedVideoCount: videoCount,
           },
         },
-        { userJid, quoted: m }
+        { userJid, quoted: albumQuoted }
       );
 
       await sock.relayMessage(m.from, albumMsg.message, { messageId: albumMsg.key.id });
@@ -183,7 +192,6 @@ async function sendMediaAlbumWithCaption(sock, m, mediaItems, caption) {
         };
 
         await sock.relayMessage(m.from, childMsg.message, { messageId: childMsg.key.id });
-        if (!albumAnchor) albumAnchor = childMsg;
       }
     } else {
       throw new Error("Socket does not support native album relay");
@@ -192,23 +200,14 @@ async function sendMediaAlbumWithCaption(sock, m, mediaItems, caption) {
     console.warn("[SOCIAL_ALBUM_FALLBACK]", albumErr.message);
     for (let i = 0; i < valid.length; i++) {
       const item = valid[i];
-      const sent = await sock.sendMessage(
+      await sock.sendMessage(
         m.from,
         item.isVideo
           ? { video: item.buffer, mimetype: "video/mp4" }
           : { image: item.buffer },
-        { quoted: i === 0 ? m : undefined }
+        { quoted: i === 0 ? albumQuoted : undefined }
       );
-      if (!albumAnchor && sent) albumAnchor = sent;
     }
-  }
-
-  if (caption?.trim()) {
-    await sock.sendMessage(
-      m.from,
-      { text: caption.trim(), contextInfo: NEWSLETTER_CONTEXT },
-      { quoted: albumAnchor || m }
-    );
   }
 
   return { count: valid.length, firstVideoBuffer };
