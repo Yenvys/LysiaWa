@@ -439,7 +439,7 @@ function renderCategoryChips() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = cat === state.selectedCategory ? "cat-chip is-active" : "cat-chip";
-    btn.textContent = cat === "semua" ? "Semua" : cat;
+    btn.textContent = cat === "semua" ? "Semua" : cat === "admin" ? "Admin Grup" : cat;
     btn.setAttribute("aria-pressed", cat === state.selectedCategory ? "true" : "false");
     btn.addEventListener("click", () => {
       state.selectedCategory = cat;
@@ -538,7 +538,7 @@ function renderCommands() {
 
     const catEl = document.createElement("span");
     catEl.className = "cmd-cat";
-    catEl.textContent = cmd.category;
+    catEl.textContent = cmd.category === "admin" ? "admin grup" : cmd.category;
 
     top.append(copyBtn, catEl);
 

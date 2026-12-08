@@ -3,7 +3,7 @@ import { invalidateWebGroupCache } from "../../src/web/server.js";
 
 const revokegcPlugin = {
   cmd: ["revokegc", "resetlinkgc", "resetlink", "revokelink", "revoke"],
-  category: "group",
+  category: "admin",
   desc: "Mereset tautan undangan grup (link lama tidak berlaku lagi, diganti link baru)",
   exec: async (m, { sock }) => {
     if (!m.isGroup) return m.reply(res.group);

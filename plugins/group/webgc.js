@@ -4,7 +4,7 @@ import { invalidateWebGroupCache } from "../../src/web/server.js";
 
 export default {
   cmd: ["webgc", "publikgc", "listgcweb"],
-  category: "group",
+  category: "admin",
   desc: "Tampilkan atau sembunyikan grup ini di website direktori grup Lysia",
   exec: async (m, { args, command }) => {
     if (!m.isGroup) return m.reply(res.group);

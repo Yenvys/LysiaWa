@@ -16,7 +16,7 @@ const isOwnerJid = (jid) => {
 function createRolePlugin(action, cmd, desc, promptNote, successVerb, failPrefix) {
   return {
     cmd,
-    category: "group",
+    category: "admin",
     desc,
     exec: async (m, { sock, query, command }) => {
       if (!m.isGroup) return m.reply(res.group);
@@ -62,7 +62,7 @@ const demotePlugin = createRolePlugin(
 
 const pinPlugin = {
   cmd: ["pin", "sematkan", "unpin", "lepassemat"],
-  category: "group",
+  category: "admin",
   desc: "Sematkan (pin) atau lepas sematan (unpin) pesan di obrolan grup",
   exec: async (m, { sock, command, args }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -206,7 +206,7 @@ function setupParticipantListener(sock) {
 
 const antiKudetaPlugin = {
   cmd: ["antikudeta", "kudeta"],
-  category: "group",
+  category: "admin",
   desc: "Mengaktifkan/menonaktifkan sistem keamanan anti-kudeta dan anti-kickall grup",
   exec: async (m, { args, command }) => {
     if (!m.isGroup) return m.reply(res.group);

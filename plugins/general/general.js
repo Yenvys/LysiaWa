@@ -17,6 +17,20 @@ const readMore = String.fromCharCode(8206).repeat(4001);
 
 const isOwnerPlugin = (plugin) => (plugin?.category || "").toLowerCase() === "owner";
 
+const getCategoryNote = (cat) => {
+  const key = String(cat || "").toLowerCase();
+  if (key === "admin") return " _(Khusus Admin Grup)_";
+  if (key === "owner") return " _(Khusus Owner)_";
+  return "";
+};
+
+const getAccessLabel = (cat) => {
+  const key = String(cat || "").toLowerCase();
+  if (key === "admin") return "Admin Grup";
+  if (key === "owner") return "Owner";
+  return "";
+};
+
 const getVisiblePlugins = (handler, isOwner) =>
   Array.from(new Set(handler.plugins.values())).filter(
     (p) => p?.cmd && (isOwner || !isOwnerPlugin(p))
@@ -60,7 +74,7 @@ const menu = {
 
     if (q === "cat" || q === "category") {
       const categories = [...new Set(visiblePlugins.map((p) => p.category || "Lainnya"))].sort();
-      const text = `*♯ CATEGORY LIST*\n${categories.map((c) => `> ♯${c}`).join("\n")}\n\n_Tip: Gunakan ${prefix ? `${prefix}menu` : "menu"} <category> untuk melihat command di dalam category._`;
+      const text = `*♯ CATEGORY LIST*\n${categories.map((c) => `> ♯${c}${getCategoryNote(c)}`).join("\n")}\n\n_Tip: Gunakan ${prefix ? `${prefix}menu` : "menu"} <category> untuk melihat command di dalam category._`;
       return m.reply(text);
     }
 
@@ -69,7 +83,7 @@ const menu = {
 
       let text = `*♯ ALIAS MENU*\n> MODE : ${handler.mode.toUpperCase()}\n> PREFIX : | ${displayPrefix} |\n> TOTAL : ${visiblePlugins.length} Commands\n${readMore}\n`;
       for (const cat of Object.keys(catMap).sort()) {
-        text += `\n*♯ ${prefix ? `${prefix}menu` : "menu"} ${cat.toLowerCase()}*\n`;
+        text += `\n*♯ ${prefix ? `${prefix}menu` : "menu"} ${cat.toLowerCase()}*${getCategoryNote(cat)}\n`;
         const sorted = catMap[cat].sort((a, b) => (Array.isArray(a.cmd) ? a.cmd[0] : a.cmd).localeCompare(Array.isArray(b.cmd) ? b.cmd[0] : b.cmd));
         for (const p of sorted) {
           const name = Array.isArray(p.cmd) ? p.cmd[0] : p.cmd;
@@ -81,26 +95,28 @@ const menu = {
     }
 
     if (q) {
-      const plugin = handler.aliases.get(q);
-      if (plugin && (m.isOwner || !isOwnerPlugin(plugin))) {
-        const name = Array.isArray(plugin.cmd) ? plugin.cmd[0] : plugin.cmd;
-        const alias = Array.isArray(plugin.cmd) ? plugin.cmd.join(", ") : "-";
-        return m.reply(
-          `*♯ COMMAND DETAILS*\n> Command : ${name}\n> Alias : ${alias}\n> Category : ${plugin.category || "Lainnya"}\n> Desc : ${plugin.desc || "Tidak ada deskripsi."}\n\n_Tip: Gunakan *${prefix ? `${prefix}menu` : "menu"}* untuk melihat semua menu._`
-        );
-      }
-
       const catPlugins = visiblePlugins.filter(
         (p) => (p.category || "Lainnya").toLowerCase() === q
       );
       if (catPlugins.length) {
-        let text = `*♯ ${prefix ? `${prefix}menu` : "menu"} ${q}*\n`;
+        let text = `*♯ ${prefix ? `${prefix}menu` : "menu"} ${q}*${getCategoryNote(q)}\n`;
         const sorted = catPlugins.sort((a, b) => (Array.isArray(a.cmd) ? a.cmd[0] : a.cmd).localeCompare(Array.isArray(b.cmd) ? b.cmd[0] : b.cmd));
         for (const p of sorted) {
           const name = Array.isArray(p.cmd) ? p.cmd[0] : p.cmd;
           text += `> ${prefix}${name}\n`;
         }
         return m.reply(text.trim());
+      }
+
+      const plugin = handler.aliases.get(q);
+      if (plugin && (m.isOwner || !isOwnerPlugin(plugin))) {
+        const name = Array.isArray(plugin.cmd) ? plugin.cmd[0] : plugin.cmd;
+        const alias = Array.isArray(plugin.cmd) ? plugin.cmd.join(", ") : "-";
+        const access = getAccessLabel(plugin.category);
+        const accessLine = access ? `\n> Akses : ${access}` : "";
+        return m.reply(
+          `*♯ COMMAND DETAILS*\n> Command : ${name}\n> Alias : ${alias}\n> Category : ${plugin.category || "Lainnya"}${accessLine}\n> Desc : ${plugin.desc || "Tidak ada deskripsi."}\n\n_Tip: Gunakan *${prefix ? `${prefix}menu` : "menu"}* untuk melihat semua menu._`
+        );
       }
 
       return m.reply(`_Command atau Kategori dengan nama *"${query}"* tidak ditemukan!_`);
@@ -112,7 +128,7 @@ const menu = {
 
     let menuText = `*♯ Lysia Menu*\n> Hii ${userDisplay} 👋 ${getGreeting()}, I'm *Lysia*.\n\n*♯ Information*\n> Mode : ${handler.mode.toUpperCase()}\n> Prefix : | ${displayPrefix} |\n> Total : ${visiblePlugins.length} Commands\n> Runtime : ${formatUptime(process.uptime())}\n\n_Ketik ${menuCmd} <kategori> untuk filter, atau baca selengkapnya ↓_\n${readMore}\n`;
     for (const cat of Object.keys(catMap).sort()) {
-      menuText += `\n*♯ ${menuCmd} ${cat.toLowerCase()}*\n`;
+      menuText += `\n*♯ ${menuCmd} ${cat.toLowerCase()}*${getCategoryNote(cat)}\n`;
       const sorted = catMap[cat].sort((a, b) => (Array.isArray(a.cmd) ? a.cmd[0] : a.cmd).localeCompare(Array.isArray(b.cmd) ? b.cmd[0] : b.cmd));
       for (const p of sorted) {
         const name = Array.isArray(p.cmd) ? p.cmd[0] : p.cmd;

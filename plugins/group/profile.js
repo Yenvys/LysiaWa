@@ -165,7 +165,7 @@ function buildThemeNodeBytes(spec) {
 
 const linkgcPlugin = {
   cmd: ["linkgc", "linkgrup", "linkgroup", "link"],
-  category: "group",
+  category: "tools",
   desc: "Mengambil tautan undangan grup WhatsApp saat ini",
   exec: async (m, { sock }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -182,7 +182,7 @@ const linkgcPlugin = {
 
 const setnamegcPlugin = {
   cmd: ["setnamegc", "setnamagc", "setsubject"],
-  category: "group",
+  category: "admin",
   desc: "Mengubah subjek / nama grup WhatsApp",
   exec: async (m, { sock, text, query, args, command }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -208,7 +208,7 @@ const setnamegcPlugin = {
 
 const setdescPlugin = {
   cmd: ["setdesc", "setdesk", "setdescription"],
-  category: "group",
+  category: "admin",
   desc: "Mengubah deskripsi grup WhatsApp",
   exec: async (m, { sock, text, query, args, command }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -241,7 +241,7 @@ const setdescPlugin = {
 
 const setppgcPlugin = {
   cmd: ["setppgc", "setppgroup"],
-  category: "group",
+  category: "admin",
   desc: "Ganti foto profil grup (Admin Only)",
   exec: async (m, { sock, isAdmin, isBotAdmin }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -271,7 +271,7 @@ const setppgcPlugin = {
 
 const getppgcPlugin = {
   cmd: ["getppgc"],
-  category: "group",
+  category: "tools",
   desc: "Ambil foto profil grup saat ini",
   exec: async (m, { sock }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -300,7 +300,7 @@ const getppgcPlugin = {
 
 const settemaPlugin = {
   cmd: ["tema", "settema", "theme", "temagc", "resettheme", "resettema", "cleartheme", "cleartema", "deltheme", "deltema"],
-  category: "group",
+  category: "admin",
   desc: "Mengubah atau mereset tema warna & wallpaper obrolan grup ke awal",
   exec: async (m, { sock, command }) => {
     if (!m.isGroup) return m.reply(res.group);

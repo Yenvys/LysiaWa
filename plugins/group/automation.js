@@ -5,7 +5,7 @@ import { normJid } from "../../src/utils.js";
 function createGreetingPlugin({ key, cmd, desc, title, defaultExample, variablesHint }) {
   return {
     cmd,
-    category: "group",
+    category: "admin",
     desc,
     exec: async (m, { args, command }) => {
       if (!m.isGroup) return m.reply(res.group);
@@ -63,7 +63,7 @@ const goodbyePlugin = createGreetingPlugin({
 
 const antilinkPlugin = {
   cmd: ["antilink", "antilinkwa", "antilinkall"],
-  category: "group",
+  category: "admin",
   desc: "Sistem proteksi pencegahan tautan di grup (mendukung flag khusus WhatsApp atau semua link web)",
   exec: async (m, { args, query, text, command }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -160,7 +160,7 @@ const antilinkPlugin = {
 
 const antideletePlugin = {
   cmd: ["antidelete", "antitarik"],
-  category: "group",
+  category: "admin",
   desc: "Mengaktifkan atau menonaktifkan fitur pelacak pesan terhapus/ditarik",
   exec: async (m, { args, command }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -195,7 +195,7 @@ const antideletePlugin = {
 
 const autoclosePlugin = {
   cmd: ["autoclose", "ac"],
-  category: "group",
+  category: "admin",
   desc: "Pengaturan grup untuk fitur Auto Close / Open",
   exec: async (m, { args, command, handler }) => {
     if (!m.isOwner && !m.isAdmin) return m.reply(res.admin);

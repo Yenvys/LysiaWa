@@ -4,7 +4,7 @@ import { res } from "../../src/response.js";
 
 const hidetagPlugin = {
   cmd: ["hidetag", "ht", "pengumuman"],
-  category: "group",
+  category: "admin",
   desc: "Tag semua member secara tersembunyi (Admin/Owner)",
   exec: async (m, { sock, args }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -40,7 +40,7 @@ const hidetagPlugin = {
 
 const tagallPlugin = {
   cmd: ["tagall", "everyone"],
-  category: "group",
+  category: "admin",
   desc: "Tag semua member di grup (Hanya Admin/Owner)",
   exec: async (m, { sock, args }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -69,7 +69,7 @@ const tagallPlugin = {
 
 const totalchatPlugin = {
   cmd: ["totalchat", "tc", "topchat"],
-  category: "group",
+  category: "tools",
   desc: "Melihat klasemen total pesan (chat) member di grup",
   exec: async (m, { sock }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -98,7 +98,7 @@ const totalchatPlugin = {
 
 const swgcPlugin = {
   cmd: ["swgc"],
-  category: "group",
+  category: "admin",
   desc: "Mengirim ulang pesan atau media ke dalam grup (status whatsapp)",
   exec: async (m, { sock, query }) => {
     if (!m.isGroup) return m.reply(res.group);

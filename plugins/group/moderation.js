@@ -19,7 +19,7 @@ const isOwnerJid = (jid) => {
 function createChatAccessPlugin(mode, cmd, emoji, desc, successText, failPrefix) {
   return {
     cmd,
-    category: "group",
+    category: "admin",
     desc,
     exec: async (m, { sock }) => {
       if (!m.isGroup) return m.reply(res.group);
@@ -59,7 +59,7 @@ const closePlugin = createChatAccessPlugin(
 
 const kickPlugin = {
   cmd: ["kick", "tendang", "kickall", "kicksemua", "ratain"],
-  category: "group",
+  category: "admin",
   desc: "Mengeluarkan member atau semua member non-admin dari grup",
   exec: async (m, { sock, command }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -269,7 +269,7 @@ async function sendGroupInviteFallback(sock, groupJid, groupName, targetJid, add
 
 const addPlugin = {
   cmd: ["add", "tambah"],
-  category: "group",
+  category: "admin",
   desc: "Menambahkan member ke grup (mendukung 08xxx/62xxx, multi-nomor, kontak, & undangan DM otomatis)",
   exec: async (m, { sock, command }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -424,7 +424,7 @@ const addPlugin = {
 
 const delPlugin = {
   cmd: ["del", "delete"],
-  category: "group",
+  category: "admin",
   desc: "Hapus pesan di grup (reply pesan yang ingin dihapus)",
   exec: async (m, { sock }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -451,7 +451,7 @@ const delPlugin = {
 
 const groupSettingPlugin = {
   cmd: ["groupsetting", "setgc", "editinfo"],
-  category: "group",
+  category: "admin",
   desc: "Mengatur izin edit info grup (nama, deskripsi, foto grup)",
   exec: async (m, { sock, args, command }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -543,7 +543,7 @@ async function replyMutedList(m) {
 
 const mutePlugin = {
   cmd: ["mute", "bisukan"],
-  category: "group",
+  category: "admin",
   desc: "Mute member grup (tidak bisa memakai bot & pesan dihapus otomatis)",
   exec: async (m, { sock, args, command }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -606,7 +606,7 @@ const mutePlugin = {
 
 const unmutePlugin = {
   cmd: ["unmute", "unbisukan"],
-  category: "group",
+  category: "admin",
   desc: "Membatalkan mute member grup agar dapat mengirim pesan dan memakai bot kembali",
   exec: async (m, { sock, args, command }) => {
     if (!m.isGroup) return m.reply(res.group);
@@ -662,7 +662,7 @@ const unmutePlugin = {
 
 const mutelistPlugin = {
   cmd: ["mutelist", "listmute"],
-  category: "group",
+  category: "admin",
   desc: "Lihat daftar member yang sedang di-mute di grup",
   exec: async (m) => {
     if (!m.isGroup) return m.reply(res.group);
