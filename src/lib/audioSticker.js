@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   downloadContentFromMessage,
   downloadMediaMessage,
+  generateMessageIDV2,
   prepareWAMessageMedia,
 } from "baileys";
 import {
@@ -10,6 +11,55 @@ import {
   getRawMessageFromStoreById,
   store,
 } from "../helper.js";
+
+/**
+ * Wait for WhatsApp's `<ack class="message" id="...">` stanza for a relayed message.
+ * Essential for @newsletter because Baileys's relayMessage uses fire-and-forget sendNode().
+ */
+export function createAckWaiter(sock, msgId, timeoutMs = 8000) {
+  const ws = sock?.ws;
+  if (!ws || typeof ws.on !== "function" || !msgId) {
+    return { wait: async () => ({ ok: true, skipped: true }) };
+  }
+
+  let settled = false;
+  let resolveFn;
+  const promise = new Promise((resolve) => {
+    resolveFn = resolve;
+  });
+
+  const cleanup = () => {
+    try {
+      ws.off?.("CB:ack,class:message", onAck);
+      ws.removeListener?.("CB:ack,class:message", onAck);
+    } catch {}
+    clearTimeout(timer);
+  };
+
+  const onAck = (node) => {
+    const attrs = node?.attrs || {};
+    if (attrs.id !== msgId) return;
+    if (settled) return;
+    settled = true;
+    cleanup();
+    resolveFn({
+      ok: !attrs.error,
+      error: attrs.error || null,
+      serverId: attrs.server_id || null,
+      attrs,
+    });
+  };
+
+  const timer = setTimeout(() => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    resolveFn({ ok: true, timeout: true, error: null, attrs: {} });
+  }, timeoutMs);
+
+  ws.on("CB:ack,class:message", onAck);
+  return { wait: () => promise };
+}
 
 export function unwrapContainerMessage(msg) {
   let curr = msg || {};
@@ -169,44 +219,103 @@ export async function sendAudioSticker(sock, targetJid, { stickerBuffer, audioBu
   if (!audioBuffer?.length) throw new Error("Buffer audio tidak valid.");
 
   await ensureAudioStickerPatched();
-  const isNewsletter = targetJid?.endsWith("@newsletter");
+  const isNewsletter = Boolean(targetJid?.endsWith("@newsletter"));
 
-  const [sMed, aMed] = await Promise.all([
-    prepareWAMessageMedia(
-      { sticker: stickerBuffer, isAnimated: Boolean(isAnimated) },
-      { upload: sock.waUploadToServer, ...(isNewsletter ? { jid: targetJid } : {}) }
-    ),
-    prepareWAMessageMedia(
-      {
-        audio: audioBuffer,
-        mimetype: audioMeta?.mimetype || "audio/ogg; codecs=opus",
-        ptt: audioMeta?.ptt ?? true,
-      },
-      { upload: sock.waUploadToServer, ...(isNewsletter ? { jid: targetJid } : {}) }
-    ),
-  ]);
+  const buildMediaPair = async (useNewsletterRaw) => {
+    const uploadOpts = { upload: sock.waUploadToServer, ...(useNewsletterRaw ? { jid: targetJid } : {}) };
+    const [sMed, aMed] = await Promise.all([
+      prepareWAMessageMedia(
+        {
+          sticker: stickerBuffer,
+          isAnimated: Boolean(isAnimated),
+          mimetype: "image/webp",
+          width: 512,
+          height: 512,
+        },
+        uploadOpts
+      ),
+      prepareWAMessageMedia(
+        {
+          audio: audioBuffer,
+          mimetype: audioMeta?.mimetype || "audio/ogg; codecs=opus",
+          ptt: audioMeta?.ptt ?? true,
+          ...(audioMeta?.seconds ? { seconds: audioMeta.seconds } : {}),
+        },
+        uploadOpts
+      ),
+    ]);
 
-  sMed.stickerMessage.isAnimated = Boolean(isAnimated);
-  aMed.audioMessage.mimetype = audioMeta?.mimetype || aMed.audioMessage.mimetype || "audio/ogg; codecs=opus";
-  if (audioMeta?.seconds && !aMed.audioMessage.seconds) {
-    aMed.audioMessage.seconds = audioMeta.seconds;
-  }
-  if (!aMed.audioMessage.waveform || !aMed.audioMessage.waveform.length) {
-    aMed.audioMessage.waveform = audioMeta?.waveform?.length ? audioMeta.waveform : generateSimpleWaveform(audioBuffer);
-  }
-  sMed.stickerMessage.audioMessage = aMed.audioMessage;
+    sMed.stickerMessage.mimetype = "image/webp";
+    sMed.stickerMessage.width = sMed.stickerMessage.width || 512;
+    sMed.stickerMessage.height = sMed.stickerMessage.height || 512;
+    sMed.stickerMessage.isAnimated = Boolean(isAnimated);
 
-  const payload = {
-    _proto_: sMed,
-    audioStickerMessage: { message: sMed },
-    messageContextInfo: { messageSecret: randomBytes(32) },
+    aMed.audioMessage.mimetype = audioMeta?.mimetype || aMed.audioMessage.mimetype || "audio/ogg; codecs=opus";
+    aMed.audioMessage.ptt = audioMeta?.ptt ?? true;
+    if (audioMeta?.seconds && !aMed.audioMessage.seconds) {
+      aMed.audioMessage.seconds = audioMeta.seconds;
+    }
+    if (!aMed.audioMessage.waveform || !aMed.audioMessage.waveform.length) {
+      aMed.audioMessage.waveform = audioMeta?.waveform?.length ? audioMeta.waveform : generateSimpleWaveform(audioBuffer);
+    }
+    sMed.stickerMessage.audioMessage = aMed.audioMessage;
+    return { sMed, aMed };
   };
-  Object.setPrototypeOf(payload, sMed);
 
-  const relayOpts = isNewsletter ? { additionalAttributes: { type: "media", mediatype: "sticker" } } : {};
-  const sentId = await sock.relayMessage(targetJid, payload, relayOpts);
-  const msgId = typeof sentId === "string" ? sentId : sentId?.id;
+  if (!isNewsletter) {
+    const { sMed, aMed } = await buildMediaPair(false);
+    const payload = {
+      _proto_: sMed,
+      audioStickerMessage: { message: sMed },
+      messageContextInfo: { messageSecret: randomBytes(32) },
+    };
+    Object.setPrototypeOf(payload, sMed);
 
+    const sentId = await sock.relayMessage(targetJid, payload, {});
+    const msgId = typeof sentId === "string" ? sentId : sentId?.id;
+    cacheSentAudioSticker(targetJid, msgId, payload, sMed, aMed, stickerBuffer, audioBuffer, isAnimated);
+    return { msgId, mode: "chat" };
+  }
+
+  // @newsletter channel: verify actual WhatsApp <ack> and try compatible formats cleanly
+  const attempts = [
+    { name: "raw-wrapper", useRaw: true, direct: false },
+    { name: "raw-direct", useRaw: true, direct: true },
+    { name: "enc-wrapper", useRaw: false, direct: false },
+  ];
+
+  const attemptLogs = [];
+  for (const attempt of attempts) {
+    const { sMed, aMed } = await buildMediaPair(attempt.useRaw);
+    const msgId = generateMessageIDV2(sock.user?.id);
+    const waiter = createAckWaiter(sock, msgId, 8000);
+
+    let payload;
+    if (attempt.direct) {
+      payload = sMed;
+    } else {
+      payload = {
+        _proto_: sMed,
+        audioStickerMessage: { message: sMed },
+      };
+      Object.setPrototypeOf(payload, sMed);
+    }
+
+    await sock.relayMessage(targetJid, payload, { messageId: msgId });
+    const ack = await waiter.wait();
+    console.log(`[TOCH_DEBUG] audioSticker (${attempt.name}) -> jid=${targetJid} id=${msgId} ack=${JSON.stringify(ack.attrs)}`);
+    attemptLogs.push(`${attempt.name}: ${ack.error ? `error=${ack.error}` : ack.serverId ? `ok(server_id=${ack.serverId})` : ack.timeout ? "timeout" : "ok"}`);
+
+    if (ack.ok && !ack.error) {
+      cacheSentAudioSticker(targetJid, msgId, payload, sMed, aMed, stickerBuffer, audioBuffer, isAnimated);
+      return { msgId, mode: attempt.name, ack };
+    }
+  }
+
+  throw new Error(`WhatsApp Channel menolak stiker audio (${attemptLogs.join(" | ")})`);
+}
+
+function cacheSentAudioSticker(targetJid, msgId, payload, sMed, aMed, stickerBuffer, audioBuffer, isAnimated) {
   try {
     const shaHex = getShaHex(sMed.stickerMessage?.fileSha256);
     const cacheEntry = {
@@ -228,8 +337,6 @@ export async function sendAudioSticker(sock, targetJid, { stickerBuffer, audioBu
     }
     if (shaHex) audioStickerCache.set(shaHex, cacheEntry);
   } catch {}
-
-  return msgId;
 }
 
 export function resolveStickerPackMessage(target) {

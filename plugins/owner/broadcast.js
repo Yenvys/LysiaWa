@@ -13,6 +13,7 @@ import {
 import { config } from "../../src/config.js";
 import { audioStickerCache, ensureAudioStickerPatched, getRawMessageFromStoreById, store } from "../../src/helper.js";
 import {
+  createAckWaiter,
   downloadAudioStickerBuffers,
   resolveStickerPackMessage,
   sendAudioSticker,
@@ -267,6 +268,9 @@ const tochannelPlugin = {
 
       // 1. Sticker Pack (stickerPackMessage)
       const packMsg = resolveStickerPackMessage(q);
+      console.log(
+        `[TOCH_DEBUG] target=${chJid} q.type=${q.type} q.id=${q.id} keys=${Object.keys(unwrapped).join(",")} hasPack=${Boolean(packMsg)}`
+      );
       if (packMsg) {
         const extracted = await downloadStickerPack(sock, packMsg);
         let packName = extracted.name;
@@ -281,11 +285,12 @@ const tochannelPlugin = {
           publisher,
         });
         await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+        const detail = packRes?.mode ? ` (${packRes.mode}${packRes.ack?.serverId ? `, id=${packRes.ack.serverId}` : ""})` : "";
         return m.reply(
           res.success(
             packRes?.fallback
-              ? `Sticker pack *${packName}* (${extracted.stickers.length} stiker) dikirim sebagai berkas .wastickers ke saluran!`
-              : `Sticker pack *${packName}* (${extracted.stickers.length} stiker) berhasil diteruskan ke saluran!`
+              ? `Sticker pack *${packName}* (${extracted.stickers.length} stiker) dikirim sebagai berkas .wastickers ke saluran!\n> Info: ${packRes.error || "fallback"}`
+              : `Sticker pack *${packName}* (${extracted.stickers.length} stiker) berhasil diteruskan ke saluran${detail}!`
           )
         );
       }
@@ -296,27 +301,43 @@ const tochannelPlugin = {
         const sBuf = stickerData.stickerBuffer;
         const aBuf = stickerData.audioBuffer;
         const aud = stickerData.audioMessage;
+        console.log(
+          `[TOCH_DEBUG] sticker detected isAudio=${Boolean(stickerData.isAudioSticker)} sBuf=${sBuf?.length || 0} aBuf=${aBuf?.length || 0}`
+        );
         if (!sBuf) throw new Error("Gagal mengunduh berkas stiker.");
         const isAnimated = Boolean(stickerData.isAnimated);
 
         if (stickerData.isAudioSticker || aud || aBuf) {
           if (!aBuf) throw new Error("Gagal mengunduh audio dari stiker audio.");
-          await sendAudioSticker(sock, chJid, {
+          const sentRes = await sendAudioSticker(sock, chJid, {
             stickerBuffer: sBuf,
             audioBuffer: aBuf,
             isAnimated,
             audioMeta: aud,
           });
           await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-          return m.reply(res.success("Stiker audio berhasil diteruskan ke saluran!"));
+          const detail = sentRes?.mode ? ` (${sentRes.mode}${sentRes.ack?.serverId ? `, id=${sentRes.ack.serverId}` : ""})` : "";
+          return m.reply(res.success(`Stiker audio berhasil diteruskan ke saluran${detail}!`));
         }
 
-        const sMed = await prepareWAMessageMedia({ sticker: sBuf, isAnimated }, { upload: sock.waUploadToServer, jid: chJid });
+        const sMed = await prepareWAMessageMedia(
+          { sticker: sBuf, isAnimated, mimetype: "image/webp", width: 512, height: 512 },
+          { upload: sock.waUploadToServer, jid: chJid }
+        );
+        sMed.stickerMessage.mimetype = "image/webp";
+        sMed.stickerMessage.width = sMed.stickerMessage.width || 512;
+        sMed.stickerMessage.height = sMed.stickerMessage.height || 512;
         sMed.stickerMessage.isAnimated = isAnimated;
         const msg = generateWAMessageFromContent(chJid, { stickerMessage: sMed.stickerMessage }, { userJid: sock.user?.id });
-        await sock.relayMessage(chJid, msg.message, { messageId: msg.key.id, additionalAttributes: { type: "media", mediatype: "sticker" } });
+        const waiter = createAckWaiter(sock, msg.key.id, 8000);
+        await sock.relayMessage(chJid, msg.message, { messageId: msg.key.id });
+        const ack = await waiter.wait();
+        console.log(`[TOCH_DEBUG] sticker -> jid=${chJid} id=${msg.key.id} ack=${JSON.stringify(ack.attrs)}`);
+        if (!ack.ok && ack.error) {
+          throw new Error(`WhatsApp Channel menolak stiker (ack error=${ack.error})`);
+        }
         await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-        return m.reply(res.success("Stiker berhasil diteruskan ke saluran!"));
+        return m.reply(res.success(`Stiker berhasil diteruskan ke saluran${ack.serverId ? ` (id=${ack.serverId})` : ""}!`));
       }
 
       if (q.type === "imageMessage" || unwrapped.imageMessage) {

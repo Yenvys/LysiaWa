@@ -7,9 +7,11 @@ import {
   MEDIA_PATH_MAP,
   MEDIA_HKDF_KEY_MAPPING,
   encryptedStream,
+  generateMessageIDV2,
   getRawMediaUploadData,
   downloadContentFromMessage,
 } from "baileys";
+import { createAckWaiter } from "./audioSticker.js";
 
 // Daftarkan endpoint dan mapping HKDF untuk media type sticker-pack di Baileys
 MEDIA_PATH_MAP["sticker-pack"] = "/mms/sticker-pack";
@@ -311,52 +313,7 @@ export async function sendCustomStickerPack(sock, jid, stickerBuffers, options =
     const zipBuffer = createZip(zipFiles);
     const isNewsletter = Boolean(jid?.endsWith("@newsletter"));
 
-    // 4. Upload berkas ZIP & thumbnail ke WhatsApp MMS server
-    let stickerPackMsg;
-    if (isNewsletter) {
-      const rawPack = await getRawMediaUploadData(zipBuffer, "sticker-pack", sock.logger);
-      const packRes = await sock.waUploadToServer(rawPack.filePath, {
-        fileEncSha256B64: rawPack.fileSha256.toString("base64"),
-        mediaType: "sticker-pack",
-        timeoutMs: 60000,
-      });
-      await fs.unlink(rawPack.filePath).catch(() => {});
-
-      stickerPackMsg = {
-        name: String(name || "Sticker Pack"),
-        publisher: String(publisher || "Lysia"),
-        stickerPackId: packId,
-        packDescription: String(name || "Sticker Pack"),
-        stickerPackOrigin: proto.Message.StickerPackMessage.StickerPackOrigin.USER_CREATED,
-        stickerPackSize: zipBuffer.length,
-        stickers: stickerMetadata,
-        fileSha256: rawPack.fileSha256,
-        directPath: packRes.directPath,
-        fileLength: rawPack.fileLength,
-        trayIconFileName,
-      };
-
-      if (thumbnailJpeg) {
-        try {
-          const rawThumb = await getRawMediaUploadData(thumbnailJpeg, "thumbnail-sticker-pack", sock.logger);
-          const thumbRes = await sock.waUploadToServer(rawThumb.filePath, {
-            fileEncSha256B64: rawThumb.fileSha256.toString("base64"),
-            mediaType: "thumbnail-sticker-pack",
-            timeoutMs: 60000,
-          });
-          await fs.unlink(rawThumb.filePath).catch(() => {});
-          Object.assign(stickerPackMsg, {
-            thumbnailDirectPath: thumbRes.directPath,
-            thumbnailSha256: rawThumb.fileSha256,
-            thumbnailHeight: 252,
-            thumbnailWidth: 252,
-            imageDataHash: crypto.createHash("sha256").update(thumbnailJpeg).digest("base64"),
-          });
-        } catch (err) {
-          console.warn("[STICKER PACK NEWSLETTER THUMB WARNING]", err.message);
-        }
-      }
-    } else {
+    const buildEncryptedPackMsg = async () => {
       const packUpload = await encryptedStream(zipBuffer, "sticker-pack", {
         logger: sock.logger,
       });
@@ -390,11 +347,11 @@ export async function sendCustomStickerPack(sock, jid, stickerBuffers, options =
         }
       }
 
-      stickerPackMsg = {
-        name: String(name || "Sticker Pack"),
+      const msg = {
+        name: String(name || "~"),
         publisher: String(publisher || "Lysia"),
         stickerPackId: packId,
-        packDescription: String(name || "Sticker Pack"),
+        packDescription: String(name || "~"),
         stickerPackOrigin: proto.Message.StickerPackMessage.StickerPackOrigin.USER_CREATED,
         stickerPackSize: zipBuffer.length,
         stickers: stickerMetadata,
@@ -410,7 +367,7 @@ export async function sendCustomStickerPack(sock, jid, stickerBuffers, options =
       };
 
       if (thumbResult && thumbUpload && thumbnailJpeg) {
-        Object.assign(stickerPackMsg, {
+        Object.assign(msg, {
           thumbnailDirectPath: thumbResult.directPath,
           thumbnailSha256: thumbUpload.fileSha256,
           thumbnailEncSha256: thumbUpload.fileEncSha256,
@@ -419,18 +376,86 @@ export async function sendCustomStickerPack(sock, jid, stickerBuffers, options =
           imageDataHash: crypto.createHash("sha256").update(thumbnailJpeg).digest("base64"),
         });
       }
+      return msg;
+    };
+
+    const buildRawNewsletterPackMsg = async () => {
+      const rawPack = await getRawMediaUploadData(zipBuffer, "sticker-pack", sock.logger);
+      const packRes = await sock.waUploadToServer(rawPack.filePath, {
+        fileEncSha256B64: rawPack.fileSha256.toString("base64"),
+        mediaType: "sticker-pack",
+        timeoutMs: 60000,
+      });
+      await fs.unlink(rawPack.filePath).catch(() => {});
+
+      const msg = {
+        name: String(name || "~"),
+        publisher: String(publisher || "Lysia"),
+        stickerPackId: packId,
+        packDescription: String(name || "~"),
+        stickerPackOrigin: proto.Message.StickerPackMessage.StickerPackOrigin.USER_CREATED,
+        stickerPackSize: zipBuffer.length,
+        stickers: stickerMetadata,
+        fileSha256: rawPack.fileSha256,
+        directPath: packRes.directPath,
+        fileLength: rawPack.fileLength,
+        trayIconFileName,
+      };
+
+      if (thumbnailJpeg) {
+        try {
+          const rawThumb = await getRawMediaUploadData(thumbnailJpeg, "thumbnail-sticker-pack", sock.logger);
+          const thumbRes = await sock.waUploadToServer(rawThumb.filePath, {
+            fileEncSha256B64: rawThumb.fileSha256.toString("base64"),
+            mediaType: "thumbnail-sticker-pack",
+            timeoutMs: 60000,
+          });
+          await fs.unlink(rawThumb.filePath).catch(() => {});
+          Object.assign(msg, {
+            thumbnailDirectPath: thumbRes.directPath,
+            thumbnailSha256: rawThumb.fileSha256,
+            thumbnailHeight: 252,
+            thumbnailWidth: 252,
+            imageDataHash: crypto.createHash("sha256").update(thumbnailJpeg).digest("base64"),
+          });
+        } catch (err) {
+          console.warn("[STICKER PACK NEWSLETTER THUMB WARNING]", err.message);
+        }
+      }
+      return msg;
+    };
+
+    if (isNewsletter) {
+      const attempts = [
+        { name: "raw-pack", build: buildRawNewsletterPackMsg },
+        { name: "enc-pack", build: buildEncryptedPackMsg },
+      ];
+      const attemptLogs = [];
+      for (const attempt of attempts) {
+        const stickerPackMsg = await attempt.build();
+        const msgId = generateMessageIDV2(sock.user?.id);
+        const waiter = createAckWaiter(sock, msgId, 8000);
+        await sock.relayMessage(
+          jid,
+          { stickerPackMessage: stickerPackMsg },
+          { messageId: msgId, additionalAttributes: { type: "media" } }
+        );
+        const ack = await waiter.wait();
+        console.log(`[TOCH_DEBUG] stickerPack (${attempt.name}) -> jid=${jid} id=${msgId} ack=${JSON.stringify(ack.attrs)}`);
+        attemptLogs.push(`${attempt.name}: ${ack.error ? `error=${ack.error}` : ack.serverId ? `ok(server_id=${ack.serverId})` : ack.timeout ? "timeout" : "ok"}`);
+        if (ack.ok && !ack.error) {
+          return { success: true, count: items.length, mode: attempt.name, ack };
+        }
+      }
+      throw new Error(`WhatsApp Channel menolak stickerPackMessage (${attemptLogs.join(" | ")})`);
     }
 
-    // 7. Kirim dengan sock.relayMessage sebagai SATU PESAN UTUH (Sticker Pack Card)
-    const msgId = sock.generateMessageTag ? sock.generateMessageTag() : `lysia_${Date.now()}`;
+    const stickerPackMsg = await buildEncryptedPackMsg();
+    const msgId = generateMessageIDV2(sock.user?.id);
     await sock.relayMessage(
       jid,
       { stickerPackMessage: stickerPackMsg },
-      {
-        messageId: msgId,
-        quoted: quoted || undefined,
-        ...(isNewsletter ? { additionalAttributes: { type: "media", mediatype: "sticker_pack" } } : {}),
-      }
+      { messageId: msgId, quoted: quoted || undefined }
     );
 
     return { success: true, count: items.length };
@@ -458,7 +483,7 @@ export async function sendCustomStickerPack(sock, jid, stickerBuffers, options =
       { quoted: quoted || undefined }
     ).catch(() => {});
 
-    return { success: false, fallback: true };
+    return { success: false, fallback: true, error: err.message };
   }
 }
 
