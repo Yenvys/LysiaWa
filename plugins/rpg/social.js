@@ -272,7 +272,7 @@ const rob = {
       sock.robSession[m.sender] = {
         sessionId,
         targetNoWa: victim.noWa,
-        expired: Date.now() + 25000,
+        expired: Date.now() + 60000,
         isDone: false,
       };
 
@@ -281,7 +281,7 @@ const rob = {
         `Target terkunci: *${getContactDisplayName(victim.noWa)}*\n` +
         `Pilih taktik aksimu (biaya ${ROB_STAMINA_COST} Stamina):\n\n` +
         tactics.map((t) => `> *${t.key}.* ${t.emoji} *${t.name}*\n> ${t.desc}`).join("\n\n") +
-        `\n\n_Batas pilih: 25 detik • Klik tombol atau ketik 1 / 2 / 3._`;
+        `\n\n_Batas pilih: 60 detik • Klik tombol atau ketik 1 / 2 / 3._`;
 
       const buttons = [
         ...tactics.map((t) => ({
@@ -307,7 +307,7 @@ const rob = {
         if (s && s.sessionId === sessionId && !s.isDone) {
           delete sock.robSession[m.sender];
         }
-      }, 26000);
+      }, 61000);
     } catch (err) {
       console.error("[RPG_ROB_ERR]", err);
       return m.reply(res.error("Terjadi kesalahan saat memulai aksi rob."));
@@ -326,25 +326,16 @@ const rob = {
     const raw = (m.text || m.body || "").toLowerCase().trim();
     if (!raw) return;
 
-    if (raw === "rob_cancel" || raw === "cancel" || raw === "batal") {
+    if (raw === "rob_cancel" || raw === "cancel" || raw === "batal" || raw.includes("batal")) {
       session.isDone = true;
       delete sock.robSession[m.sender];
       return m.reply("🚪 Aksi dibatalkan. Kamu mundur pelan-pelan sebelum dicurigai warga.");
     }
 
-    const tacticMap = {
-      "1": ROB_TACTICS.sneak,
-      sneak: ROB_TACTICS.sneak,
-      rob_sneak: ROB_TACTICS.sneak,
-      "2": ROB_TACTICS.dash,
-      dash: ROB_TACTICS.dash,
-      rob_dash: ROB_TACTICS.dash,
-      "3": ROB_TACTICS.bluff,
-      bluff: ROB_TACTICS.bluff,
-      rob_bluff: ROB_TACTICS.bluff,
-    };
-
-    const tactic = tacticMap[raw];
+    let tactic = null;
+    if (["1", "sneak", "rob_sneak"].includes(raw) || raw.includes("menyelinap")) tactic = ROB_TACTICS.sneak;
+    else if (["2", "dash", "rob_dash"].includes(raw) || raw.includes("sambar")) tactic = ROB_TACTICS.dash;
+    else if (["3", "bluff", "rob_bluff"].includes(raw) || raw.includes("tipu daya")) tactic = ROB_TACTICS.bluff;
     if (!tactic) return;
 
     session.isDone = true;

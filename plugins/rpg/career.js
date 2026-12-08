@@ -125,8 +125,10 @@ const apply = {
 
   async after(m, { sock }) {
     try {
-      const choice = (m.text || m.body || "").toLowerCase().trim();
-      if (!["a", "b", "c", "cancel"].includes(choice)) return;
+      const rawChoice = (m.text || m.body || "").toLowerCase().trim();
+      const choiceMatch = rawChoice === "cancel" ? ["cancel", "cancel"] : rawChoice.match(/^([abc])(?:\s*[.:\-•]|$)/);
+      if (!choiceMatch) return;
+      const choice = choiceMatch[1];
 
       const user = await UserRPG.findOne({ noWa: m.sender });
       if (!user || !user.statusBermain) return;
@@ -359,7 +361,7 @@ const ngulik = {
       sock.ngulikSession[m.sender] = {
         sessionId,
         quiz,
-        expired: Date.now() + 25000,
+        expired: Date.now() + 60000,
         isDone: false,
       };
 
@@ -368,15 +370,15 @@ const ngulik = {
         `> *A.* ${quiz.options[0].text}\n` +
         `> *B.* ${quiz.options[1].text}\n` +
         `> *C.* ${quiz.options[2].text}\n\n` +
-        `_Jawab benar = XP penuh (90–150 XP) • Waktu: 25 detik!_`;
+        `_Jawab benar = XP penuh (90–150 XP) • Waktu: 60 detik!_`;
 
       const buttons = quiz.options.map((opt) => ({
         name: "quick_reply",
-        displayText: `${opt.key.toUpperCase()}. ${opt.text}`,
+        displayText: `Pilih Opsi ${opt.key.toUpperCase()}`,
         id: `ng_${opt.key}`,
       }));
 
-      await sendButton(sock, m.from, "💻 *SESI NGULIK INTERAKTIF*", body, "Klik tombol jawaban atau ketik A / B / C", buttons, {
+      await sendButton(sock, m.from, "💻 *SESI NGULIK INTERAKTIF*", body, "Klik tombol Opsi A / B / C atau ketik A / B / C", buttons, {
         quoted: m,
       });
 
@@ -385,7 +387,7 @@ const ngulik = {
         if (s && s.sessionId === sessionId && !s.isDone) {
           delete sock.ngulikSession[m.sender];
         }
-      }, 26000);
+      }, 61000);
     } catch (e) {
       console.error("[NGULIK_ERR]", e);
       return m.reply(res.error("Gagal memulai sesi ngulik."));
@@ -402,7 +404,10 @@ const ngulik = {
     }
 
     const raw = (m.text || m.body || "").toLowerCase().trim();
-    const match = raw.match(/^(?:ng_)?([abc])$/);
+    const match =
+      raw.match(/^(?:ng_)?([abc])$/) ||
+      raw.match(/^pilih\s+opsi\s+([abc])$/) ||
+      raw.match(/^([abc])\s*[.:\-•]/);
     if (!match) return;
 
     session.isDone = true;
@@ -470,7 +475,7 @@ const sidejob = {
         sessionId,
         stage: "pick",
         offers,
-        expired: Date.now() + 30000,
+        expired: Date.now() + 60000,
         isDone: false,
       };
 
@@ -480,12 +485,12 @@ const sidejob = {
         body += `> *${idx + 1}.* ${gig.emoji} *${gig.title}* _[${gig.tier}]_\n`;
         body += `> Estimasi bayaran: ~${formatYen(estPay)} • Mode: ${gig.challenge.type === "type" ? "Ketik Cepat" : "Keputusan Klien"}\n\n`;
       });
-      body += `_Batas pilih: 30 detik • Ketik *cancel* untuk batal._`;
+      body += `_Batas pilih: 60 detik • Ketik *cancel* untuk batal._`;
 
       const buttons = [
         ...offers.map((gig, idx) => ({
           name: "quick_reply",
-          displayText: `${idx + 1}. ${gig.emoji} ${gig.title.slice(0, 22)}`,
+          displayText: `Ambil Proyek ${idx + 1}`,
           id: `sj_pick_${idx + 1}`,
         })),
         { name: "quick_reply", displayText: "❌ Batal", id: "sj_cancel" },
@@ -506,7 +511,7 @@ const sidejob = {
         if (s && s.sessionId === sessionId && !s.isDone && s.stage === "pick") {
           delete sock.sidejobSession[m.sender];
         }
-      }, 31000);
+      }, 61000);
     } catch (err) {
       console.error("[RPG_SIDEJOB_ERR]", err);
       return m.reply(res.error("Gagal memuat papan proyek sidejob."));
@@ -525,7 +530,7 @@ const sidejob = {
     const raw = (m.text || m.body || "").toLowerCase().trim();
     if (!raw) return;
 
-    if (raw === "sj_cancel" || raw === "cancel" || raw === "batal") {
+    if (raw === "sj_cancel" || raw === "cancel" || raw === "batal" || raw.includes("batal")) {
       session.isDone = true;
       delete sock.sidejobSession[m.sender];
       return m.reply("🚪 Sesi sidejob dibatalkan. Staminamu tidak terpotong.");
@@ -533,7 +538,10 @@ const sidejob = {
 
     // TAHAP 1: PILIH PROYEK
     if (session.stage === "pick") {
-      const pickMatch = raw.match(/^(?:sj_pick_)?([123])$/);
+      const pickMatch =
+        raw.match(/^(?:sj_pick_)?([123])$/) ||
+        raw.match(/^ambil\s+proyek\s+([123])$/) ||
+        raw.match(/^([123])\s*[.:\-•]/);
       if (!pickMatch) return;
 
       const idx = parseInt(pickMatch[1], 10) - 1;
@@ -542,27 +550,28 @@ const sidejob = {
 
       const challenge = prepareSidejobChallenge(gig);
       const challengeSessionId = Date.now();
+      const durationMs = challenge.type === "type" ? 30000 : 60000;
       session.stage = "challenge";
       session.gig = gig;
       session.challenge = challenge;
       session.challengeSessionId = challengeSessionId;
-      session.expired = Date.now() + 25000;
+      session.expired = Date.now() + durationMs;
 
       if (challenge.type === "type") {
         await m.reply(
           `『 ${gig.emoji} *PROYEK: ${gig.title.toUpperCase()}* 』\n\n` +
           `*Tantangan Klien (Ketik Cepat):*\n> ${challenge.prompt}\n\n` +
-          `_Waktu pengerjaan: 25 detik!_`
+          `_Waktu pengerjaan: 30 detik!_`
         );
       } else {
         const body =
           `*Situasi Klien:*\n> ${challenge.prompt}\n\n` +
           challenge.options.map((o) => `> *${o.key.toUpperCase()}.* ${o.label}`).join("\n") +
-          `\n\n_Pilih tindakan terbaik dalam 25 detik!_`;
+          `\n\n_Pilih tindakan terbaik dalam 60 detik!_`;
 
         const buttons = challenge.options.map((o) => ({
           name: "quick_reply",
-          displayText: `${o.key.toUpperCase()}. ${o.label.slice(0, 24)}`,
+          displayText: `Pilih Opsi ${o.key.toUpperCase()}`,
           id: `sj_ans_${o.key}`,
         }));
 
@@ -571,7 +580,7 @@ const sidejob = {
           m.from,
           `${gig.emoji} *PROYEK: ${gig.title.toUpperCase()}*`,
           body,
-          "Klik tombol pilihan atau ketik A / B / C",
+          "Klik tombol Opsi A / B / C atau ketik A / B / C",
           buttons,
           { quoted: m }
         );
@@ -589,7 +598,7 @@ const sidejob = {
             )
             .catch(() => {});
         }
-      }, 25500);
+      }, durationMs + 500);
       return;
     }
 
@@ -602,7 +611,10 @@ const sidejob = {
       let verdict = "";
 
       if (challenge.type === "choice") {
-        const ansMatch = raw.match(/^(?:sj_ans_)?([abc])$/);
+        const ansMatch =
+          raw.match(/^(?:sj_ans_)?([abc])$/) ||
+          raw.match(/^pilih\s+opsi\s+([abc])$/) ||
+          raw.match(/^([abc])\s*[.:\-•]/);
         if (!ansMatch) return;
         const chosen = challenge.options.find((o) => o.key === ansMatch[1]);
         if (!chosen) return;

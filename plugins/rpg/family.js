@@ -109,7 +109,7 @@ const nikah = {
           sessionId,
           familyId: marriage.id,
           spouseJid,
-          expired: Date.now() + 30000,
+          expired: Date.now() + 60000,
           isDone: false,
         };
 
@@ -119,7 +119,7 @@ const nikah = {
           `> 🏦 *Kas Keluarga:* ${formatYen(marriage.treasury)} (dibagi 50/50 = ${formatYen(splitShare)} per orang)\n` +
           `> 🏡 *Rumah & Kemesraan:* Akan direset\n` +
           `> 👶 *Anak Adopsi:* ${marriage.children.length} anak akan dilepas otomatis\n\n` +
-          `_Konfirmasi dalam 30 detik._`;
+          `_Konfirmasi dalam 60 detik._`;
 
         await sendButton(
           sock,
@@ -137,7 +137,7 @@ const nikah = {
         setTimeout(() => {
           const s = sock.divorceSession?.[m.sender];
           if (s && s.sessionId === sessionId && !s.isDone) delete sock.divorceSession[m.sender];
-        }, 31000);
+        }, 61000);
         return;
       }
 
@@ -240,7 +240,7 @@ const nikah = {
     if (divSession && !divSession.isDone) {
       if (Date.now() > divSession.expired) {
         delete sock.divorceSession[m.sender];
-      } else if (["fam_divorce_yes", "ya", "yes", "cerai"].includes(raw)) {
+      } else if (["fam_divorce_yes", "ya", "yes", "cerai"].includes(raw) || raw.includes("konfirmasi cerai")) {
         divSession.isDone = true;
         delete sock.divorceSession[m.sender];
 
@@ -269,7 +269,7 @@ const nikah = {
           `> 🎫 *Status:* Kembali Lajang`,
           { mentions: [marriage.partnerA, marriage.partnerB] }
         );
-      } else if (["fam_divorce_no", "batal", "cancel", "tidak", "no"].includes(raw)) {
+      } else if (["fam_divorce_no", "batal", "cancel", "tidak", "no"].includes(raw) || raw.includes("batal")) {
         divSession.isDone = true;
         delete sock.divorceSession[m.sender];
         return m.reply("❤️ Perceraian dibatalkan. Semoga rumah tangga tetap harmonis!");
@@ -284,7 +284,7 @@ const nikah = {
         return;
       }
 
-      if (["fam_marry_no", "tolak", "no", "tidak"].includes(raw)) {
+      if (["fam_marry_no", "tolak", "no", "tidak"].includes(raw) || raw.includes("tolak")) {
         marrySession.isDone = true;
         delete sock.marrySession[m.sender];
         return m.reply(
@@ -295,7 +295,7 @@ const nikah = {
         );
       }
 
-      if (["fam_marry_yes", "terima", "yes", "ya", "mau"].includes(raw)) {
+      if (["fam_marry_yes", "terima", "yes", "ya", "mau"].includes(raw) || raw.includes("terima lamaran")) {
         marrySession.isDone = true;
         delete sock.marrySession[m.sender];
 
@@ -372,7 +372,7 @@ const kencan = {
         familyId: marriage.id,
         spouseJid,
         scenario,
-        expired: Date.now() + 25000,
+        expired: Date.now() + 60000,
         isDone: false,
       };
 
@@ -381,11 +381,11 @@ const kencan = {
         `> 💵 *Biaya Kencan:* ${formatYen(DATE_COST)} • ⚡ ${DATE_STAMINA_COST} Stamina\n\n` +
         `*Situasi Kencan:*\n> ${scenario.prompt}\n\n` +
         scenario.options.map((o) => `> *${o.key.toUpperCase()}.* ${o.label}`).join("\n") +
-        `\n\n_Pilih sikap terbaik dalam 25 detik!_`;
+        `\n\n_Pilih sikap terbaik dalam 60 detik!_`;
 
       const buttons = scenario.options.map((o) => ({
         name: "quick_reply",
-        displayText: `${o.key.toUpperCase()}. ${o.label.slice(0, 24)}`,
+        displayText: `Pilih Opsi ${o.key.toUpperCase()}`,
         id: `date_${o.key}`,
       }));
 
@@ -394,7 +394,7 @@ const kencan = {
         m.from,
         "💕 *WAKTUNYA KENCAN!*",
         body,
-        "Klik pilihan di bawah atau ketik A / B / C",
+        "Klik tombol Opsi A / B / C atau ketik A / B / C",
         buttons,
         { quoted: m }
       );
@@ -402,7 +402,7 @@ const kencan = {
       setTimeout(() => {
         const s = sock.dateSession?.[m.sender];
         if (s && s.sessionId === sessionId && !s.isDone) delete sock.dateSession[m.sender];
-      }, 26000);
+      }, 61000);
     } catch (err) {
       console.error("[RPG_KENCAN_ERR]", err);
       return m.reply(res.error("Gagal memulai sesi kencan."));
@@ -419,7 +419,10 @@ const kencan = {
     }
 
     const raw = (m.text || m.body || "").toLowerCase().trim();
-    const match = raw.match(/^(?:date_)?([abc])$/);
+    const match =
+      raw.match(/^(?:date_)?([abc])$/) ||
+      raw.match(/^pilih\s+opsi\s+([abc])$/) ||
+      raw.match(/^([abc])\s*[.:\-•]/);
     if (!match) return;
 
     session.isDone = true;
@@ -850,7 +853,7 @@ const keluarga = {
     }
 
     const raw = (m.text || m.body || "").toLowerCase().trim();
-    if (["fam_adopt_no", "tolak", "no", "tidak"].includes(raw)) {
+    if (["fam_adopt_no", "tolak", "no", "tidak"].includes(raw) || raw.includes("tolak")) {
       adoptSession.isDone = true;
       delete sock.adoptSession[m.sender];
       return m.reply(`🙅 @${normJid(adoptSession.targetNoWa)} memilih tetap hidup mandiri dan menolak tawaran adopsi.`, {
@@ -858,7 +861,7 @@ const keluarga = {
       });
     }
 
-    if (["fam_adopt_yes", "terima", "yes", "ya", "mau"].includes(raw)) {
+    if (["fam_adopt_yes", "terima", "yes", "ya", "mau"].includes(raw) || raw.includes("terima adopsi")) {
       adoptSession.isDone = true;
       delete sock.adoptSession[m.sender];
 

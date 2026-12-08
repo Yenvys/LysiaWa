@@ -64,7 +64,7 @@ const bisnis = {
           sessionId,
           bizId: def.id,
           scenario,
-          expired: Date.now() + 25000,
+          expired: Date.now() + 60000,
           isDone: false,
         };
 
@@ -73,11 +73,11 @@ const bisnis = {
           `> 💰 *Omzet Terkumpul:* ${formatYen(pending.amount)} (${formatDurationShort(pending.elapsedMs)})\n\n` +
           `*Keputusan Operasional Sebelum Tutup Kas:*\n> ${scenario.prompt}\n\n` +
           scenario.options.map((o) => `> *${o.key.toUpperCase()}.* ${o.label}`).join("\n") +
-          `\n\n_Keputusan tepat memberi bonus omzet hingga +30%! Waktu: 25 detik._`;
+          `\n\n_Keputusan tepat memberi bonus omzet hingga +30%! Waktu: 60 detik._`;
 
         const buttons = scenario.options.map((o) => ({
           name: "quick_reply",
-          displayText: `${o.key.toUpperCase()}. ${o.label.slice(0, 24)}`,
+          displayText: `Pilih Opsi ${o.key.toUpperCase()}`,
           id: `biz_${o.key}`,
         }));
 
@@ -86,7 +86,7 @@ const bisnis = {
           m.from,
           `🏢 *KELOLA & CAIRKAN OMZET*`,
           body,
-          "Klik keputusan terbaik atau ketik A / B / C",
+          "Klik tombol Opsi A / B / C atau ketik A / B / C",
           buttons,
           { quoted: m }
         );
@@ -96,7 +96,7 @@ const bisnis = {
           if (s && s.sessionId === sessionId && !s.isDone) {
             delete sock.bizOpsSession[m.sender];
           }
-        }, 26000);
+        }, 61000);
         return;
       }
 
@@ -261,7 +261,10 @@ const bisnis = {
     }
 
     const raw = (m.text || m.body || "").toLowerCase().trim();
-    const match = raw.match(/^(?:biz_)?([abc])$/);
+    const match =
+      raw.match(/^(?:biz_)?([abc])$/) ||
+      raw.match(/^pilih\s+opsi\s+([abc])$/) ||
+      raw.match(/^([abc])\s*[.:\-•]/);
     if (!match) return;
 
     session.isDone = true;

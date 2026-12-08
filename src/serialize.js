@@ -71,16 +71,16 @@ export async function serialize(sock, m) {
     if (m.type === "conversation") body = m.message.conversation;
     else if (m.type === "extendedTextMessage") body = msgContent?.text;
     else if (m.type === "imageMessage" || m.type === "videoMessage") body = msgContent?.caption;
-    else if (m.type === "templateButtonReplyMessage") body = msgContent?.selectedId;
-    else if (m.type === "buttonsResponseMessage") body = msgContent?.selectedButtonId;
-    else if (m.type === "listResponseMessage") body = msgContent?.singleSelectReply?.selectedRowId;
+    else if (m.type === "templateButtonReplyMessage") body = msgContent?.selectedId || msgContent?.selectedDisplayText;
+    else if (m.type === "buttonsResponseMessage") body = msgContent?.selectedButtonId || msgContent?.selectedDisplayText;
+    else if (m.type === "listResponseMessage") body = msgContent?.singleSelectReply?.selectedRowId || msgContent?.title;
     else if (m.type === "interactiveResponseMessage") {
       try {
         const nf = msgContent?.nativeFlowResponseMessage;
         const p = JSON.parse(nf?.paramsJson || nf?.responseJson || "{}");
-        body = p?.id || nf?.name || "";
+        body = p?.id || p?.selectedId || p?.selectedRowId || msgContent?.body?.text || nf?.name || "";
       } catch {
-        body = "";
+        body = msgContent?.body?.text || "";
       }
     }
     m.body = body || "";
