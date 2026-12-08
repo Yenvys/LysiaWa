@@ -49,7 +49,7 @@ const getMediaBuffer = async (sock, msgObj) => {
 
 const sticker = {
   cmd: ["sticker", "stiker", "s", "spack", "stickerpack"],
-  category: "tools",
+  category: "sticker",
   desc: "Mengonversi media gambar, video, atau album menjadi stiker / sticker pack",
   exec: async (m, { sock, command, args, query }) => {
     let packName = config.stickerPackName || "~";

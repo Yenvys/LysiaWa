@@ -38,7 +38,7 @@ function wrapText(text, maxChars = 30) {
 
 const brat = {
   cmd: ["brat", "bratv"],
-  category: "tools",
+  category: "sticker",
   desc: "Membuat stiker teks Brat Album (.brat untuk statis, .bratv untuk video)",
   exec: async (m, { sock, query, command }) => {
     if (!query) {
@@ -92,7 +92,7 @@ const brat = {
 
 const qc = {
   cmd: ["qc", "quote"],
-  category: "tools",
+  category: "sticker",
   desc: "Membuat stiker Quote Chat WhatsApp dengan rendering cepat (Sharp Engine)",
   exec: async (m, { sock, args }) => {
     const target = m.quoted || m;
@@ -348,7 +348,7 @@ async function renderMemeLine(lineText, totalWidth, y, targetFontSize, isTop = f
 
 const smeme = {
   cmd: ["smeme", "memegen"],
-  category: "tools",
+  category: "sticker",
   desc: "Membuat meme dari gambar dengan teks atas dan bawah",
   exec: async (m, { sock, args, command }) => {
     try {

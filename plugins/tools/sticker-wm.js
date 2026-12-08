@@ -50,7 +50,7 @@ const parseInput = (text, defaults) => {
 
 const stickerWm = {
   cmd: ["wm", "setwm", "editwm", "wmstiker"],
-  category: "tools",
+  category: "sticker",
   desc: "Memberi, mengubah, atau mengedit watermark (nama pack & author) pada stiker",
   exec: async (m, { sock, command, args, query }) => {
     const defaults = {

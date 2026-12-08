@@ -730,7 +730,7 @@ async function consumeSessionWithAudio(m, sock, session, audioNode, audioInfo) {
 
 export default {
   cmd: ["stickeraudio", "saudio", "audiosticker", "sa"],
-  category: "tools",
+  category: "sticker",
   desc: "Membuat stiker gambar atau GIF bersuara (Audio Sticker) audio maks 36 detik & animasi s.d. 10-12 detik",
 
   exec: async (m, { sock, command, args, query }) => {
