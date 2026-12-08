@@ -7,6 +7,12 @@ import os from "node:os";
 import path from "node:path";
 import util from "node:util";
 import zlib from "node:zlib";
+import {
+  generateWAMessage,
+  generateWAMessageFromContent,
+  jidNormalizedUser,
+  proto,
+} from "baileys";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { res } from "../../src/response.js";
 import { OmDownloader } from "../../src/omdown.js";
@@ -102,8 +108,113 @@ async function sendSocialAudio(sock, m, { audioUrl = "", cookies = "", videoBuff
   return true;
 }
 
+/**
+ * Send multiple media items as a single native WhatsApp albumMessage canvas,
+ * followed by a clean text bubble caption replying to the album.
+ * For a single item, sends directly with caption as usual.
+ */
+async function sendMediaAlbumWithCaption(sock, m, mediaItems, caption) {
+  const valid = (mediaItems || []).filter((it) => Buffer.isBuffer(it?.buffer) && it.buffer.length > 0);
+  if (!valid.length) throw new Error("Tidak ada media yang berhasil diunduh.");
+
+  const firstVideoBuffer = valid.find((it) => it.isVideo)?.buffer || null;
+
+  // Single media item: send normally with caption attached
+  if (valid.length === 1) {
+    const item = valid[0];
+    await sock.sendMessage(
+      m.from,
+      item.isVideo
+        ? { video: item.buffer, caption, mimetype: "video/mp4", contextInfo: NEWSLETTER_CONTEXT }
+        : { image: item.buffer, caption, contextInfo: NEWSLETTER_CONTEXT },
+      { quoted: m }
+    );
+    return { count: 1, firstVideoBuffer };
+  }
+
+  // Multiple media items: send native WhatsApp albumMessage first, then caption bubble replying to it
+  const imageCount = valid.filter((it) => !it.isVideo).length;
+  const videoCount = valid.filter((it) => it.isVideo).length;
+  const userJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : undefined;
+
+  let albumAnchor = null;
+  try {
+    if (typeof sock.relayMessage === "function" && typeof sock.waUploadToServer === "function") {
+      const albumMsg = generateWAMessageFromContent(
+        m.from,
+        {
+          messageContextInfo: { messageSecret: crypto.randomBytes(32) },
+          albumMessage: {
+            expectedImageCount: imageCount,
+            expectedVideoCount: videoCount,
+          },
+        },
+        { userJid, quoted: m }
+      );
+
+      await sock.relayMessage(m.from, albumMsg.message, { messageId: albumMsg.key.id });
+
+      const parentMessageKey = {
+        remoteJid: m.from,
+        fromMe: true,
+        id: albumMsg.key.id,
+        ...(m.from?.endsWith("@g.us") && userJid ? { participant: userJid } : {}),
+      };
+
+      for (let i = 0; i < valid.length; i++) {
+        const item = valid[i];
+        const content = item.isVideo
+          ? { video: item.buffer, mimetype: "video/mp4" }
+          : { image: item.buffer };
+
+        const childMsg = await generateWAMessage(m.from, content, {
+          upload: sock.waUploadToServer,
+          userJid,
+        });
+
+        childMsg.message.messageContextInfo = {
+          ...(childMsg.message.messageContextInfo || {}),
+          messageSecret: crypto.randomBytes(32),
+          messageAssociation: {
+            associationType: proto.MessageAssociation.AssociationType.MEDIA_ALBUM,
+            parentMessageKey,
+            messageIndex: i,
+          },
+        };
+
+        await sock.relayMessage(m.from, childMsg.message, { messageId: childMsg.key.id });
+        if (!albumAnchor) albumAnchor = childMsg;
+      }
+    } else {
+      throw new Error("Socket does not support native album relay");
+    }
+  } catch (albumErr) {
+    console.warn("[SOCIAL_ALBUM_FALLBACK]", albumErr.message);
+    for (let i = 0; i < valid.length; i++) {
+      const item = valid[i];
+      const sent = await sock.sendMessage(
+        m.from,
+        item.isVideo
+          ? { video: item.buffer, mimetype: "video/mp4" }
+          : { image: item.buffer },
+        { quoted: i === 0 ? m : undefined }
+      );
+      if (!albumAnchor && sent) albumAnchor = sent;
+    }
+  }
+
+  if (caption?.trim()) {
+    await sock.sendMessage(
+      m.from,
+      { text: caption.trim(), contextInfo: NEWSLETTER_CONTEXT },
+      { quoted: albumAnchor || m }
+    );
+  }
+
+  return { count: valid.length, firstVideoBuffer };
+}
+
 async function sendSlidesFromOm(sock, m, data, caption) {
-  let firstVideoBuffer = null;
   const rawSlides = Array.isArray(data.slides) ? data.slides : [];
   const imageFormats = findImageFormats(data);
   const items = rawSlides.length
@@ -123,25 +234,28 @@ async function sendSlidesFromOm(sock, m, data, caption) {
   const validItems = items.filter((it) => Boolean(it.url));
   if (!validItems.length) throw new Error("URL slide media tidak ditemukan.");
 
-  for (let i = 0; i < validItems.length; i++) {
-    const item = validItems[i];
-    const buf = await omDownloader.downloadBuffer(item.url, { cookies: data.sessionCookies });
-    if (item.isVideo) {
-      if (!firstVideoBuffer) firstVideoBuffer = buf;
-      await sock.sendMessage(
-        m.from,
-        { video: buf, caption: i === 0 ? caption : undefined, mimetype: "video/mp4", contextInfo: NEWSLETTER_CONTEXT },
-        { quoted: i === 0 ? m : undefined }
-      );
-    } else {
-      await sock.sendMessage(
-        m.from,
-        { image: buf, caption: i === 0 ? caption : undefined, contextInfo: NEWSLETTER_CONTEXT },
-        { quoted: i === 0 ? m : undefined }
-      );
+  // Pre-download all slides before creating album header so expected count is exact
+  const downloaded = [];
+  const concurrency = 4;
+  for (let i = 0; i < validItems.length; i += concurrency) {
+    const batch = validItems.slice(i, i + concurrency);
+    const results = await Promise.all(
+      batch.map(async (item) => {
+        try {
+          const buffer = await omDownloader.downloadBuffer(item.url, { cookies: data.sessionCookies });
+          return buffer?.length ? { buffer, isVideo: item.isVideo } : null;
+        } catch (err) {
+          console.warn("[SLIDE_DL_WARN]", err.message);
+          return null;
+        }
+      })
+    );
+    for (const r of results) {
+      if (r) downloaded.push(r);
     }
   }
-  return { count: validItems.length, firstVideoBuffer };
+
+  return sendMediaAlbumWithCaption(sock, m, downloaded, caption);
 }
 
 async function fallbackFbDownloader(url) {
@@ -302,8 +416,6 @@ export async function downloadAndSendTikTok(sock, m, url, { quiet = false, withA
       const imageFmts = findImageFormats(data);
 
       if (data.slides?.length || (!videoFmt && imageFmts.length)) {
-        const total = data.slides?.length || imageFmts.length;
-        await m.reply(`*TIKTOK SLIDESHOW*\n_Mengirim ${total} foto slideshow..._`);
         const slideRes = await sendSlidesFromOm(sock, m, data, capt.trim());
         if (withAudio) {
           await sendSocialAudio(sock, m, {
@@ -345,10 +457,15 @@ export async function downloadAndSendTikTok(sock, m, url, { quiet = false, withA
     let fallbackVideoBuf = null;
 
     if (photoLinks.length) {
-      await m.reply(`${capt}\n\n_Mengirim berkas slideshow (${photoLinks.length} foto)..._`);
+      const downloadedPhotos = [];
       for (const photo of photoLinks) {
-        await sock.sendMessage(m.from, { image: { url: photo.link }, contextInfo: NEWSLETTER_CONTEXT }, { quoted: m });
+        try {
+          const resp = await axios.get(photo.link, { responseType: "arraybuffer", timeout: 30000 });
+          const buffer = Buffer.from(resp.data);
+          if (buffer.length) downloadedPhotos.push({ buffer, isVideo: false });
+        } catch {}
       }
+      await sendMediaAlbumWithCaption(sock, m, downloadedPhotos, capt);
     } else {
       const videoUrl = data.links.find((l) => l.text === "hd")?.link || data.links[0].link;
       if (withAudio && !data.music) {
@@ -634,17 +751,14 @@ export async function downloadAndSendThreads(sock, m, targetUrl, { quiet = false
     const capt = `*THREADS DOWNLOADER*\n\n${metaBlock}_Diproses dari ${sourceLabel}._`;
 
     if (medias.length > 1) {
-      await m.reply(`${capt}\n\n_Mengirim album (${medias.length} media)..._`);
+      const downloaded = [];
       for (const item of medias) {
-        const buf = await fetchThreadsMediaBuffer(item.url);
-        await sock.sendMessage(
-          m.from,
-          item.isVideo
-            ? { video: buf, mimetype: "video/mp4", contextInfo: NEWSLETTER_CONTEXT }
-            : { image: buf, contextInfo: NEWSLETTER_CONTEXT },
-          { quoted: m }
-        );
+        try {
+          const buffer = await fetchThreadsMediaBuffer(item.url);
+          if (buffer?.length) downloaded.push({ buffer, isVideo: item.isVideo });
+        } catch {}
       }
+      await sendMediaAlbumWithCaption(sock, m, downloaded, capt);
     } else {
       const item = medias[0];
       const buf = await fetchThreadsMediaBuffer(item.url);
