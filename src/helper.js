@@ -714,7 +714,11 @@ export default async function wrapSocket(sock) {
   };
 
   sock.sendSticker = async (jid, buffer, quoted = "", options = {}) => {
-    const { packname = config.botName, author = config.ownerName, isAnimated = false } = options;
+    const {
+      packname = config.stickerPackName || "~",
+      author = config.stickerAuthor || "Lysia",
+      isAnimated = false,
+    } = options;
     const tmpIn = path.join(tmpdir(), `yenvy_in_${Date.now()}.${isAnimated ? "mp4" : "jpg"}`);
     const tmpOut = path.join(tmpdir(), `yenvy_out_${Date.now()}.webp`);
 

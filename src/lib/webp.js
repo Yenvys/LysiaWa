@@ -20,11 +20,11 @@ if (!fsSync.existsSync(tempDir)) {
   fsSync.mkdirSync(tempDir, { recursive: true });
 }
 
-export function buildExifPayload(packname = "Lysia", author = "Yenvys") {
+export function buildExifPayload(packname = "~", author = "Lysia") {
   const json = {
     "sticker-pack-id": `lysia-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
-    "sticker-pack-name": String(packname ?? "Lysia"),
-    "sticker-pack-publisher": String(author ?? "Yenvys"),
+    "sticker-pack-name": String(packname ?? "~"),
+    "sticker-pack-publisher": String(author ?? "Lysia"),
     emojis: ["✨"],
   };
   const exifAttr = Buffer.from([
@@ -98,7 +98,7 @@ export function injectExifRiff(webpBuffer, exifData) {
   return Buffer.concat([header, body]);
 }
 
-export async function addExif(webpBuffer, packname = "Lysia", author = "Yenvys") {
+export async function addExif(webpBuffer, packname = "~", author = "Lysia") {
   const exifData = buildExifPayload(packname, author);
   try {
     const WebpImage = WebP.default?.Image || WebP.Image || WebP;

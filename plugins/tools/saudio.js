@@ -820,8 +820,8 @@ export default {
         ? parsedText.split("|").map((s) => s.trim())
         : [parsedText, ""];
 
-      const packname = customPack || config.botName || "Lysia";
-      const author = customAuth || config.ownerName || "Yenvys";
+      const packname = customPack || config.stickerPackName || "~";
+      const author = customAuth || config.stickerAuthor || "Lysia";
 
       const visualNode = hasOwnVisual ? m : quoted;
       const visualInfo = hasOwnVisual ? ownInfo : quotedInfo;

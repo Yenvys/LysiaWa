@@ -1,5 +1,7 @@
 import { createTemp, cleanup, toGif, toMp3, stickerToImage, convertToMp4 } from "../../src/helper.js";
 import { downloadAudioStickerBuffers, resolveStickerAndAudioMeta } from "../../src/lib/audioSticker.js";
+import { addExif } from "../../src/lib/webp.js";
+import { config } from "../../src/config.js";
 import fs from "node:fs";
 import axios from "axios";
 import FormData from "form-data";
@@ -424,7 +426,12 @@ export default {
             .resize(512, 512, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
             .webp({ quality: 90 })
             .toBuffer();
-          await sock.sendMessage(m.from, { sticker: webpBuffer }, { quoted: m });
+          const stamped = await addExif(
+            webpBuffer,
+            config.stickerPackName || "~",
+            config.stickerAuthor || "Lysia"
+          ).catch(() => webpBuffer);
+          await sock.sendMessage(m.from, { sticker: stamped }, { quoted: m });
           await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
         } catch (e) {
           console.error("[CONV_WEBP_ERR]", e);

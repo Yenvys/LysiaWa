@@ -54,8 +54,8 @@ const stickerWm = {
   desc: "Memberi, mengubah, atau mengedit watermark (nama pack & author) pada stiker",
   exec: async (m, { sock, command, args, query }) => {
     const defaults = {
-      packName: config.botName || "Lysia",
-      authorName: config.ownerName || "Yenvys",
+      packName: config.stickerPackName || "~",
+      authorName: config.stickerAuthor || "Lysia",
     };
 
     const usage = res.format(

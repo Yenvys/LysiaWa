@@ -2,6 +2,8 @@ export const config = {
   ownerNumbers: ["62895806279898"],
   ownerName: "Yenvys",
   botName: "Lysia",
+  stickerPackName: "~",
+  stickerAuthor: "Lysia",
   prefix: [".", "/"],
   mode: "self",
   geminiModel: "gemini-3.5-flash-lite",

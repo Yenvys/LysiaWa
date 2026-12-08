@@ -250,8 +250,8 @@ export function classifySticker(webpBuffer, msgObj = {}) {
  */
 export async function sendCustomStickerPack(sock, jid, stickerBuffers, options = {}) {
   const {
-    name = "Lysia Pack",
-    publisher = "Yenvys",
+    name = "~",
+    publisher = "Lysia",
     quoted = null,
     packId = `lysia-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
   } = options;

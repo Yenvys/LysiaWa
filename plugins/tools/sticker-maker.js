@@ -52,8 +52,8 @@ const sticker = {
   category: "tools",
   desc: "Mengonversi media gambar, video, atau album menjadi stiker / sticker pack",
   exec: async (m, { sock, command, args, query }) => {
-    let packName = config.botName || "Lysia";
-    let authorName = config.ownerName || "Yenvys";
+    let packName = config.stickerPackName || "~";
+    let authorName = config.stickerAuthor || "Lysia";
 
     const text = String(query || args.join(" ") || "").trim();
     if (text) {

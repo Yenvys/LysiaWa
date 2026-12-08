@@ -6,7 +6,9 @@ import axios from "axios";
 import sharp from "sharp";
 import { downloadMediaMessage } from "baileys";
 import db from "../../src/database.js";
+import { config } from "../../src/config.js";
 import { convertToStickerWebp, cleanup } from "../../src/helper.js";
+import { addExif } from "../../src/lib/webp.js";
 import { res } from "../../src/response.js";
 
 const DEFAULT_AVATAR = "https://i.ibb.co/30Z3b14/profile.jpg";
@@ -62,7 +64,9 @@ const brat = {
 
         fs.writeFileSync(tempMp4, buffer);
         const stickerPath = await convertToStickerWebp(tempMp4, true);
-        await sock.sendMessage(m.from, { sticker: fs.readFileSync(stickerPath) }, { quoted: m });
+        const rawWebp = fs.readFileSync(stickerPath);
+        const stamped = await addExif(rawWebp, config.stickerPackName || "~", config.stickerAuthor || "Lysia").catch(() => rawWebp);
+        await sock.sendMessage(m.from, { sticker: stamped }, { quoted: m });
         cleanup(tempMp4, stickerPath);
       } else {
         const { bratGen } = await import("brat-canvas");
@@ -71,7 +75,9 @@ const brat = {
 
         fs.writeFileSync(tempPng, buffer);
         const stickerPath = await convertToStickerWebp(tempPng, false);
-        await sock.sendMessage(m.from, { sticker: fs.readFileSync(stickerPath) }, { quoted: m });
+        const rawWebp = fs.readFileSync(stickerPath);
+        const stamped = await addExif(rawWebp, config.stickerPackName || "~", config.stickerAuthor || "Lysia").catch(() => rawWebp);
+        await sock.sendMessage(m.from, { sticker: stamped }, { quoted: m });
         cleanup(tempPng, stickerPath);
       }
 
