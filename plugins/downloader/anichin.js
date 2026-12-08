@@ -193,7 +193,7 @@ async function sendEpisodeDocument(sock, m, episodeUrl, quality = "720") {
 }
 
 const anichinPlugin = {
-  cmd: ["anichin", "donghua", "anichindl"],
+  cmd: ["donghua", "anichindl"],
   category: "downloader",
   desc: "Cari donghua di anichin.moe, lihat detail poster, dan download episode sebagai dokumen MP4",
   exec: async (m, { sock, query, text, command }) => {
