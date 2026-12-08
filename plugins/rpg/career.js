@@ -1,6 +1,12 @@
 import UserRPG from "../../src/rpg/schema.js";
 import { jobs } from "../../src/rpg/jobs.js";
 import { refreshUser, formatYen, checkLevelUp, getCooldown, getRandom } from "../../src/rpg/core.js";
+import {
+  SIDEJOB_COOLDOWN_MS,
+  SIDEJOB_STAMINA_COST,
+  pickSidejob,
+  rollWorkEvent,
+} from "../../src/rpg/marketData.js";
 import { sendButton } from "../../src/button.js";
 import { res } from "../../src/response.js";
 
@@ -247,26 +253,43 @@ const kerja = {
         const jobData = jobs[session.jobKey];
         if (!user || !jobData) return;
         const level = user.level || 1;
-        const totalGaji = Number(jobData.gaji || 0) + Number(level) * 20;
-        const dapetExp = Math.floor(Math.random() * 25) + 15;
+        const baseGaji = Number(jobData.gaji || 0) + Number(level) * 20;
+        const baseExp = Math.floor(Math.random() * 25) + 15;
+        const event = rollWorkEvent(baseGaji, baseExp);
+
+        const totalGaji = Math.max(50, baseGaji + (event?.yenDelta || 0));
+        const dapetExp = Math.max(5, baseExp + (event?.expDelta || 0));
+        const staminaCost = Math.max(5, 15 - (event?.staminaDelta || 0));
 
         user.yen = Number(user.yen || 0) + totalGaji;
         user.exp = Number(user.exp || 0) + dapetExp;
-        user.stamina = Math.max(0, Number(user.stamina || 0) - 15);
+        user.stamina = Math.max(0, Number(user.stamina || 0) - staminaCost);
         user.lastKerja = Date.now();
 
-        const up = checkLevelUp(user.exp, user.level);
         let levelUpMsg = "";
-        if (up.isNaik) {
+        let levelsGained = 0;
+        let totalBonus = 0;
+        const startLevel = user.level;
+        while (true) {
+          const up = checkLevelUp(user.exp, user.level);
+          if (!up.isNaik) break;
           user.level = up.levelBaru;
           user.exp = up.sisaXp;
           user.yen += up.hadiah;
-          levelUpMsg = `\n\n🎊 *LEVEL UP!* 🎊\n📈 Level: *${up.levelBaru - 1}* ➔ *${up.levelBaru}*\n🎁 Bonus Kenaikan: *${formatYen(up.hadiah)}*`;
+          totalBonus += up.hadiah;
+          levelsGained += 1;
         }
+        if (levelsGained > 0) {
+          levelUpMsg = `\n\n🎊 *LEVEL UP!* 🎊\n📈 Level: *${startLevel}* ➔ *${user.level}*\n🎁 Bonus Kenaikan: *${formatYen(totalBonus)}*`;
+        }
+
+        const eventMsg = event
+          ? `\n\n${event.emoji} *EVENT: ${event.title.toUpperCase()}*\n> ${event.text}`
+          : "";
 
         await user.save();
         return m.reply(
-          `*TUGAS SELESAI!*\n\n💰 *Pendapatan:* +${formatYen(totalGaji)}\n✨ *Exp:* +${dapetExp}\n💪 *Stamina:* -15${levelUpMsg}\n\n_Total Saldo : ${formatYen(user.yen)}¥_`
+          `*TUGAS SELESAI!*\n\n💰 *Pendapatan:* +${formatYen(totalGaji)}\n✨ *Exp:* +${dapetExp}\n💪 *Stamina:* -${staminaCost} (Sisa: ${user.stamina}/100)${eventMsg}${levelUpMsg}\n\n_Total Dompet : ${formatYen(user.yen)}_`
         );
       } catch (err) {
         console.error(err);
@@ -339,4 +362,82 @@ const ngulik = {
   },
 };
 
-export default [loker, apply, kerja, resign, ngulik];
+const sidejob = {
+  cmd: ["sidejob", "freelance", "sampingan"],
+  category: "rpg",
+  desc: "Ambil proyek sampingan / freelance berbayar tinggi (cooldown 20 menit)",
+  exec: async (m) => {
+    try {
+      const pfx = m.prefix ?? ".";
+      let user = await UserRPG.findOne({ noWa: m.sender });
+      if (!user) return m.reply(`_Kamu belum terdaftar! Ketik *${pfx}daftar* terlebih dahulu._`);
+
+      user = await refreshUser(user);
+      const cd = getCooldown(user.lastSidejob, SIDEJOB_COOLDOWN_MS);
+      if (!cd.isReady) {
+        const mins = Math.floor(cd.sisaWaktu / 60);
+        const secs = cd.sisaWaktu % 60;
+        const waitText = mins > 0 ? `${mins} menit ${secs} detik` : `${secs} detik`;
+        return m.reply(`⏳ Belum ada proyek baru yang masuk. Tunggu *${waitText}* lagi untuk ambil sidejob berikutnya.`);
+      }
+
+      if (user.stamina < SIDEJOB_STAMINA_COST) {
+        return m.reply(`_Stamina tidak mencukupi (butuh ${SIDEJOB_STAMINA_COST}). Istirahat pakai *${pfx}tidur* atau makan item dari *${pfx}inv*._`);
+      }
+
+      const gig = pickSidejob(user.level);
+      const levelBonus = user.level * 180;
+      const variance = getRandom(-10, 20) / 100;
+      let pay = Math.max(200, Math.round((gig.basePay + levelBonus) * (1 + variance)));
+      let expGain = getRandom(gig.expMin, gig.expMax);
+
+      // 30% peluang klien puas banget -> bonus tip!
+      let bonusNote = "";
+      if (Math.random() < 0.3) {
+        const tip = Math.round(pay * (getRandom(20, 35) / 100));
+        pay += tip;
+        expGain += 15;
+        bonusNote = `\n> 🌟 *Bonus Klien Puas:* +${formatYen(tip)} & +15 XP!`;
+      }
+
+      user.yen += pay;
+      user.exp += expGain;
+      user.stamina = Math.max(0, user.stamina - SIDEJOB_STAMINA_COST);
+      user.lastSidejob = Date.now();
+
+      let levelUpMsg = "";
+      const startLevel = user.level;
+      let totalBonus = 0;
+      while (true) {
+        const up = checkLevelUp(user.exp, user.level);
+        if (!up.isNaik) break;
+        user.level = up.levelBaru;
+        user.exp = up.sisaXp;
+        user.yen += up.hadiah;
+        totalBonus += up.hadiah;
+      }
+      if (user.level > startLevel) {
+        levelUpMsg = `\n\n🎊 *LEVEL UP!* 🎊\n📈 Level: *${startLevel}* ➔ *${user.level}*\n🎁 Bonus Kenaikan: *${formatYen(totalBonus)}*`;
+      }
+
+      await user.save();
+
+      const teks =
+        `『 🧑‍💻 *SIDEJOB SELESAI!* 』\n\n` +
+        `> 📌 *Proyek:* ${gig.title}\n` +
+        `> 📝 _${gig.story}_\n\n` +
+        `> 💰 *Bayaran:* +${formatYen(pay)}\n` +
+        `> ✨ *Exp:* +${expGain}\n` +
+        `> ⚡ *Stamina:* -${SIDEJOB_STAMINA_COST} (Sisa: ${user.stamina}/100)` +
+        `${bonusNote}${levelUpMsg}\n\n` +
+        `_Total Dompet : ${formatYen(user.yen)}_`;
+
+      return m.reply(teks);
+    } catch (err) {
+      console.error("[RPG_SIDEJOB_ERR]", err);
+      return m.reply(res.error("Gagal memproses sidejob."));
+    }
+  },
+};
+
+export default [loker, apply, kerja, resign, ngulik, sidejob];

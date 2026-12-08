@@ -1,5 +1,6 @@
 import UserRPG from "../../src/rpg/schema.js";
 import { refreshUser, formatYen, getCooldown } from "../../src/rpg/core.js";
+import { BUSINESSES, getPortfolioSummary, getStockMarket } from "../../src/rpg/marketData.js";
 import { setAfk } from "../../src/database.js";
 import { res } from "../../src/response.js";
 import { MARKET_ITEMS } from "./economy.js";
@@ -54,6 +55,11 @@ const profile = {
         if (user.statusBermain) displayStatus = user.statusBermain.split("|")[0].toUpperCase();
       }
 
+      const bizDef = user.business?.id ? BUSINESSES[user.business.id] : null;
+      const bizLabel = bizDef ? `${bizDef.emoji} ${bizDef.name} (Lv.${user.business.level || 1})` : "Belum ada";
+      const porto = getPortfolioSummary(user.stocks, getStockMarket().stocks);
+      const totalWealth = (Number(user.yen) || 0) + (Number(user.bank) || 0) + porto.totalValue;
+
       const teks =
         `『 👤 *USER STATUS* 』\n\n` +
         `> 👤 *Nama* : ${m.pushName || "Anonim"}\n` +
@@ -63,6 +69,9 @@ const profile = {
         `> ⚡ *Stamina* : ${user.stamina} / 100\n` +
         `> 💵 *Dompet* : ${formatYen(user.yen)}\n` +
         `> 🏦 *Bank* : ${formatYen(user.bank)}\n` +
+        `> 📈 *Saham* : ${formatYen(porto.totalValue)}\n` +
+        `> 🏢 *Bisnis* : ${bizLabel}\n` +
+        `> 💰 *Total Aset* : *${formatYen(totalWealth)}*\n` +
         `───────────────────\n` +
         `> 🎮 *Status* : ${displayStatus}\n`;
 

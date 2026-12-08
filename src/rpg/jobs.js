@@ -370,7 +370,7 @@ export const jobs = {
       {
         soal: "Database yang kita pake sekarang di bot ini namanya?",
         opsi: ["MySQL", "MongoDB", "SQLite"],
-        jawaban: "b",
+        jawaban: "c",
       },
       {
         soal: "Singkatan dari API adalah?",
