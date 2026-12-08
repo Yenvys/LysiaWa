@@ -491,7 +491,7 @@ export const SIDEJOBS = [
     expMax: 70,
     challenge: {
       type: "type",
-      prompt: "Barang paling rapuh (monitor PC) mau jatuh di tangga! Ketik cepat kata *TANGKAP MONITOR* dalam 20 detik!",
+      prompt: "Monitor PC klien hampir jatuh di tangga!\n> Ketik persis: *TANGKAP MONITOR*",
       answer: "tangkap monitor",
       successFeedback: "Refleks dewa! Monitor selamat tanpa lecet, anak kos langsung kasih bonus.",
       failFeedback: "Telat nangkap, untung cuma kena sudut kardus. Tetap dibayar ongkos lelah kecil.",
@@ -527,7 +527,12 @@ export const SIDEJOBS = [
     expMax: 95,
     challenge: {
       type: "type",
-      prompt: "Klien pesan 1x Install OS (¥600) + 1x Ganti Thermal Paste (¥450) + diskon kenalan ¥150. Ketik *total tagihannya* (angka saja)!",
+      prompt:
+        "Hitung total tagihan nota klien:\n" +
+        "> • Install OS : +¥600\n" +
+        "> • Ganti Thermal Paste : +¥450\n" +
+        "> • Potongan Diskon Kenalan : -¥150\n" +
+        "> Ketik *total yang harus dibayar* (angka saja, misal: `1200`)!",
       answer: "900",
       successFeedback: "Nota pas & laptop balik adem ngebut! Klien kasih bonus terima kasih.",
       failFeedback: "Salah hitung nota, klien agak bingung tapi tetap bayar ongkos dasar.",
@@ -582,7 +587,7 @@ export const SIDEJOBS = [
     expMax: 135,
     challenge: {
       type: "type",
-      prompt: "Deploy halaman produksi gagal! Ketik perintah perbaikan *NPM RUN BUILD* dalam 20 detik!",
+      prompt: "Deploy halaman produksi gagal!\n> Ketik persis perintah perbaikan: *NPM RUN BUILD*",
       answer: "npm run build",
       successFeedback: "Build hijau mulus! Website live sebelum launching dan klien kasih bonus.",
       failFeedback: "Deploy telat beberapa menit, klien tetap bayar DP proyek.",

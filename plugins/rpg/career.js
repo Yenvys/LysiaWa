@@ -561,7 +561,7 @@ const sidejob = {
         await m.reply(
           `『 ${gig.emoji} *PROYEK: ${gig.title.toUpperCase()}* 』\n\n` +
           `*Tantangan Klien (Ketik Cepat):*\n> ${challenge.prompt}\n\n` +
-          `_Waktu pengerjaan: 30 detik!_`
+          `_Langsung ketik jawabanmu di chat dalam 30 detik!_`
         );
       } else {
         const body =
@@ -625,8 +625,12 @@ const sidejob = {
       } else {
         // Ignore unrelated bot commands while typing answer
         if (/^[./!#]/.test(raw)) return;
-        const normalizedInput = raw.replace(/\s+/g, " ").trim();
-        const isCorrect = normalizedInput === challenge.answer.toLowerCase();
+        const expected = challenge.answer.toLowerCase();
+        const isNumericExpected = /^\d+$/.test(expected);
+        const normalizedInput = isNumericExpected
+          ? raw.replace(/[¥.,\s]|yen/gi, "")
+          : raw.replace(/\s+/g, " ").trim();
+        const isCorrect = normalizedInput === expected;
         mult = isCorrect ? 1.25 : 0.4;
         expBonus = isCorrect ? 25 : 0;
         feedback = isCorrect ? challenge.successFeedback : `${challenge.failFeedback} (Jawaban tepat: *${challenge.answer}*)`;
