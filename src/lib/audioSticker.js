@@ -63,8 +63,9 @@ export function createAckWaiter(sock, msgId, timeoutMs = 8000) {
 
 export function unwrapContainerMessage(msg) {
   let curr = msg || {};
-  for (let i = 0; i < 6; i++) {
-    if (curr.ephemeralMessage?.message) curr = curr.ephemeralMessage.message;
+  for (let i = 0; i < 8; i++) {
+    if (curr.deviceSentMessage?.message) curr = curr.deviceSentMessage.message;
+    else if (curr.ephemeralMessage?.message) curr = curr.ephemeralMessage.message;
     else if (curr.viewOnceMessage?.message) curr = curr.viewOnceMessage.message;
     else if (curr.viewOnceMessageV2?.message) curr = curr.viewOnceMessageV2.message;
     else if (curr.viewOnceMessageV2Extension?.message) curr = curr.viewOnceMessageV2Extension.message;
@@ -74,21 +75,55 @@ export function unwrapContainerMessage(msg) {
   return curr;
 }
 
+function toBufferSafe(val) {
+  if (!val) return null;
+  if (Buffer.isBuffer(val)) return val;
+  if (val instanceof Uint8Array) return Buffer.from(val);
+  if (typeof val === "string") {
+    try {
+      return Buffer.from(val, "base64");
+    } catch {
+      return null;
+    }
+  }
+  if (typeof val === "object") {
+    if (val.type === "Buffer" && Array.isArray(val.data)) return Buffer.from(val.data);
+    const keys = Object.keys(val);
+    if (keys.length && keys.every((k) => /^\d+$/.test(k))) {
+      const arr = keys.sort((a, b) => Number(a) - Number(b)).map((k) => Number(val[k]) & 0xff);
+      return Buffer.from(arr);
+    }
+  }
+  return null;
+}
+
+function reviveMediaNode(node) {
+  if (!node || typeof node !== "object") return node;
+  const copy = { ...node };
+  for (const field of ["mediaKey", "fileSha256", "fileEncSha256", "waveform"]) {
+    if (copy[field]) {
+      const buf = toBufferSafe(copy[field]);
+      if (buf) copy[field] = buf;
+    }
+  }
+  if (copy.audioMessage && typeof copy.audioMessage === "object") {
+    copy.audioMessage = reviveMediaNode(copy.audioMessage);
+  }
+  return copy;
+}
+
 export async function downloadStreamBuffer(node, type) {
   if (!node) return null;
-  const stream = await downloadContentFromMessage(node, type);
+  const revived = reviveMediaNode(node);
+  const stream = await downloadContentFromMessage(revived, type);
   const chunks = [];
   for await (const chunk of stream) chunks.push(chunk);
   return chunks.length ? Buffer.concat(chunks) : null;
 }
 
 function getShaHex(sha) {
-  if (!sha) return null;
-  try {
-    return Buffer.isBuffer(sha) ? sha.toString("hex") : Buffer.from(sha, "base64").toString("hex");
-  } catch {
-    return null;
-  }
+  const buf = toBufferSafe(sha);
+  return buf?.length ? buf.toString("hex") : null;
 }
 
 export function generateSimpleWaveform(buffer, bars = 64) {
@@ -113,13 +148,20 @@ export function generateSimpleWaveform(buffer, bars = 64) {
  * Inspect a message (typically m.quoted or m) and resolve sticker + embedded audio info
  * from unwrapped message, audioStickerCache, or message store.
  */
-export function resolveStickerAndAudioMeta(target) {
+export function resolveStickerAndAudioMeta(target, rootM = null) {
   if (!target) return null;
 
   const rawMessage = target.message || {};
   const unwrapped = unwrapContainerMessage(rawMessage);
   const qMsg = target.msg || unwrapped[target.type] || unwrapped;
   const msgId = target.id || target.key?.id || null;
+
+  const rootContext =
+    rootM?.msg?.contextInfo ||
+    rootM?.message?.extendedTextMessage?.contextInfo ||
+    rootM?.message?.[rootM?.type]?.contextInfo ||
+    null;
+  const rawQuotedFromCtx = unwrapContainerMessage(rootContext?.quotedMessage || {});
 
   const fromStoreRaw = msgId ? getRawMessageFromStoreById(msgId) : null;
   const fromStoreMsg = unwrapContainerMessage(
@@ -129,8 +171,10 @@ export function resolveStickerAndAudioMeta(target) {
   let stc =
     unwrapped.audioStickerMessage?.message?.stickerMessage ||
     fromStoreMsg.audioStickerMessage?.message?.stickerMessage ||
+    rawQuotedFromCtx.audioStickerMessage?.message?.stickerMessage ||
     unwrapped.stickerMessage ||
     fromStoreMsg.stickerMessage ||
+    rawQuotedFromCtx.stickerMessage ||
     (target.type === "stickerMessage" ? qMsg : null) ||
     rawMessage.stickerMessage ||
     null;
@@ -139,6 +183,7 @@ export function resolveStickerAndAudioMeta(target) {
     stc?.audioMessage ||
     unwrapped.audioStickerMessage?.message?.stickerMessage?.audioMessage ||
     fromStoreMsg.audioStickerMessage?.message?.stickerMessage?.audioMessage ||
+    rawQuotedFromCtx.audioStickerMessage?.message?.stickerMessage?.audioMessage ||
     rawMessage.audioStickerMessage?.message?.stickerMessage?.audioMessage ||
     qMsg?.audioMessage ||
     null;
@@ -152,10 +197,27 @@ export function resolveStickerAndAudioMeta(target) {
     cachedAudioInfo = audioStickerCache?.get(shaHex) || global.audioStickerCache?.get(shaHex);
   }
 
+  // Fallback scan store by fileSha256 if quoted message stripped audioMessage
+  if (!aud && !cachedAudioInfo && shaHex && store?.messages?.size) {
+    for (const storedMsg of store.messages.values()) {
+      const inner = unwrapContainerMessage(storedMsg);
+      const sNode = inner?.audioStickerMessage?.message?.stickerMessage || inner?.stickerMessage;
+      const aNode = sNode?.audioMessage || inner?.audioStickerMessage?.message?.stickerMessage?.audioMessage;
+      if (sNode && aNode && getShaHex(sNode.fileSha256) === shaHex) {
+        stc = sNode;
+        aud = aNode;
+        break;
+      }
+    }
+  }
+
   if (cachedAudioInfo) {
     stc = cachedAudioInfo.stickerMessage || stc;
     aud = cachedAudioInfo.audioMessage || aud;
   }
+
+  if (stc) stc = reviveMediaNode(stc);
+  if (aud) aud = reviveMediaNode(aud);
 
   if (!stc && !aud && !cachedAudioInfo) return null;
 
@@ -169,8 +231,8 @@ export function resolveStickerAndAudioMeta(target) {
   };
 }
 
-export async function downloadAudioStickerBuffers(sock, target, remoteJid) {
-  const meta = resolveStickerAndAudioMeta(target);
+export async function downloadAudioStickerBuffers(sock, target, remoteJid, rootM = null) {
+  const meta = resolveStickerAndAudioMeta(target, rootM);
   if (!meta) return null;
 
   const { stickerMessage: stc, audioMessage: aud, cachedAudioInfo, msgId } = meta;
@@ -223,40 +285,38 @@ export async function sendAudioSticker(sock, targetJid, { stickerBuffer, audioBu
 
   const buildMediaPair = async (useNewsletterRaw) => {
     const uploadOpts = { upload: sock.waUploadToServer, ...(useNewsletterRaw ? { jid: targetJid } : {}) };
+    const stickerInput = useNewsletterRaw
+      ? { sticker: stickerBuffer, isAnimated: Boolean(isAnimated), mimetype: "image/webp", width: 512, height: 512 }
+      : { sticker: stickerBuffer, isAnimated: Boolean(isAnimated) };
+
     const [sMed, aMed] = await Promise.all([
-      prepareWAMessageMedia(
-        {
-          sticker: stickerBuffer,
-          isAnimated: Boolean(isAnimated),
-          mimetype: "image/webp",
-          width: 512,
-          height: 512,
-        },
-        uploadOpts
-      ),
+      prepareWAMessageMedia(stickerInput, uploadOpts),
       prepareWAMessageMedia(
         {
           audio: audioBuffer,
-          mimetype: audioMeta?.mimetype || "audio/ogg; codecs=opus",
-          ptt: audioMeta?.ptt ?? true,
-          ...(audioMeta?.seconds ? { seconds: audioMeta.seconds } : {}),
+          mimetype: "audio/ogg; codecs=opus",
+          ptt: true,
         },
         uploadOpts
       ),
     ]);
 
-    sMed.stickerMessage.mimetype = "image/webp";
-    sMed.stickerMessage.width = sMed.stickerMessage.width || 512;
-    sMed.stickerMessage.height = sMed.stickerMessage.height || 512;
+    if (useNewsletterRaw) {
+      sMed.stickerMessage.mimetype = "image/webp";
+      sMed.stickerMessage.width = sMed.stickerMessage.width || 512;
+      sMed.stickerMessage.height = sMed.stickerMessage.height || 512;
+    }
     sMed.stickerMessage.isAnimated = Boolean(isAnimated);
 
-    aMed.audioMessage.mimetype = audioMeta?.mimetype || aMed.audioMessage.mimetype || "audio/ogg; codecs=opus";
-    aMed.audioMessage.ptt = audioMeta?.ptt ?? true;
-    if (audioMeta?.seconds && !aMed.audioMessage.seconds) {
-      aMed.audioMessage.seconds = audioMeta.seconds;
-    }
+    aMed.audioMessage.mimetype = "audio/ogg; codecs=opus";
+    aMed.audioMessage.ptt = true;
+    aMed.audioMessage.seconds = Math.max(
+      1,
+      Math.round(Number(aMed.audioMessage.seconds || audioMeta?.seconds || 5))
+    );
     if (!aMed.audioMessage.waveform || !aMed.audioMessage.waveform.length) {
-      aMed.audioMessage.waveform = audioMeta?.waveform?.length ? audioMeta.waveform : generateSimpleWaveform(audioBuffer);
+      const savedWave = toBufferSafe(audioMeta?.waveform);
+      aMed.audioMessage.waveform = savedWave?.length ? new Uint8Array(savedWave) : generateSimpleWaveform(audioBuffer);
     }
     sMed.stickerMessage.audioMessage = aMed.audioMessage;
     return { sMed, aMed };

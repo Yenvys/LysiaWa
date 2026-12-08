@@ -296,7 +296,7 @@ const tochannelPlugin = {
       }
 
       // 2. Stiker Audio / Stiker Biasa
-      const stickerData = await downloadAudioStickerBuffers(sock, q, m.from);
+      const stickerData = await downloadAudioStickerBuffers(sock, q, m.from, m);
       if (stickerData?.stickerMessage || stickerData?.stickerBuffer) {
         const sBuf = stickerData.stickerBuffer;
         const aBuf = stickerData.audioBuffer;

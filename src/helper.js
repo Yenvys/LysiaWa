@@ -399,13 +399,22 @@ export const store = {
         }
 
         try {
-          const asm = msg.message?.audioStickerMessage?.message?.stickerMessage || msg.message?.stickerMessage;
-          const aud = asm?.audioMessage;
+          let innerMsg = msg.message;
+          for (let depth = 0; depth < 6 && innerMsg && typeof innerMsg === "object"; depth++) {
+            if (innerMsg.deviceSentMessage?.message) innerMsg = innerMsg.deviceSentMessage.message;
+            else if (innerMsg.ephemeralMessage?.message) innerMsg = innerMsg.ephemeralMessage.message;
+            else if (innerMsg.viewOnceMessage?.message) innerMsg = innerMsg.viewOnceMessage.message;
+            else if (innerMsg.viewOnceMessageV2?.message) innerMsg = innerMsg.viewOnceMessageV2.message;
+            else if (innerMsg.viewOnceMessageV2Extension?.message) innerMsg = innerMsg.viewOnceMessageV2Extension.message;
+            else break;
+          }
+          const asm = innerMsg?.audioStickerMessage?.message?.stickerMessage || innerMsg?.stickerMessage;
+          const aud = asm?.audioMessage || innerMsg?.audioStickerMessage?.message?.stickerMessage?.audioMessage;
           if (asm && aud) {
             const sha = asm.fileSha256;
             const shaHex = sha
-              ? Buffer.isBuffer(sha)
-                ? sha.toString("hex")
+              ? Buffer.isBuffer(sha) || sha instanceof Uint8Array
+                ? Buffer.from(sha).toString("hex")
                 : Buffer.from(sha, "base64").toString("hex")
               : null;
             const cacheObj = {

@@ -43,14 +43,14 @@ export default {
 
   exec: async (m, { sock, args, command }) => {
     const q = m.quoted || m;
-    const audioStickerMeta = resolveStickerAndAudioMeta(q);
+    const audioStickerMeta = resolveStickerAndAudioMeta(q, m);
     const isAudioSticker = Boolean(audioStickerMeta?.isAudioSticker);
     const mime = (q.msg || q).mimetype || q.mimetype || (audioStickerMeta?.stickerMessage ? "image/webp" : "");
 
     let cachedAudioStickerData = null;
     const getAudioStickerData = async () => {
       if (!cachedAudioStickerData) {
-        cachedAudioStickerData = await downloadAudioStickerBuffers(sock, q, m.from);
+        cachedAudioStickerData = await downloadAudioStickerBuffers(sock, q, m.from, m);
       }
       return cachedAudioStickerData;
     };

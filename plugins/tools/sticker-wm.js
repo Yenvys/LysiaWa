@@ -103,11 +103,11 @@ const stickerWm = {
       }
     }
 
-    const audioStickerMeta = resolveStickerAndAudioMeta(m.quoted);
+    const audioStickerMeta = resolveStickerAndAudioMeta(m.quoted, m);
     if (audioStickerMeta?.isAudioSticker) {
       await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
       try {
-        const downloaded = await downloadAudioStickerBuffers(sock, m.quoted, m.from);
+        const downloaded = await downloadAudioStickerBuffers(sock, m.quoted, m.from, m);
         if (!downloaded?.stickerBuffer?.length || !downloaded?.audioBuffer?.length) {
           await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
           return m.reply(res.error("Gagal mengunduh stiker atau audio dari stiker audio."));
