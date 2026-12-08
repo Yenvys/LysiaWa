@@ -1,5 +1,12 @@
 import { downloadMediaMessage } from "baileys";
 import { addExif, writeExifImg, writeExifVid } from "../../src/lib/webp.js";
+import {
+  downloadAudioStickerBuffers,
+  resolveStickerAndAudioMeta,
+  resolveStickerPackMessage,
+  sendAudioSticker,
+} from "../../src/lib/audioSticker.js";
+import { downloadStickerPack, sendCustomStickerPack } from "../../src/lib/stickerpack.js";
 import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
 
@@ -55,10 +62,10 @@ const stickerWm = {
       m.prefix,
       `${command} [PackName|Author]`,
       ["", "PackName|Author"],
-      "• Balas (reply) stiker, foto, atau video dengan perintah ini\n" +
+      "• Balas (reply) stiker, stiker audio, sticker pack, foto, atau video dengan perintah ini\n" +
         "• Author bisa dikosongkan, akan memakai author default\n" +
         "• Video maksimal 15 detik",
-      "Memberi atau mengubah watermark (nama pack & author) pada stiker"
+      "Memberi atau mengubah watermark (nama pack & author) pada stiker / stiker audio / sticker pack"
     );
 
     if (!m.quoted) return m.reply(usage);
@@ -68,14 +75,73 @@ const stickerWm = {
 
     const { packName, authorName } = parseInput(text, defaults);
 
+    const packMsg = resolveStickerPackMessage(m.quoted);
+    if (packMsg) {
+      await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+      try {
+        const extracted = await downloadStickerPack(sock, packMsg);
+        const rewatermarked = [];
+        for (const item of extracted.stickers) {
+          const stamped = await addExif(item.buffer, packName, authorName).catch(() => item.buffer);
+          rewatermarked.push({
+            buffer: Buffer.isBuffer(stamped) && stamped.length ? stamped : item.buffer,
+            isAnimated: item.isAnimated,
+            emojis: item.emojis,
+          });
+        }
+        await sendCustomStickerPack(sock, m.from, rewatermarked, {
+          name: packName,
+          publisher: authorName,
+          quoted: m,
+        });
+        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+        return;
+      } catch (err) {
+        console.error("[STICKER-WM PACK ERROR]", err);
+        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        return m.reply(res.error(`Gagal mengubah watermark sticker pack: ${err.message}`));
+      }
+    }
+
+    const audioStickerMeta = resolveStickerAndAudioMeta(m.quoted);
+    if (audioStickerMeta?.isAudioSticker) {
+      await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+      try {
+        const downloaded = await downloadAudioStickerBuffers(sock, m.quoted, m.from);
+        if (!downloaded?.stickerBuffer?.length || !downloaded?.audioBuffer?.length) {
+          await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+          return m.reply(res.error("Gagal mengunduh stiker atau audio dari stiker audio."));
+        }
+
+        const stamped = await addExif(downloaded.stickerBuffer, packName, authorName).catch(() => null);
+        if (!stamped || !Buffer.isBuffer(stamped) || !stamped.length) {
+          await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+          return m.reply(res.error("Gagal menulis watermark ke stiker audio."));
+        }
+
+        await sendAudioSticker(sock, m.from, {
+          stickerBuffer: stamped,
+          audioBuffer: downloaded.audioBuffer,
+          isAnimated: downloaded.isAnimated,
+          audioMeta: downloaded.audioMessage,
+        });
+        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+        return;
+      } catch (err) {
+        console.error("[STICKER-WM AUDIO STICKER ERROR]", err);
+        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        return m.reply(res.error(`Gagal mengubah watermark stiker audio: ${err.message}`));
+      }
+    }
+
     const qMsg = m.quoted.message || m.quoted.msg || m.quoted;
     const mtype = m.quoted.mtype || m.quoted.type || "";
-    const isSticker = Boolean(qMsg?.stickerMessage) || /stickerMessage/.test(mtype);
+    const isSticker = Boolean(qMsg?.stickerMessage || audioStickerMeta?.stickerMessage) || /stickerMessage/.test(mtype);
     const isImage = Boolean(qMsg?.imageMessage) || /imageMessage/.test(mtype);
     const isVideo = Boolean(qMsg?.videoMessage) || /videoMessage/.test(mtype);
 
     if (!isSticker && !isImage && !isVideo) {
-      return m.reply(res.error("Balas stiker, foto, atau video yang ingin diberi watermark."));
+      return m.reply(res.error("Balas stiker, stiker audio, sticker pack, foto, atau video yang ingin diberi watermark."));
     }
 
     const videoSeconds = qMsg?.videoMessage?.seconds || m.quoted.seconds || 0;

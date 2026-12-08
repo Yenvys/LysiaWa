@@ -1,4 +1,5 @@
 import { createTemp, cleanup, toGif, toMp3, stickerToImage, convertToMp4 } from "../../src/helper.js";
+import { downloadAudioStickerBuffers, resolveStickerAndAudioMeta } from "../../src/lib/audioSticker.js";
 import fs from "node:fs";
 import axios from "axios";
 import FormData from "form-data";
@@ -40,7 +41,34 @@ export default {
 
   exec: async (m, { sock, args, command }) => {
     const q = m.quoted || m;
-    const mime = (q.msg || q).mimetype || q.mimetype || "";
+    const audioStickerMeta = resolveStickerAndAudioMeta(q);
+    const isAudioSticker = Boolean(audioStickerMeta?.isAudioSticker);
+    const mime = (q.msg || q).mimetype || q.mimetype || (audioStickerMeta?.stickerMessage ? "image/webp" : "");
+
+    let cachedAudioStickerData = null;
+    const getAudioStickerData = async () => {
+      if (!cachedAudioStickerData) {
+        cachedAudioStickerData = await downloadAudioStickerBuffers(sock, q, m.from);
+      }
+      return cachedAudioStickerData;
+    };
+    const downloadVisualBuffer = async () => {
+      if (audioStickerMeta?.stickerMessage) {
+        const data = await getAudioStickerData();
+        if (data?.stickerBuffer?.length) return data.stickerBuffer;
+      }
+      return await q.download?.();
+    };
+    const downloadAudioSource = async () => {
+      if (isAudioSticker) {
+        const data = await getAudioStickerData();
+        if (!data?.audioBuffer?.length) throw new Error("Gagal mengunduh audio dari stiker audio.");
+        const audMime = data.audioMessage?.mimetype || "audio/ogg";
+        return { buffer: data.audioBuffer, ext: audMime.split("/")[1]?.split(";")[0] || "ogg" };
+      }
+      const buffer = await q.download?.();
+      return { buffer, ext: mime.split("/")[1]?.split(";")[0] || "mp4" };
+    };
 
     // Support direct command shortcuts like .topdf, .tomp3, .toimg, etc.
     let flag = (args[0] || "").toLowerCase();
@@ -171,30 +199,98 @@ export default {
         break;
       }
 
-      // 2. Video / GIF / Stiker ke MP4
+      // 2. Video / GIF / Stiker / Stiker Audio ke MP4
       case "-tomp4":
       case "-tovideo": {
-        if (!/video|gif|webp|sticker/.test(mime)) {
-          return m.reply(res.warn("Target harus berupa video, gif, atau stiker animasi."));
+        if (!/video|gif|webp|sticker/.test(mime) && !isAudioSticker) {
+          return m.reply(res.warn("Target harus berupa video, gif, stiker animasi, atau stiker audio."));
         }
         await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
-        if (/webp|sticker/.test(mime)) {
-          const tmpIn = createTemp("gif");
-          const tmpOut = tmpIn.replace(".gif", "_out.mp4");
+        if (/webp|sticker/.test(mime) || isAudioSticker) {
+          const tmpVisual = createTemp(isAudioSticker && !audioStickerMeta?.isAnimated ? "png" : "gif");
+          const tmpAudio = isAudioSticker ? createTemp("ogg") : null;
+          const tmpOut = createTemp("mp4");
           try {
-            const buffer = await q.download?.();
-            const gifBuffer = await sharp(buffer, { animated: true }).gif().toBuffer();
-            fs.writeFileSync(tmpIn, gifBuffer);
+            const buffer = await downloadVisualBuffer();
+            if (!buffer?.length) throw new Error("Gagal mengunduh media stiker.");
 
-            await new Promise((resolve, reject) => {
-              ffmpeg(tmpIn)
-                .outputOptions(["-vf", "scale=480:-1:flags=lanczos", "-pix_fmt", "yuv420p"])
-                .toFormat("mp4")
-                .on("end", resolve)
-                .on("error", reject)
-                .save(tmpOut);
-            });
+            if (isAudioSticker) {
+              const audSrc = await downloadAudioSource();
+              fs.writeFileSync(tmpAudio, audSrc.buffer);
+
+              if (audioStickerMeta?.isAnimated) {
+                const gifBuffer = await sharp(buffer, { animated: true }).gif().toBuffer();
+                fs.writeFileSync(tmpVisual, gifBuffer);
+                await new Promise((resolve, reject) => {
+                  ffmpeg()
+                    .input(tmpVisual)
+                    .inputOptions(["-stream_loop", "-1"])
+                    .input(tmpAudio)
+                    .outputOptions([
+                      "-vf",
+                      "scale=480:trunc(ow/a/2)*2:flags=lanczos",
+                      "-c:v",
+                      "libx264",
+                      "-pix_fmt",
+                      "yuv420p",
+                      "-c:a",
+                      "aac",
+                      "-b:a",
+                      "128k",
+                      "-shortest",
+                      "-movflags",
+                      "+faststart",
+                    ])
+                    .toFormat("mp4")
+                    .on("end", resolve)
+                    .on("error", reject)
+                    .save(tmpOut);
+                });
+              } else {
+                const pngBuffer = await sharp(buffer).png().toBuffer();
+                fs.writeFileSync(tmpVisual, pngBuffer);
+                await new Promise((resolve, reject) => {
+                  ffmpeg()
+                    .input(tmpVisual)
+                    .inputOptions(["-loop", "1"])
+                    .input(tmpAudio)
+                    .outputOptions([
+                      "-vf",
+                      "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black",
+                      "-c:v",
+                      "libx264",
+                      "-tune",
+                      "stillimage",
+                      "-pix_fmt",
+                      "yuv420p",
+                      "-c:a",
+                      "aac",
+                      "-b:a",
+                      "128k",
+                      "-shortest",
+                      "-movflags",
+                      "+faststart",
+                    ])
+                    .toFormat("mp4")
+                    .on("end", resolve)
+                    .on("error", reject)
+                    .save(tmpOut);
+                });
+              }
+            } else {
+              const gifBuffer = await sharp(buffer, { animated: true }).gif().toBuffer();
+              fs.writeFileSync(tmpVisual, gifBuffer);
+
+              await new Promise((resolve, reject) => {
+                ffmpeg(tmpVisual)
+                  .outputOptions(["-vf", "scale=480:trunc(ow/a/2)*2:flags=lanczos", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
+                  .toFormat("mp4")
+                  .on("end", resolve)
+                  .on("error", reject)
+                  .save(tmpOut);
+              });
+            }
 
             await sock.sendMessage(m.from, { video: fs.readFileSync(tmpOut), mimetype: "video/mp4" }, { quoted: m });
             await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
@@ -203,7 +299,7 @@ export default {
             await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
             await m.reply(res.error);
           } finally {
-            cleanup(tmpIn, tmpOut);
+            cleanup(tmpVisual, tmpAudio, tmpOut);
           }
         } else {
           try {
@@ -231,7 +327,7 @@ export default {
           const tmpIn = createTemp("gif");
           const tmpOut = tmpIn.replace(".gif", "_out.mp4");
           try {
-            const buffer = await q.download?.();
+            const buffer = await downloadVisualBuffer();
             const gifBuffer = await sharp(buffer, { animated: true }).gif().toBuffer();
             fs.writeFileSync(tmpIn, gifBuffer);
 
@@ -283,7 +379,7 @@ export default {
         }
         await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
         try {
-          const buffer = await q.download?.();
+          const buffer = await downloadVisualBuffer();
           const imageBuffer = await stickerToImage(buffer);
           await sock.sendMessage(m.from, { image: imageBuffer, mimetype: "image/png" }, { quoted: m });
           await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
@@ -303,7 +399,7 @@ export default {
         }
         await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
         try {
-          const buffer = await q.download?.();
+          const buffer = await downloadVisualBuffer();
           const jpgBuffer = await sharp(buffer).jpeg({ quality: 90 }).toBuffer();
           await sock.sendMessage(m.from, { image: jpgBuffer, mimetype: "image/jpeg" }, { quoted: m });
           await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
@@ -338,19 +434,19 @@ export default {
         break;
       }
 
-      // 7. Video / Voice / Audio ke Audio MP3
+      // 7. Video / Voice / Audio / Stiker Audio ke Audio MP3
       case "-tomp3":
       case "-toaudio": {
-        if (!/video|audio/.test(mime)) {
-          return m.reply(res.warn("Target harus berupa video atau rekaman suara untuk diubah menjadi audio MP3."));
+        if (!/video|audio/.test(mime) && !isAudioSticker) {
+          return m.reply(res.warn("Target harus berupa video, rekaman suara, atau stiker audio untuk diubah menjadi audio MP3."));
         }
         await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
-        const ext = mime.split("/")[1]?.split(";")[0] || "mp4";
-        const tmpIn = createTemp(ext);
+        let tmpIn = null;
         const tmpOut = createTemp("mp3");
         try {
-          const buffer = await q.download?.();
+          const { buffer, ext } = await downloadAudioSource();
+          tmpIn = createTemp(ext);
           fs.writeFileSync(tmpIn, buffer);
           await toMp3(tmpIn, tmpOut);
 
@@ -370,18 +466,18 @@ export default {
         break;
       }
 
-      // 8. Audio / Video ke Audio WAV
+      // 8. Audio / Video / Stiker Audio ke Audio WAV
       case "-towav": {
-        if (!/video|audio/.test(mime)) {
-          return m.reply(res.warn("Target harus berupa video atau audio untuk diubah menjadi WAV."));
+        if (!/video|audio/.test(mime) && !isAudioSticker) {
+          return m.reply(res.warn("Target harus berupa video, audio, atau stiker audio untuk diubah menjadi WAV."));
         }
         await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
-        const ext = mime.split("/")[1]?.split(";")[0] || "mp4";
-        const tmpIn = createTemp(ext);
+        let tmpIn = null;
         const tmpOut = createTemp("wav");
         try {
-          const buffer = await q.download?.();
+          const { buffer, ext } = await downloadAudioSource();
+          tmpIn = createTemp(ext);
           fs.writeFileSync(tmpIn, buffer);
 
           await new Promise((resolve, reject) => {
@@ -408,19 +504,19 @@ export default {
         break;
       }
 
-      // 9. Audio / Video ke Voice Note OGG Opus (PTT)
+      // 9. Audio / Video / Stiker Audio ke Voice Note OGG Opus (PTT)
       case "-toogg":
       case "-tovn": {
-        if (!/video|audio/.test(mime)) {
-          return m.reply(res.warn("Target harus berupa video atau rekaman audio untuk dijadikan Voice Note."));
+        if (!/video|audio/.test(mime) && !isAudioSticker) {
+          return m.reply(res.warn("Target harus berupa video, rekaman audio, atau stiker audio untuk dijadikan Voice Note."));
         }
         await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
-        const ext = mime.split("/")[1]?.split(";")[0] || "mp4";
-        const tmpIn = createTemp(ext);
+        let tmpIn = null;
         const tmpOut = createTemp("opus");
         try {
-          const buffer = await q.download?.();
+          const { buffer, ext } = await downloadAudioSource();
+          tmpIn = createTemp(ext);
           fs.writeFileSync(tmpIn, buffer);
 
           await new Promise((resolve, reject) => {
@@ -476,7 +572,7 @@ export default {
       case "-tolink": {
         await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
         try {
-          const buffer = await q.download?.();
+          const buffer = await downloadVisualBuffer();
           const extMap = {
             "image/jpeg": "jpg",
             "image/png": "png",

@@ -237,12 +237,19 @@ export class OmDownloader {
     }
 
     if (Array.isArray(mediaData.slides)) {
-      mediaData.slides = mediaData.slides.map(slide => ({
-        ...slide,
-        imageUrl: makeAbsolute(slide.imageUrl),
-        thumbnailUrl: makeAbsolute(slide.thumbnailUrl),
-        downloadUrl: makeAbsolute(slide.downloadUrl)
-      }));
+      mediaData.slides = mediaData.slides.map((slide) => {
+        const primaryUrl = makeAbsolute(
+          slide.downloadUrl || slide.imageUrl || slide.url || slide.previewUrl || slide.thumbnailUrl
+        );
+        return {
+          ...slide,
+          url: makeAbsolute(slide.url) || primaryUrl,
+          previewUrl: makeAbsolute(slide.previewUrl) || primaryUrl,
+          imageUrl: makeAbsolute(slide.imageUrl) || primaryUrl,
+          thumbnailUrl: makeAbsolute(slide.thumbnailUrl) || primaryUrl,
+          downloadUrl: makeAbsolute(slide.downloadUrl) || primaryUrl,
+        };
+      });
     }
 
     return {

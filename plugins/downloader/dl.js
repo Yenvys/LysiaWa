@@ -382,9 +382,11 @@ export default {
         });
       }
 
-      const photos = (data.slides || []).map((s) => ({
-        url: s.downloadUrl || s.imageUrl,
-      }));
+      const photos = (data.slides || [])
+        .map((s) => ({
+          url: s.downloadUrl || s.imageUrl || s.url || s.previewUrl || s.thumbnailUrl,
+        }))
+        .filter((p) => Boolean(p.url));
 
       if (!videos.length && !audios.length && !photos.length) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });

@@ -2,7 +2,14 @@ import crypto from "node:crypto";
 import zlib from "node:zlib";
 import fs from "node:fs/promises";
 import sharp from "sharp";
-import { proto, MEDIA_PATH_MAP, MEDIA_HKDF_KEY_MAPPING, encryptedStream } from "baileys";
+import {
+  proto,
+  MEDIA_PATH_MAP,
+  MEDIA_HKDF_KEY_MAPPING,
+  encryptedStream,
+  getRawMediaUploadData,
+  downloadContentFromMessage,
+} from "baileys";
 
 // Daftarkan endpoint dan mapping HKDF untuk media type sticker-pack di Baileys
 MEDIA_PATH_MAP["sticker-pack"] = "/mms/sticker-pack";
@@ -89,6 +96,131 @@ export function createZip(files) {
 }
 
 /**
+ * Ekstrak isi file dari ZIP buffer (mendukung method 0 Store & method 8 Deflate)
+ * @param {Buffer} zipBuffer
+ * @returns {Array<{ name: string, data: Buffer }>}
+ */
+export function extractZipEntries(zipBuffer) {
+  if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length < 22) return [];
+
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, zipBuffer.length - 65557);
+  for (let i = zipBuffer.length - 22; i >= minOffset; i--) {
+    if (
+      zipBuffer[i] === 0x50 &&
+      zipBuffer[i + 1] === 0x4b &&
+      zipBuffer[i + 2] === 0x05 &&
+      zipBuffer[i + 3] === 0x06
+    ) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) return [];
+
+  const totalEntries = zipBuffer.readUInt16LE(eocdOffset + 10);
+  const centralDirOffset = zipBuffer.readUInt32LE(eocdOffset + 16);
+  const entries = [];
+  let cursor = centralDirOffset;
+
+  for (let i = 0; i < totalEntries && cursor + 46 <= zipBuffer.length; i++) {
+    if (zipBuffer.readUInt32LE(cursor) !== 0x02014b50) break;
+    const method = zipBuffer.readUInt16LE(cursor + 10);
+    const compressedSize = zipBuffer.readUInt32LE(cursor + 20);
+    const nameLen = zipBuffer.readUInt16LE(cursor + 28);
+    const extraLen = zipBuffer.readUInt16LE(cursor + 30);
+    const commentLen = zipBuffer.readUInt16LE(cursor + 32);
+    const localHeaderOffset = zipBuffer.readUInt32LE(cursor + 42);
+    const name = zipBuffer.toString("utf8", cursor + 46, cursor + 46 + nameLen);
+
+    if (localHeaderOffset + 30 <= zipBuffer.length && zipBuffer.readUInt32LE(localHeaderOffset) === 0x04034b50) {
+      const localNameLen = zipBuffer.readUInt16LE(localHeaderOffset + 26);
+      const localExtraLen = zipBuffer.readUInt16LE(localHeaderOffset + 28);
+      const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+      const rawSlice = zipBuffer.subarray(dataStart, dataStart + compressedSize);
+      try {
+        const data = method === 0 ? Buffer.from(rawSlice) : method === 8 ? zlib.inflateRawSync(rawSlice) : null;
+        if (data && name && !name.endsWith("/")) {
+          entries.push({ name, data });
+        }
+      } catch {}
+    }
+
+    cursor += 46 + nameLen + extraLen + commentLen;
+  }
+
+  return entries;
+}
+
+/**
+ * Unduh dan ekstrak semua stiker dari pesan StickerPackMessage
+ */
+export async function downloadStickerPack(sock, packMsg) {
+  if (!packMsg) throw new Error("Pesan sticker pack tidak ditemukan.");
+
+  let zipBuffer = null;
+  try {
+    const stream = await downloadContentFromMessage(packMsg, "sticker-pack");
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    if (chunks.length) zipBuffer = Buffer.concat(chunks);
+  } catch (err) {
+    if (packMsg.directPath || packMsg.url) {
+      const targetUrl = packMsg.url || `https://mmg.whatsapp.net${packMsg.directPath}`;
+      const resp = await fetch(targetUrl);
+      if (resp.ok) zipBuffer = Buffer.from(await resp.arrayBuffer());
+    }
+    if (!zipBuffer) throw err;
+  }
+
+  if (!zipBuffer?.length) throw new Error("Gagal mengunduh berkas ZIP sticker pack.");
+
+  const entries = extractZipEntries(zipBuffer);
+  if (!entries.length) throw new Error("Isi ZIP sticker pack kosong atau tidak terbaca.");
+
+  const entryMap = new Map(entries.map((e) => [e.name, e.data]));
+  const trayName = packMsg.trayIconFileName || "";
+  const stickers = [];
+
+  if (Array.isArray(packMsg.stickers) && packMsg.stickers.length) {
+    for (const meta of packMsg.stickers) {
+      const buf = entryMap.get(meta.fileName);
+      if (!buf?.length) continue;
+      const cls = classifySticker(buf, { isAnimated: meta.isAnimated });
+      stickers.push({
+        buffer: buf,
+        isAnimated: cls.isAnimated,
+        emojis: Array.isArray(meta.emojis) && meta.emojis.length ? meta.emojis : ["✨"],
+        fileName: meta.fileName,
+      });
+    }
+  }
+
+  if (!stickers.length) {
+    for (const entry of entries) {
+      if (entry.name === trayName) continue;
+      if (!/\.webp$/i.test(entry.name)) continue;
+      const cls = classifySticker(entry.data);
+      stickers.push({
+        buffer: entry.data,
+        isAnimated: cls.isAnimated,
+        emojis: ["✨"],
+        fileName: entry.name,
+      });
+    }
+  }
+
+  if (!stickers.length) throw new Error("Tidak ada stiker WebP yang ditemukan di dalam pack.");
+
+  return {
+    name: packMsg.name || "Sticker Pack",
+    publisher: packMsg.publisher || "Lysia",
+    packDescription: packMsg.packDescription || packMsg.name || "Sticker Pack",
+    stickers,
+  };
+}
+
+/**
  * Klasifikasi apakah stiker WebP adalah animasi atau statis
  */
 export function classifySticker(webpBuffer, msgObj = {}) {
@@ -151,7 +283,7 @@ export async function sendCustomStickerPack(sock, jid, stickerBuffers, options =
         fileName,
         mimetype: "image/webp",
         isAnimated: isAnim,
-        emojis: ["✨"],
+        emojis: Array.isArray(item.emojis) && item.emojis.length ? item.emojis : ["✨"],
         accessibilityLabel: `${name} sticker ${i + 1}`,
       });
     }
@@ -177,79 +309,128 @@ export async function sendCustomStickerPack(sock, jid, stickerBuffers, options =
 
     // 3. Bangun berkas ZIP uncompressed (Store level 0)
     const zipBuffer = createZip(zipFiles);
+    const isNewsletter = Boolean(jid?.endsWith("@newsletter"));
 
-    // 4. Upload berkas ZIP ke WhatsApp MMS server
-    const packUpload = await encryptedStream(zipBuffer, "sticker-pack", {
-      logger: sock.logger,
-    });
+    // 4. Upload berkas ZIP & thumbnail ke WhatsApp MMS server
+    let stickerPackMsg;
+    if (isNewsletter) {
+      const rawPack = await getRawMediaUploadData(zipBuffer, "sticker-pack", sock.logger);
+      const packRes = await sock.waUploadToServer(rawPack.filePath, {
+        fileEncSha256B64: rawPack.fileSha256.toString("base64"),
+        mediaType: "sticker-pack",
+        timeoutMs: 60000,
+      });
+      await fs.unlink(rawPack.filePath).catch(() => {});
 
-    const uploadResult = await sock.waUploadToServer(packUpload.encFilePath, {
-      fileEncSha256B64: packUpload.fileEncSha256.toString("base64"),
-      mediaType: "sticker-pack",
-      timeoutMs: 60000,
-    });
+      stickerPackMsg = {
+        name: String(name || "Sticker Pack"),
+        publisher: String(publisher || "Lysia"),
+        stickerPackId: packId,
+        packDescription: String(name || "Sticker Pack"),
+        stickerPackOrigin: proto.Message.StickerPackMessage.StickerPackOrigin.USER_CREATED,
+        stickerPackSize: zipBuffer.length,
+        stickers: stickerMetadata,
+        fileSha256: rawPack.fileSha256,
+        directPath: packRes.directPath,
+        fileLength: rawPack.fileLength,
+        trayIconFileName,
+      };
 
-    await fs.unlink(packUpload.encFilePath).catch(() => {});
+      if (thumbnailJpeg) {
+        try {
+          const rawThumb = await getRawMediaUploadData(thumbnailJpeg, "thumbnail-sticker-pack", sock.logger);
+          const thumbRes = await sock.waUploadToServer(rawThumb.filePath, {
+            fileEncSha256B64: rawThumb.fileSha256.toString("base64"),
+            mediaType: "thumbnail-sticker-pack",
+            timeoutMs: 60000,
+          });
+          await fs.unlink(rawThumb.filePath).catch(() => {});
+          Object.assign(stickerPackMsg, {
+            thumbnailDirectPath: thumbRes.directPath,
+            thumbnailSha256: rawThumb.fileSha256,
+            thumbnailHeight: 252,
+            thumbnailWidth: 252,
+            imageDataHash: crypto.createHash("sha256").update(thumbnailJpeg).digest("base64"),
+          });
+        } catch (err) {
+          console.warn("[STICKER PACK NEWSLETTER THUMB WARNING]", err.message);
+        }
+      }
+    } else {
+      const packUpload = await encryptedStream(zipBuffer, "sticker-pack", {
+        logger: sock.logger,
+      });
 
-    // 5. Upload thumbnail (jika ada)
-    let thumbUpload = null;
-    let thumbResult = null;
-    if (thumbnailJpeg) {
-      try {
-        thumbUpload = await encryptedStream(thumbnailJpeg, "thumbnail-sticker-pack", {
-          logger: sock.logger,
-          mediaKey: packUpload.mediaKey,
+      const uploadResult = await sock.waUploadToServer(packUpload.encFilePath, {
+        fileEncSha256B64: packUpload.fileEncSha256.toString("base64"),
+        mediaType: "sticker-pack",
+        timeoutMs: 60000,
+      });
+
+      await fs.unlink(packUpload.encFilePath).catch(() => {});
+
+      let thumbUpload = null;
+      let thumbResult = null;
+      if (thumbnailJpeg) {
+        try {
+          thumbUpload = await encryptedStream(thumbnailJpeg, "thumbnail-sticker-pack", {
+            logger: sock.logger,
+            mediaKey: packUpload.mediaKey,
+          });
+
+          thumbResult = await sock.waUploadToServer(thumbUpload.encFilePath, {
+            fileEncSha256B64: thumbUpload.fileEncSha256.toString("base64"),
+            mediaType: "thumbnail-sticker-pack",
+            timeoutMs: 60000,
+          });
+
+          await fs.unlink(thumbUpload.encFilePath).catch(() => {});
+        } catch (err) {
+          console.warn("[STICKER PACK THUMB UPLOAD WARNING]", err.message);
+        }
+      }
+
+      stickerPackMsg = {
+        name: String(name || "Sticker Pack"),
+        publisher: String(publisher || "Lysia"),
+        stickerPackId: packId,
+        packDescription: String(name || "Sticker Pack"),
+        stickerPackOrigin: proto.Message.StickerPackMessage.StickerPackOrigin.USER_CREATED,
+        stickerPackSize: zipBuffer.length,
+        stickers: stickerMetadata,
+
+        fileSha256: packUpload.fileSha256,
+        fileEncSha256: packUpload.fileEncSha256,
+        mediaKey: packUpload.mediaKey,
+        directPath: uploadResult.directPath,
+        fileLength: packUpload.fileLength,
+        mediaKeyTimestamp: Math.floor(Date.now() / 1000),
+
+        trayIconFileName,
+      };
+
+      if (thumbResult && thumbUpload && thumbnailJpeg) {
+        Object.assign(stickerPackMsg, {
+          thumbnailDirectPath: thumbResult.directPath,
+          thumbnailSha256: thumbUpload.fileSha256,
+          thumbnailEncSha256: thumbUpload.fileEncSha256,
+          thumbnailHeight: 252,
+          thumbnailWidth: 252,
+          imageDataHash: crypto.createHash("sha256").update(thumbnailJpeg).digest("base64"),
         });
-
-        thumbResult = await sock.waUploadToServer(thumbUpload.encFilePath, {
-          fileEncSha256B64: thumbUpload.fileEncSha256.toString("base64"),
-          mediaType: "thumbnail-sticker-pack",
-          timeoutMs: 60000,
-        });
-
-        await fs.unlink(thumbUpload.encFilePath).catch(() => {});
-      } catch (err) {
-        console.warn("[STICKER PACK THUMB UPLOAD WARNING]", err.message);
       }
     }
 
-    // 6. Buat struktur proto.Message.StickerPackMessage
-    const stickerPackMsg = {
-      name: String(name || "Sticker Pack"),
-      publisher: String(publisher || "Lysia"),
-      stickerPackId: packId,
-      packDescription: String(name || "Sticker Pack"),
-      stickerPackOrigin: proto.Message.StickerPackMessage.StickerPackOrigin.USER_CREATED,
-      stickerPackSize: zipBuffer.length,
-      stickers: stickerMetadata,
-
-      fileSha256: packUpload.fileSha256,
-      fileEncSha256: packUpload.fileEncSha256,
-      mediaKey: packUpload.mediaKey,
-      directPath: uploadResult.directPath,
-      fileLength: packUpload.fileLength,
-      mediaKeyTimestamp: Math.floor(Date.now() / 1000),
-
-      trayIconFileName,
-    };
-
-    if (thumbResult && thumbUpload && thumbnailJpeg) {
-      Object.assign(stickerPackMsg, {
-        thumbnailDirectPath: thumbResult.directPath,
-        thumbnailSha256: thumbUpload.fileSha256,
-        thumbnailEncSha256: thumbUpload.fileEncSha256,
-        thumbnailHeight: 252,
-        thumbnailWidth: 252,
-        imageDataHash: crypto.createHash("sha256").update(thumbnailJpeg).digest("base64"),
-      });
-    }
-
     // 7. Kirim dengan sock.relayMessage sebagai SATU PESAN UTUH (Sticker Pack Card)
-    const msgId = (sock.generateMessageTag ? sock.generateMessageTag() : `lysia_${Date.now()}`);
+    const msgId = sock.generateMessageTag ? sock.generateMessageTag() : `lysia_${Date.now()}`;
     await sock.relayMessage(
       jid,
       { stickerPackMessage: stickerPackMsg },
-      { messageId: msgId, quoted: quoted || undefined }
+      {
+        messageId: msgId,
+        quoted: quoted || undefined,
+        ...(isNewsletter ? { additionalAttributes: { type: "media", mediatype: "sticker_pack" } } : {}),
+      }
     );
 
     return { success: true, count: items.length };

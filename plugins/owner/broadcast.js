@@ -12,6 +12,12 @@ import {
 } from "baileys";
 import { config } from "../../src/config.js";
 import { audioStickerCache, ensureAudioStickerPatched, getRawMessageFromStoreById, store } from "../../src/helper.js";
+import {
+  downloadAudioStickerBuffers,
+  resolveStickerPackMessage,
+  sendAudioSticker,
+} from "../../src/lib/audioSticker.js";
+import { downloadStickerPack, sendCustomStickerPack } from "../../src/lib/stickerpack.js";
 import { res } from "../../src/response.js";
 import { getInputText } from "../../src/utils.js";
 import DATA_PATHS from "../../src/paths.js";
@@ -224,13 +230,21 @@ const dlStream = async (msgNode, type) => {
 };
 
 const tochannelPlugin = {
-  cmd: ["tochannel", "tch", "saluran", "toch"],
+  cmd: ["tochannel", "tch", "saluran", "toch", "forwardch", "fch"],
   category: "owner",
-  desc: "Meneruskan pesan, media, atau stiker audio ke saluran (newsletter)",
+  desc: "Meneruskan pesan, media, stiker audio, atau sticker pack ke saluran (newsletter)",
   exec: async (m, { sock, command }) => {
     if (!m.isOwner) return m.reply(res.owner);
     if (!m.quoted) {
-      return m.reply(res.format(m.prefix, command, ["", "caption baru", "120363xxx@newsletter"], "Reply pesan, media, atau stiker audio yang ingin diteruskan ke saluran", "Meneruskan pesan, media, atau stiker audio ke saluran (newsletter)"));
+      return m.reply(
+        res.format(
+          m.prefix,
+          command,
+          ["", "caption baru", "PackName|Author", "120363xxx@newsletter"],
+          "Reply pesan, media, stiker audio, atau sticker pack yang ingin diteruskan ke saluran",
+          "Meneruskan pesan, media, stiker audio, atau sticker pack ke saluran (newsletter)"
+        )
+      );
     }
 
     const defaultChannel = config.newsletterJid || global.idch || DEFAULT_NEWSLETTER_JID;
@@ -251,64 +265,48 @@ const tochannelPlugin = {
       const unwrapped = unwrapMessage(rawMessage);
       const qMsg = q.msg || unwrapped[q.type] || unwrapped;
 
-      let stc = unwrapped.stickerMessage || (q.type === "stickerMessage" ? qMsg : null) || unwrapped.audioStickerMessage?.message?.stickerMessage || rawMessage.stickerMessage;
-      let aud = stc?.audioMessage || unwrapped.audioStickerMessage?.message?.stickerMessage?.audioMessage || rawMessage.audioStickerMessage?.message?.stickerMessage?.audioMessage || qMsg?.audioMessage;
-
-      let cachedAudioInfo = null;
-      if (stc) {
-        if (q.id && (audioStickerCache?.has(q.id) || global.audioStickerCache?.has(q.id))) {
-          cachedAudioInfo = audioStickerCache?.get(q.id) || global.audioStickerCache?.get(q.id);
+      // 1. Sticker Pack (stickerPackMessage)
+      const packMsg = resolveStickerPackMessage(q);
+      if (packMsg) {
+        const extracted = await downloadStickerPack(sock, packMsg);
+        let packName = extracted.name;
+        let publisher = extracted.publisher;
+        if (customCaption) {
+          const [pName, pAuth] = customCaption.split("|");
+          if (pName?.trim()) packName = pName.trim();
+          if (pAuth?.trim()) publisher = pAuth.trim();
         }
-        const sha = stc.fileSha256;
-        if (!cachedAudioInfo && sha) {
-          const shaHex = Buffer.isBuffer(sha) ? sha.toString("hex") : Buffer.from(sha, "base64").toString("hex");
-          if (audioStickerCache?.has(shaHex) || global.audioStickerCache?.has(shaHex)) {
-            cachedAudioInfo = audioStickerCache?.get(shaHex) || global.audioStickerCache?.get(shaHex);
-          }
-        }
+        const packRes = await sendCustomStickerPack(sock, chJid, extracted.stickers, {
+          name: packName,
+          publisher,
+        });
+        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+        return m.reply(
+          res.success(
+            packRes?.fallback
+              ? `Sticker pack *${packName}* (${extracted.stickers.length} stiker) dikirim sebagai berkas .wastickers ke saluran!`
+              : `Sticker pack *${packName}* (${extracted.stickers.length} stiker) berhasil diteruskan ke saluran!`
+          )
+        );
       }
 
-      if (cachedAudioInfo) {
-        stc = cachedAudioInfo.stickerMessage || stc;
-        aud = cachedAudioInfo.audioMessage || aud;
-      }
-
-      if (stc) {
-        let sBuf = cachedAudioInfo?.stickerBuffer || null;
-        if (!sBuf) {
-          sBuf = await dlStream(stc, "sticker").catch(() => q.download?.());
-          if (!sBuf) {
-            sBuf = await downloadMediaMessage({ key: { remoteJid: m.from, id: q.id }, message: { stickerMessage: stc } }, "buffer", {}, { reuploadRequest: sock?.updateMediaMessage }).catch(() => null);
-          }
-        }
-
-        let aBuf = cachedAudioInfo?.audioBuffer || null;
-        if (!aBuf && aud) {
-          aBuf = await dlStream(aud, "audio").catch(() => null);
-          if (!aBuf) {
-            aBuf = await downloadMediaMessage({ key: { remoteJid: m.from, id: q.id }, message: { audioMessage: aud } }, "buffer", {}, { reuploadRequest: sock?.updateMediaMessage }).catch(() => null);
-          }
-        }
-
+      // 2. Stiker Audio / Stiker Biasa
+      const stickerData = await downloadAudioStickerBuffers(sock, q, m.from);
+      if (stickerData?.stickerMessage || stickerData?.stickerBuffer) {
+        const sBuf = stickerData.stickerBuffer;
+        const aBuf = stickerData.audioBuffer;
+        const aud = stickerData.audioMessage;
         if (!sBuf) throw new Error("Gagal mengunduh berkas stiker.");
-        const isAnimated = Boolean(stc.isAnimated || cachedAudioInfo?.isAnimated);
+        const isAnimated = Boolean(stickerData.isAnimated);
 
-        if (aud || aBuf) {
+        if (stickerData.isAudioSticker || aud || aBuf) {
           if (!aBuf) throw new Error("Gagal mengunduh audio dari stiker audio.");
-          await ensureAudioStickerPatched();
-
-          const [sMed, aMed] = await Promise.all([
-            prepareWAMessageMedia({ sticker: sBuf, isAnimated }, { upload: sock.waUploadToServer, jid: chJid }),
-            prepareWAMessageMedia({ audio: aBuf, mimetype: aud?.mimetype || "audio/ogg; codecs=opus", ptt: aud?.ptt ?? true }, { upload: sock.waUploadToServer, jid: chJid }),
-          ]);
-
-          sMed.stickerMessage.isAnimated = isAnimated;
-          sMed.stickerMessage.audioMessage = aMed.audioMessage;
-
-          const payload = { _proto_: sMed, audioStickerMessage: { message: sMed }, messageContextInfo: { messageSecret: randomBytes(32) } };
-          Object.setPrototypeOf(payload, sMed);
-
-          await sock.relayMessage(chJid, payload, {});
+          await sendAudioSticker(sock, chJid, {
+            stickerBuffer: sBuf,
+            audioBuffer: aBuf,
+            isAnimated,
+            audioMeta: aud,
+          });
           await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
           return m.reply(res.success("Stiker audio berhasil diteruskan ke saluran!"));
         }
@@ -316,7 +314,7 @@ const tochannelPlugin = {
         const sMed = await prepareWAMessageMedia({ sticker: sBuf, isAnimated }, { upload: sock.waUploadToServer, jid: chJid });
         sMed.stickerMessage.isAnimated = isAnimated;
         const msg = generateWAMessageFromContent(chJid, { stickerMessage: sMed.stickerMessage }, { userJid: sock.user?.id });
-        await sock.relayMessage(chJid, msg.message, { messageId: msg.key.id });
+        await sock.relayMessage(chJid, msg.message, { messageId: msg.key.id, additionalAttributes: { type: "media", mediatype: "sticker" } });
         await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
         return m.reply(res.success("Stiker berhasil diteruskan ke saluran!"));
       }

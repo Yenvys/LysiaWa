@@ -41,7 +41,10 @@ function extractUrl(m, { query, text }, preferredPattern) {
 }
 
 const findVideoFormat = (data) =>
-  (data?.formats || []).find((f) => f.dl && (f.kind === "video" || f.id.includes("video") || f.id.includes("sd") || f.id.includes("hd")));
+  (data?.formats || []).find((f) => f.dl && (f.kind === "video" || f.id?.includes("video") || f.id?.includes("sd") || f.id?.includes("hd")));
+
+const findImageFormats = (data) =>
+  (data?.formats || []).filter((f) => f.dl && (f.kind === "image" || f.id?.startsWith("slide_") || f.id?.includes("photo")));
 
 const findAudioUrl = (data) =>
   (data?.formats || []).find((f) => f.dl && (f.kind === "audio" || f.id?.includes("audio")))?.dl ||
@@ -100,16 +103,45 @@ async function sendSocialAudio(sock, m, { audioUrl = "", cookies = "", videoBuff
 }
 
 async function sendSlidesFromOm(sock, m, data, caption) {
-  for (let i = 0; i < data.slides.length; i++) {
-    const slide = data.slides[i];
-    const imgUrl = slide.downloadUrl || slide.imageUrl;
-    const imgBuffer = await omDownloader.downloadBuffer(imgUrl, { cookies: data.sessionCookies });
-    await sock.sendMessage(
-      m.from,
-      { image: imgBuffer, caption: i === 0 ? caption : undefined, contextInfo: NEWSLETTER_CONTEXT },
-      { quoted: i === 0 ? m : undefined }
-    );
+  let firstVideoBuffer = null;
+  const rawSlides = Array.isArray(data.slides) ? data.slides : [];
+  const imageFormats = findImageFormats(data);
+  const items = rawSlides.length
+    ? rawSlides.map((slide, idx) => ({
+        url:
+          slide.downloadUrl ||
+          slide.imageUrl ||
+          slide.url ||
+          slide.previewUrl ||
+          slide.thumbnailUrl ||
+          imageFormats[idx]?.dl ||
+          "",
+        isVideo: slide.type === "video",
+      }))
+    : imageFormats.map((f) => ({ url: f.dl, isVideo: false }));
+
+  const validItems = items.filter((it) => Boolean(it.url));
+  if (!validItems.length) throw new Error("URL slide media tidak ditemukan.");
+
+  for (let i = 0; i < validItems.length; i++) {
+    const item = validItems[i];
+    const buf = await omDownloader.downloadBuffer(item.url, { cookies: data.sessionCookies });
+    if (item.isVideo) {
+      if (!firstVideoBuffer) firstVideoBuffer = buf;
+      await sock.sendMessage(
+        m.from,
+        { video: buf, caption: i === 0 ? caption : undefined, mimetype: "video/mp4", contextInfo: NEWSLETTER_CONTEXT },
+        { quoted: i === 0 ? m : undefined }
+      );
+    } else {
+      await sock.sendMessage(
+        m.from,
+        { image: buf, caption: i === 0 ? caption : undefined, contextInfo: NEWSLETTER_CONTEXT },
+        { quoted: i === 0 ? m : undefined }
+      );
+    }
   }
+  return { count: validItems.length, firstVideoBuffer };
 }
 
 async function fallbackFbDownloader(url) {
@@ -190,15 +222,21 @@ export async function downloadAndSendInstagram(sock, m, url, { quiet = false, wi
     if (data.title) capt += `> *Deskripsi:* ${data.title.slice(0, 300)}\n`;
 
     const videoFmt = findVideoFormat(data);
+    const imageFmts = findImageFormats(data);
+    const hasSlides = Boolean(data.slides?.length);
     let videoBuffer = null;
-    if (videoFmt) {
+
+    if (hasSlides && (data.isCarousel || data.slides.length > 1 || !videoFmt)) {
+      const slideRes = await sendSlidesFromOm(sock, m, data, capt.trim());
+      videoBuffer = slideRes.firstVideoBuffer;
+    } else if (videoFmt) {
       videoBuffer = await omDownloader.downloadBuffer(videoFmt.dl, { cookies: data.sessionCookies });
       await sock.sendMessage(
         m.from,
         { video: videoBuffer, caption: capt.trim(), mimetype: "video/mp4", contextInfo: NEWSLETTER_CONTEXT },
         { quoted: m }
       );
-    } else if (data.slides?.length) {
+    } else if (imageFmts.length) {
       await sendSlidesFromOm(sock, m, data, capt.trim());
     } else {
       throw new Error("Tidak ada berkas video atau foto yang dapat diunduh.");
@@ -261,6 +299,23 @@ export async function downloadAndSendTikTok(sock, m, url, { quiet = false, withA
     if (data?.success) {
       const capt = `*TIKTOK DOWNLOADER*\n> *Author:* ${data.author || "Unknown"}\n> ${data.title ? data.title.slice(0, 300) : ""}`;
       const videoFmt = findVideoFormat(data);
+      const imageFmts = findImageFormats(data);
+
+      if (data.slides?.length || (!videoFmt && imageFmts.length)) {
+        const total = data.slides?.length || imageFmts.length;
+        await m.reply(`*TIKTOK SLIDESHOW*\n_Mengirim ${total} foto slideshow..._`);
+        const slideRes = await sendSlidesFromOm(sock, m, data, capt.trim());
+        if (withAudio) {
+          await sendSocialAudio(sock, m, {
+            audioUrl: findAudioUrl(data),
+            cookies: data.sessionCookies,
+            videoBuffer: slideRes.firstVideoBuffer,
+            title: data.title || data.author || "TikTok Audio",
+          }).catch((err) => console.warn("[TT_SLIDE_AUDIO_WARN]", err.message));
+        }
+        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+        return true;
+      }
 
       if (videoFmt) {
         const buf = await omDownloader.downloadBuffer(videoFmt.dl, { cookies: data.sessionCookies });
@@ -272,20 +327,6 @@ export async function downloadAndSendTikTok(sock, m, url, { quiet = false, withA
             videoBuffer: buf,
             title: data.title || data.author || "TikTok Audio",
           }).catch((err) => console.warn("[TT_AUDIO_WARN]", err.message));
-        }
-        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-        return true;
-      }
-
-      if (data.slides?.length) {
-        await m.reply(`*TIKTOK SLIDESHOW*\n_Mengirim ${data.slides.length} foto slideshow..._`);
-        await sendSlidesFromOm(sock, m, data, capt.trim());
-        if (withAudio) {
-          await sendSocialAudio(sock, m, {
-            audioUrl: findAudioUrl(data),
-            cookies: data.sessionCookies,
-            title: data.title || data.author || "TikTok Audio",
-          }).catch((err) => console.warn("[TT_SLIDE_AUDIO_WARN]", err.message));
         }
         await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
         return true;
