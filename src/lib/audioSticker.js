@@ -1,9 +1,14 @@
 import { randomBytes } from "node:crypto";
+import fs from "node:fs/promises";
 import {
   downloadContentFromMessage,
   downloadMediaMessage,
+  encodeNewsletterMessage,
   generateMessageIDV2,
+  getRawMediaUploadData,
+  MEDIA_PATH_MAP,
   prepareWAMessageMedia,
+  proto,
 } from "baileys";
 import {
   audioStickerCache,
@@ -11,6 +16,87 @@ import {
   getRawMessageFromStoreById,
   store,
 } from "../helper.js";
+
+// Register dedicated WhatsApp Channel (Newsletter) CDN upload paths
+MEDIA_PATH_MAP["newsletter-image"] = "/newsletter/newsletter-image";
+MEDIA_PATH_MAP["newsletter-audio"] = "/newsletter/newsletter-audio";
+MEDIA_PATH_MAP["newsletter-sticker"] = "/newsletter/newsletter-image";
+MEDIA_PATH_MAP["newsletter-document"] = "/newsletter/newsletter-document";
+MEDIA_PATH_MAP["newsletter-video"] = "/newsletter/newsletter-video";
+MEDIA_PATH_MAP["newsletter-sticker-pack"] = "/newsletter/newsletter-sticker-pack";
+MEDIA_PATH_MAP["newsletter-thumbnail-sticker-pack"] = "/newsletter/newsletter-thumbnail-sticker-pack";
+
+/**
+ * Upload raw unencrypted media for WhatsApp Channels (@newsletter).
+ * Tries dedicated /newsletter/newsletter-* endpoint first, falling back to standard /mms/*.
+ */
+export async function uploadNewsletterMedia(sock, buffer, newsletterMediaType, fallbackMediaType) {
+  const raw = await getRawMediaUploadData(buffer, fallbackMediaType, sock.logger);
+  const shaB64 = raw.fileSha256.toString("base64");
+  try {
+    let uploaded;
+    try {
+      uploaded = await sock.waUploadToServer(raw.filePath, {
+        fileEncSha256B64: shaB64,
+        mediaType: newsletterMediaType,
+        timeoutMs: 60000,
+      });
+    } catch (nlErr) {
+      console.warn(`[TOCH_UPLOAD] ${newsletterMediaType} gagal (${nlErr.message}), fallback ke ${fallbackMediaType}`);
+      uploaded = await sock.waUploadToServer(raw.filePath, {
+        fileEncSha256B64: shaB64,
+        mediaType: fallbackMediaType,
+        timeoutMs: 60000,
+      });
+    }
+    return {
+      ...uploaded,
+      fileSha256: raw.fileSha256,
+      fileLength: raw.fileLength,
+      mediaId: uploaded?.fbid || uploaded?.handle || null,
+    };
+  } finally {
+    await fs.unlink(raw.filePath).catch(() => {});
+  }
+}
+
+/**
+ * Send a raw WhatsApp Newsletter stanza via sock.sendNode with proper <plaintext mediatype="...">
+ * and optional media_id on <message>, then await the server <ack>.
+ */
+export async function sendNewsletterStanza(sock, jid, protoMessage, { mediatype = "", mediaId = null, timeoutMs = 8000 } = {}) {
+  const msgId = generateMessageIDV2(sock.user?.id);
+  const bytes = encodeNewsletterMessage(protoMessage);
+  const waiter = createAckWaiter(sock, msgId, timeoutMs);
+
+  const msgAttrs = {
+    to: jid,
+    id: msgId,
+    type: mediatype ? "media" : "text",
+    ...(mediaId ? { media_id: String(mediaId) } : {}),
+  };
+  const plaintextAttrs = mediatype ? { mediatype } : {};
+
+  const stanza = {
+    tag: "message",
+    attrs: msgAttrs,
+    content: [
+      {
+        tag: "plaintext",
+        attrs: plaintextAttrs,
+        content: bytes,
+      },
+    ],
+  };
+
+  if (typeof sock.sendNode === "function") {
+    await sock.sendNode(stanza);
+  } else {
+    await sock.relayMessage(jid, protoMessage, { messageId: msgId });
+  }
+  const ack = await waiter.wait();
+  return { msgId, ack, msgAttrs, plaintextAttrs };
+}
 
 /**
  * Wait for WhatsApp's `<ack class="message" id="...">` stanza for a relayed message.
@@ -337,19 +423,55 @@ export async function sendAudioSticker(sock, targetJid, { stickerBuffer, audioBu
     return { msgId, mode: "chat" };
   }
 
-  // @newsletter channel: verify actual WhatsApp <ack> and try compatible formats cleanly
+  // @newsletter channel: upload via /newsletter/newsletter-* and send proper <plaintext mediatype="...">
+  const buildNewsletterRawPair = async () => {
+    const [sUp, aUp] = await Promise.all([
+      uploadNewsletterMedia(sock, stickerBuffer, "newsletter-sticker", "sticker"),
+      uploadNewsletterMedia(sock, audioBuffer, "newsletter-audio", "audio"),
+    ]);
+
+    const savedWave = toBufferSafe(audioMeta?.waveform);
+    const seconds = Math.max(1, Math.round(Number(audioMeta?.seconds || 5)));
+    const sMed = proto.Message.fromObject({
+      stickerMessage: {
+        url: sUp.mediaUrl,
+        directPath: sUp.directPath,
+        fileSha256: sUp.fileSha256,
+        fileLength: sUp.fileLength,
+        mimetype: "image/webp",
+        isAnimated: Boolean(isAnimated),
+        width: 512,
+        height: 512,
+        stickerSentTs: Date.now(),
+      },
+    });
+    const aMsg = proto.Message.AudioMessage.fromObject({
+      url: aUp.mediaUrl,
+      directPath: aUp.directPath,
+      fileSha256: aUp.fileSha256,
+      fileLength: aUp.fileLength,
+      mimetype: "audio/ogg; codecs=opus",
+      ptt: true,
+      seconds,
+      waveform: savedWave?.length ? new Uint8Array(savedWave) : generateSimpleWaveform(audioBuffer),
+    });
+    sMed.stickerMessage.audioMessage = aMsg;
+    return { sMed, aMed: { audioMessage: aMsg }, mediaId: sUp.mediaId || aUp.mediaId || null };
+  };
+
+  const nlPair = await buildNewsletterRawPair();
+  const encPair = await buildMediaPair(false);
+
   const attempts = [
-    { name: "raw-wrapper", useRaw: true, direct: false },
-    { name: "raw-direct", useRaw: true, direct: true },
-    { name: "enc-wrapper", useRaw: false, direct: false },
+    { name: "nl-wrapper(sticker)", pair: nlPair, direct: false, mediatype: "sticker", mediaId: nlPair.mediaId },
+    { name: "nl-direct(sticker)", pair: nlPair, direct: true, mediatype: "sticker", mediaId: nlPair.mediaId },
+    { name: "nl-wrapper(audio_sticker)", pair: nlPair, direct: false, mediatype: "audio_sticker", mediaId: nlPair.mediaId },
+    { name: "enc-wrapper(sticker)", pair: encPair, direct: false, mediatype: "sticker", mediaId: null },
   ];
 
   const attemptLogs = [];
   for (const attempt of attempts) {
-    const { sMed, aMed } = await buildMediaPair(attempt.useRaw);
-    const msgId = generateMessageIDV2(sock.user?.id);
-    const waiter = createAckWaiter(sock, msgId, 8000);
-
+    const { sMed, aMed } = attempt.pair;
     let payload;
     if (attempt.direct) {
       payload = sMed;
@@ -361,10 +483,17 @@ export async function sendAudioSticker(sock, targetJid, { stickerBuffer, audioBu
       Object.setPrototypeOf(payload, sMed);
     }
 
-    await sock.relayMessage(targetJid, payload, { messageId: msgId });
-    const ack = await waiter.wait();
-    console.log(`[TOCH_DEBUG] audioSticker (${attempt.name}) -> jid=${targetJid} id=${msgId} ack=${JSON.stringify(ack.attrs)}`);
-    attemptLogs.push(`${attempt.name}: ${ack.error ? `error=${ack.error}` : ack.serverId ? `ok(server_id=${ack.serverId})` : ack.timeout ? "timeout" : "ok"}`);
+    const { msgId, ack } = await sendNewsletterStanza(sock, targetJid, payload, {
+      mediatype: attempt.mediatype,
+      mediaId: attempt.mediaId,
+      timeoutMs: 8000,
+    });
+    console.log(
+      `[TOCH_DEBUG] audioSticker (${attempt.name}) -> jid=${targetJid} id=${msgId} mediaId=${attempt.mediaId || "-"} ack=${JSON.stringify(ack.attrs)}`
+    );
+    attemptLogs.push(
+      `${attempt.name}: ${ack.error ? `error=${ack.error}` : ack.serverId ? `ok(server_id=${ack.serverId})` : ack.timeout ? "timeout" : "ok"}`
+    );
 
     if (ack.ok && !ack.error) {
       cacheSentAudioSticker(targetJid, msgId, payload, sMed, aMed, stickerBuffer, audioBuffer, isAnimated);
@@ -373,6 +502,33 @@ export async function sendAudioSticker(sock, targetJid, { stickerBuffer, audioBu
   }
 
   throw new Error(`WhatsApp Channel menolak stiker audio (${attemptLogs.join(" | ")})`);
+}
+
+export async function sendNewsletterPlainSticker(sock, targetJid, stickerBuffer, isAnimated = false) {
+  const sUp = await uploadNewsletterMedia(sock, stickerBuffer, "newsletter-sticker", "sticker");
+  const sMed = proto.Message.fromObject({
+    stickerMessage: {
+      url: sUp.mediaUrl,
+      directPath: sUp.directPath,
+      fileSha256: sUp.fileSha256,
+      fileLength: sUp.fileLength,
+      mimetype: "image/webp",
+      isAnimated: Boolean(isAnimated),
+      width: 512,
+      height: 512,
+      stickerSentTs: Date.now(),
+    },
+  });
+  const { msgId, ack } = await sendNewsletterStanza(sock, targetJid, sMed, {
+    mediatype: "sticker",
+    mediaId: sUp.mediaId,
+    timeoutMs: 8000,
+  });
+  console.log(`[TOCH_DEBUG] sticker -> jid=${targetJid} id=${msgId} mediaId=${sUp.mediaId || "-"} ack=${JSON.stringify(ack.attrs)}`);
+  if (!ack.ok && ack.error) {
+    throw new Error(`WhatsApp Channel menolak stiker (ack error=${ack.error})`);
+  }
+  return { msgId, ack };
 }
 
 function cacheSentAudioSticker(targetJid, msgId, payload, sMed, aMed, stickerBuffer, audioBuffer, isAnimated) {

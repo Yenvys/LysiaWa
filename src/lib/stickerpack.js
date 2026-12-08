@@ -8,10 +8,9 @@ import {
   MEDIA_HKDF_KEY_MAPPING,
   encryptedStream,
   generateMessageIDV2,
-  getRawMediaUploadData,
   downloadContentFromMessage,
 } from "baileys";
-import { createAckWaiter } from "./audioSticker.js";
+import { sendNewsletterStanza, uploadNewsletterMedia } from "./audioSticker.js";
 
 // Daftarkan endpoint dan mapping HKDF untuk media type sticker-pack di Baileys
 MEDIA_PATH_MAP["sticker-pack"] = "/mms/sticker-pack";
@@ -380,13 +379,7 @@ export async function sendCustomStickerPack(sock, jid, stickerBuffers, options =
     };
 
     const buildRawNewsletterPackMsg = async () => {
-      const rawPack = await getRawMediaUploadData(zipBuffer, "sticker-pack", sock.logger);
-      const packRes = await sock.waUploadToServer(rawPack.filePath, {
-        fileEncSha256B64: rawPack.fileSha256.toString("base64"),
-        mediaType: "sticker-pack",
-        timeoutMs: 60000,
-      });
-      await fs.unlink(rawPack.filePath).catch(() => {});
+      const packRes = await uploadNewsletterMedia(sock, zipBuffer, "newsletter-sticker-pack", "sticker-pack");
 
       const msg = {
         name: String(name || "~"),
@@ -396,24 +389,23 @@ export async function sendCustomStickerPack(sock, jid, stickerBuffers, options =
         stickerPackOrigin: proto.Message.StickerPackMessage.StickerPackOrigin.USER_CREATED,
         stickerPackSize: zipBuffer.length,
         stickers: stickerMetadata,
-        fileSha256: rawPack.fileSha256,
+        fileSha256: packRes.fileSha256,
         directPath: packRes.directPath,
-        fileLength: rawPack.fileLength,
+        fileLength: packRes.fileLength,
         trayIconFileName,
       };
 
       if (thumbnailJpeg) {
         try {
-          const rawThumb = await getRawMediaUploadData(thumbnailJpeg, "thumbnail-sticker-pack", sock.logger);
-          const thumbRes = await sock.waUploadToServer(rawThumb.filePath, {
-            fileEncSha256B64: rawThumb.fileSha256.toString("base64"),
-            mediaType: "thumbnail-sticker-pack",
-            timeoutMs: 60000,
-          });
-          await fs.unlink(rawThumb.filePath).catch(() => {});
+          const thumbRes = await uploadNewsletterMedia(
+            sock,
+            thumbnailJpeg,
+            "newsletter-thumbnail-sticker-pack",
+            "thumbnail-sticker-pack"
+          );
           Object.assign(msg, {
             thumbnailDirectPath: thumbRes.directPath,
-            thumbnailSha256: rawThumb.fileSha256,
+            thumbnailSha256: thumbRes.fileSha256,
             thumbnailHeight: 252,
             thumbnailWidth: 252,
             imageDataHash: crypto.createHash("sha256").update(thumbnailJpeg).digest("base64"),
@@ -422,27 +414,31 @@ export async function sendCustomStickerPack(sock, jid, stickerBuffers, options =
           console.warn("[STICKER PACK NEWSLETTER THUMB WARNING]", err.message);
         }
       }
-      return msg;
+      return { msg, mediaId: packRes.mediaId || null };
     };
 
     if (isNewsletter) {
+      const rawBuilt = await buildRawNewsletterPackMsg();
+      const encBuilt = await buildEncryptedPackMsg();
       const attempts = [
-        { name: "raw-pack", build: buildRawNewsletterPackMsg },
-        { name: "enc-pack", build: buildEncryptedPackMsg },
+        { name: "raw-pack(sticker_pack)", msg: rawBuilt.msg, mediatype: "sticker_pack", mediaId: rawBuilt.mediaId },
+        { name: "enc-pack(sticker_pack)", msg: encBuilt, mediatype: "sticker_pack", mediaId: null },
+        { name: "raw-pack(sticker)", msg: rawBuilt.msg, mediatype: "sticker", mediaId: rawBuilt.mediaId },
       ];
       const attemptLogs = [];
       for (const attempt of attempts) {
-        const stickerPackMsg = await attempt.build();
-        const msgId = generateMessageIDV2(sock.user?.id);
-        const waiter = createAckWaiter(sock, msgId, 8000);
-        await sock.relayMessage(
+        const { msgId, ack } = await sendNewsletterStanza(
+          sock,
           jid,
-          { stickerPackMessage: stickerPackMsg },
-          { messageId: msgId, additionalAttributes: { type: "media" } }
+          { stickerPackMessage: attempt.msg },
+          { mediatype: attempt.mediatype, mediaId: attempt.mediaId, timeoutMs: 8000 }
         );
-        const ack = await waiter.wait();
-        console.log(`[TOCH_DEBUG] stickerPack (${attempt.name}) -> jid=${jid} id=${msgId} ack=${JSON.stringify(ack.attrs)}`);
-        attemptLogs.push(`${attempt.name}: ${ack.error ? `error=${ack.error}` : ack.serverId ? `ok(server_id=${ack.serverId})` : ack.timeout ? "timeout" : "ok"}`);
+        console.log(
+          `[TOCH_DEBUG] stickerPack (${attempt.name}) -> jid=${jid} id=${msgId} mediaId=${attempt.mediaId || "-"} ack=${JSON.stringify(ack.attrs)}`
+        );
+        attemptLogs.push(
+          `${attempt.name}: ${ack.error ? `error=${ack.error}` : ack.serverId ? `ok(server_id=${ack.serverId})` : ack.timeout ? "timeout" : "ok"}`
+        );
         if (ack.ok && !ack.error) {
           return { success: true, count: items.length, mode: attempt.name, ack };
         }

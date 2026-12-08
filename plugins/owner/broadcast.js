@@ -9,14 +9,15 @@ import {
   generateWAMessageFromContent,
   jidNormalizedUser,
   prepareWAMessageMedia,
+  proto,
 } from "baileys";
 import { config } from "../../src/config.js";
 import { audioStickerCache, ensureAudioStickerPatched, getRawMessageFromStoreById, store } from "../../src/helper.js";
 import {
-  createAckWaiter,
   downloadAudioStickerBuffers,
   resolveStickerPackMessage,
   sendAudioSticker,
+  sendNewsletterPlainSticker,
 } from "../../src/lib/audioSticker.js";
 import { downloadStickerPack, sendCustomStickerPack } from "../../src/lib/stickerpack.js";
 import { res } from "../../src/response.js";
@@ -236,23 +237,56 @@ const tochannelPlugin = {
   desc: "Meneruskan pesan, media, stiker audio, atau sticker pack ke saluran (newsletter)",
   exec: async (m, { sock, command }) => {
     if (!m.isOwner) return m.reply(res.owner);
+    const defaultChannel = config.newsletterJid || global.idch || DEFAULT_NEWSLETTER_JID;
+    let chJid = defaultChannel;
+    let customCaption = (m.query || "").trim();
+
+    const firstArg = (m.args[0] || "").trim();
+    if (firstArg.toLowerCase() === "inspect") {
+      const targetCh = (m.args[1] || "").endsWith("@newsletter") ? m.args[1] : defaultChannel;
+      await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+      try {
+        const resNode = await sock.newsletterFetchMessages(targetCh, 5);
+        const messagesNode = Array.isArray(resNode?.content)
+          ? resNode.content.find((c) => c?.tag === "messages") || resNode.content[0]
+          : null;
+        const msgList = Array.isArray(messagesNode?.content) ? messagesNode.content : [];
+        const summaries = msgList.slice(0, 5).map((node, i) => {
+          const children = Array.isArray(node?.content) ? node.content : [];
+          const pt = children.find((c) => c?.tag === "plaintext");
+          let protoInfo = "-";
+          if (pt?.content instanceof Uint8Array || Buffer.isBuffer(pt?.content)) {
+            try {
+              const decoded = proto.Message.decode(pt.content);
+              const keys = Object.keys(decoded).filter((k) => decoded[k] != null);
+              const stc = decoded.audioStickerMessage?.message?.stickerMessage || decoded.stickerMessage;
+              protoInfo = `keys=[${keys.join(",")}]${stc ? ` stcKeys=[${Object.keys(stc).filter((k) => stc[k] != null).join(",")}]` : ""}${stc?.directPath ? ` path=${stc.directPath.slice(0, 45)}` : ""}`;
+            } catch (e) {
+              protoInfo = `decodeErr=${e.message}`;
+            }
+          }
+          return `${i + 1}. msgAttrs=${JSON.stringify(node?.attrs || {})}\n   ptAttrs=${JSON.stringify(pt?.attrs || {})}\n   ${protoInfo}`;
+        });
+        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+        return m.reply(`*INSPECT CHANNEL (${targetCh})*\n\`\`\`\n${summaries.join("\n\n") || JSON.stringify(resNode).slice(0, 1500)}\n\`\`\``);
+      } catch (err) {
+        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        return m.reply(res.error(`Inspect channel gagal: ${err.message}`));
+      }
+    }
+
     if (!m.quoted) {
       return m.reply(
         res.format(
           m.prefix,
           command,
-          ["", "caption baru", "PackName|Author", "120363xxx@newsletter"],
+          ["", "caption baru", "PackName|Author", "120363xxx@newsletter", "inspect"],
           "Reply pesan, media, stiker audio, atau sticker pack yang ingin diteruskan ke saluran",
           "Meneruskan pesan, media, stiker audio, atau sticker pack ke saluran (newsletter)"
         )
       );
     }
 
-    const defaultChannel = config.newsletterJid || global.idch || DEFAULT_NEWSLETTER_JID;
-    let chJid = defaultChannel;
-    let customCaption = (m.query || "").trim();
-
-    const firstArg = (m.args[0] || "").trim();
     if (firstArg.endsWith("@newsletter")) {
       chJid = firstArg;
       customCaption = m.args.slice(1).join(" ").trim();
@@ -320,24 +354,9 @@ const tochannelPlugin = {
           return m.reply(res.success(`Stiker audio berhasil diteruskan ke saluran${detail}!`));
         }
 
-        const sMed = await prepareWAMessageMedia(
-          { sticker: sBuf, isAnimated, mimetype: "image/webp", width: 512, height: 512 },
-          { upload: sock.waUploadToServer, jid: chJid }
-        );
-        sMed.stickerMessage.mimetype = "image/webp";
-        sMed.stickerMessage.width = sMed.stickerMessage.width || 512;
-        sMed.stickerMessage.height = sMed.stickerMessage.height || 512;
-        sMed.stickerMessage.isAnimated = isAnimated;
-        const msg = generateWAMessageFromContent(chJid, { stickerMessage: sMed.stickerMessage }, { userJid: sock.user?.id });
-        const waiter = createAckWaiter(sock, msg.key.id, 8000);
-        await sock.relayMessage(chJid, msg.message, { messageId: msg.key.id });
-        const ack = await waiter.wait();
-        console.log(`[TOCH_DEBUG] sticker -> jid=${chJid} id=${msg.key.id} ack=${JSON.stringify(ack.attrs)}`);
-        if (!ack.ok && ack.error) {
-          throw new Error(`WhatsApp Channel menolak stiker (ack error=${ack.error})`);
-        }
+        const { ack } = await sendNewsletterPlainSticker(sock, chJid, sBuf, isAnimated);
         await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-        return m.reply(res.success(`Stiker berhasil diteruskan ke saluran${ack.serverId ? ` (id=${ack.serverId})` : ""}!`));
+        return m.reply(res.success(`Stiker berhasil diteruskan ke saluran${ack?.serverId ? ` (id=${ack.serverId})` : ""}!`));
       }
 
       if (q.type === "imageMessage" || unwrapped.imageMessage) {
