@@ -860,7 +860,7 @@ const rvo = {
         lastError = new Error(
           `Server WhatsApp mengirim stub kosong (<unavailable type="view_once">) tanpa mediaKey ` +
           `(stanzaId: ${stanzaId}, androidHandshake: ${androidHandshake ? "yes" : "no"}, sumber: ${checkedLabels}). ` +
-          `Jika sesi lama masih paired sebagai Web/Chrome, hapus folder session dan pairing ulang dengan Browsers.android.`
+          `Pembatasan server WhatsApp pada perangkat tertaut (companion).`
         );
       } else {
         lastError = new Error(

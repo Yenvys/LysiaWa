@@ -8,6 +8,7 @@ import {
   Browsers,
 } from "baileys";
 import chalk from "chalk";
+import { createRequire } from "node:module";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -16,6 +17,68 @@ import qrcode from "qrcode-terminal";
 import readline from "node:readline";
 import wrapSocket, { getMessageFromStoreById, groupCache } from "./helper.js";
 import DATA_PATHS from "./paths.js";
+
+const require = createRequire(import.meta.url);
+const QRCodeMatrix = require("qrcode-terminal/vendor/QRCode");
+const QRErrorCorrectLevel = require("qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel");
+
+function renderCompactQr(qrData) {
+  try {
+    const matrix = new QRCodeMatrix(-1, QRErrorCorrectLevel.L);
+    matrix.addData(qrData);
+    matrix.make();
+
+    const size = matrix.getModuleCount();
+    const border = 1;
+    const total = size + border * 2;
+    const isDark = (r, c) => {
+      const mr = r - border;
+      const mc = c - border;
+      if (mr < 0 || mc < 0 || mr >= size || mc >= size) return false;
+      return Boolean(matrix.isDark(mr, mc));
+    };
+
+    const FG_BLACK_BG_WHITE = "\x1b[30;107m";
+    const BG_BLACK = "\x1b[40m";
+    const RESET = "\x1b[0m";
+    const lines = [];
+
+    for (let r = 0; r < total; r += 2) {
+      let line = `  ${FG_BLACK_BG_WHITE}`;
+      let inBlackBg = false;
+
+      for (let c = 0; c < total; c++) {
+        const top = isDark(r, c);
+        const bottom = r + 1 < total ? isDark(r + 1, c) : false;
+
+        if (top && bottom) {
+          if (!inBlackBg) {
+            line += BG_BLACK;
+            inBlackBg = true;
+          }
+          line += " ";
+        } else {
+          if (inBlackBg) {
+            line += FG_BLACK_BG_WHITE;
+            inBlackBg = false;
+          }
+          if (top && !bottom) line += "▀";
+          else if (!top && bottom) line += "▄";
+          else line += " ";
+        }
+      }
+
+      line += RESET;
+      lines.push(line);
+    }
+
+    const header = chalk.cyan.bold("  [QR LOGIN] Scan lewat WhatsApp > Perangkat Tertaut:");
+    const footer = chalk.dim("  Tip: Perkecil zoom terminal jika QR terlihat terpotong.");
+    console.log(`\n${header}\n${lines.join("\n")}\n${footer}\n`);
+  } catch {
+    qrcode.generate(qrData, { small: true });
+  }
+}
 
 const WA_VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 let cachedWaVersion = null;
@@ -183,7 +246,7 @@ export async function startSock(sessionId, logger, onSocketReady, _retryCount = 
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, baileysLogger),
     },
-    browser: Browsers.android("Lysia"),
+    browser: Browsers.ubuntu("Chrome"),
     markOnlineOnConnect: true,
     generateHighQualityLinkPreview: true,
     keepAliveIntervalMs: 30000,
@@ -242,7 +305,7 @@ export async function startSock(sessionId, logger, onSocketReady, _retryCount = 
           pairingRequested = true;
           requestPairing();
         } else if (loginMethod === "2") {
-          qrcode.generate(qr, { small: true });
+          renderCompactQr(qr);
         }
       }
 
