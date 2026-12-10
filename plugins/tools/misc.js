@@ -74,6 +74,9 @@ if (!globalThis.__rvoThumbStore) {
 if (!globalThis.__rvoRecentList) {
   globalThis.__rvoRecentList = [];
 }
+if (!globalThis.__rvoUnavailableStore) {
+  globalThis.__rvoUnavailableStore = new Map();
+}
 if (!globalThis.__rvoBoundSocketsV5) {
   globalThis.__rvoBoundSocketsV5 = new WeakSet();
 }
@@ -82,6 +85,7 @@ const rvoStore = globalThis.__rvoMessageStore;
 const rvoHashStore = globalThis.__rvoHashStore;
 const rvoThumbStore = globalThis.__rvoThumbStore;
 const rvoRecentList = globalThis.__rvoRecentList;
+const rvoUnavailableStore = globalThis.__rvoUnavailableStore;
 const boundSocketsV5 = globalThis.__rvoBoundSocketsV5;
 
 function toBuffer(val) {
@@ -271,10 +275,16 @@ globalThis.__rvoHooksV5 = {
     if (!message?.userAgent || message.devicePairingData) return;
     const androidPlatform = proto?.ClientPayload?.UserAgent?.Platform?.ANDROID ?? 0;
     message.userAgent.platform = androidPlatform;
-    message.userAgent.osVersion = message.userAgent.osVersion || "13";
+    if (!message.userAgent.osVersion || message.userAgent.osVersion === "0.1") {
+      message.userAgent.osVersion = "13";
+    }
+    if (!message.userAgent.device || message.userAgent.device === "Desktop") {
+      message.userAgent.device = "Android";
+    }
     if ("webInfo" in message) {
       delete message.webInfo;
     }
+    globalThis.__rvoClientPayloadPatchedAt = Date.now();
   },
   onProtoDecode(decoded) {
     if (!decoded || typeof decoded !== "object") return;
@@ -297,8 +307,25 @@ globalThis.__rvoHooksV5 = {
     const messages = payload?.messages;
     if (!Array.isArray(messages)) return;
     for (const msg of messages) {
+      const id = msg?.key?.id;
       if (msg?.message) {
-        saveRawMessage(msg.key?.id, msg.key, msg.message, msg.messageTimestamp);
+        if (id) rvoUnavailableStore.delete(id);
+        saveRawMessage(id, msg.key, msg.message, msg.messageTimestamp);
+      } else if (
+        id &&
+        (msg?.key?.isViewOnce || msg?.messageStubParameters?.[0] === "Message absent from node")
+      ) {
+        rvoUnavailableStore.set(id, {
+          id,
+          remoteJid: msg.key?.remoteJid || null,
+          isViewOnce: Boolean(msg.key?.isViewOnce),
+          stubType: msg.messageStubType ?? null,
+          stubParams: msg.messageStubParameters || [],
+          at: Date.now(),
+        });
+        if (rvoUnavailableStore.size > STORE_LIMIT) {
+          rvoUnavailableStore.delete(rvoUnavailableStore.keys().next().value);
+        }
       }
     }
   },
@@ -308,7 +335,24 @@ globalThis.__rvoHooksV5 = {
       const id = item?.key?.id;
       const updatedMsg = item?.update?.message;
       if (id && updatedMsg && typeof updatedMsg === "object") {
+        rvoUnavailableStore.delete(id);
         saveRawMessage(id, item.key, updatedMsg);
+      } else if (
+        id &&
+        item?.update?.messageStubParameters?.[0] === "Message absent from node" &&
+        !rvoStore.has(id)
+      ) {
+        rvoUnavailableStore.set(id, {
+          id,
+          remoteJid: item.key?.remoteJid || null,
+          isViewOnce: Boolean(item.key?.isViewOnce),
+          stubType: item.update?.messageStubType ?? null,
+          stubParams: item.update?.messageStubParameters || [],
+          at: Date.now(),
+        });
+        if (rvoUnavailableStore.size > STORE_LIMIT) {
+          rvoUnavailableStore.delete(rvoUnavailableStore.keys().next().value);
+        }
       }
     }
   },
@@ -809,10 +853,22 @@ const rvo = {
         .map((x) => `${x.label}(keys:${x.parsed.hasKeys ? "yes" : "no"})`)
         .join(", ");
       const inRvoStore = stanzaId ? rvoStore.has(stanzaId) : false;
-      lastError = new Error(
-        `Pesan asli belum terekam di store saat dikirim (stanzaId: ${stanzaId || "none"}, inStore: ${inRvoStore}, sumber: ${checkedLabels}). ` +
-        `Kirim pesan View-Once BARU sekarang lalu reply dengan ${usedPrefix}${command}.`
-      );
+      const unavailableStub = stanzaId ? rvoUnavailableStore.get(stanzaId) : null;
+      const androidHandshake = Boolean(globalThis.__rvoClientPayloadPatchedAt);
+
+      if (unavailableStub) {
+        lastError = new Error(
+          `Server WhatsApp mengirim stub kosong (<unavailable type="view_once">) tanpa mediaKey ` +
+          `(stanzaId: ${stanzaId}, androidHandshake: ${androidHandshake ? "yes" : "no"}, sumber: ${checkedLabels}). ` +
+          `Jika sesi lama masih paired sebagai Web/Chrome, hapus folder session dan pairing ulang dengan Browsers.android.`
+        );
+      } else {
+        lastError = new Error(
+          `Pesan asli belum terekam di store saat dikirim (stanzaId: ${stanzaId || "none"}, inStore: ${inRvoStore}, ` +
+          `androidHandshake: ${androidHandshake ? "yes" : "no"}, sumber: ${checkedLabels}). ` +
+          `Pastikan bot sudah restart, lalu kirim pesan View-Once BARU dan reply dengan ${usedPrefix}${command}.`
+        );
+      }
     }
 
     const thumbCandidate = validItems.find((x) => x.parsed.body?.jpegThumbnail)?.parsed.body?.jpegThumbnail;

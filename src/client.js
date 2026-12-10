@@ -183,7 +183,7 @@ export async function startSock(sessionId, logger, onSocketReady, _retryCount = 
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, baileysLogger),
     },
-    browser: Browsers.ubuntu("Chrome"),
+    browser: Browsers.android("Lysia"),
     markOnlineOnConnect: true,
     generateHighQualityLinkPreview: true,
     keepAliveIntervalMs: 30000,
