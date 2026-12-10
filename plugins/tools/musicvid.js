@@ -270,24 +270,28 @@ async function createSongCardPng(track, { width = 420, height = 104, accent = "#
   const thumbSize = height - pad * 2;
   const thumbPng = await createRoundedThumb(track.thumbBuffer, thumbSize);
 
-  const title = xmlEscape(truncateText(track.title, Math.floor((width - thumbSize - 80) / 11)));
-  const artist = xmlEscape(truncateText(track.artist, Math.floor((width - thumbSize - 80) / 10)));
-  const textX = pad + thumbSize + 16;
+  const titleFont = height <= 88 ? 18 : 21;
+  const artistFont = height <= 88 ? 14 : 16;
+  const titleMax = Math.floor((width - thumbSize - 76) / (titleFont * 0.55));
+  const artistMax = Math.floor((width - thumbSize - 76) / (artistFont * 0.56));
+  const title = xmlEscape(truncateText(track.title, Math.max(12, titleMax)));
+  const artist = xmlEscape(truncateText(track.artist, Math.max(14, artistMax)));
+  const textX = pad + thumbSize + 14;
 
   const cardSvg = Buffer.from(
     `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="#141821" stop-opacity="0.84"/>
-          <stop offset="100%" stop-color="#0b0e14" stop-opacity="0.74"/>
+          <stop offset="0%" stop-color="#141821" stop-opacity="0.86"/>
+          <stop offset="100%" stop-color="#0b0e14" stop-opacity="0.76"/>
         </linearGradient>
       </defs>
-      <rect x="1.5" y="1.5" width="${width - 3}" height="${height - 3}" rx="22" fill="url(#glass)" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>
-      <text x="${textX}" y="${Math.round(height * 0.43)}" fill="#ffffff" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="21" font-weight="700">${title}</text>
-      <text x="${textX}" y="${Math.round(height * 0.70)}" fill="#cbd5e1" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="16" font-weight="400">${artist}</text>
-      <circle cx="${width - 28}" cy="${Math.round(height * 0.5)}" r="15" fill="${accent}" fill-opacity="0.92"/>
-      <polygon points="${width - 32},${Math.round(height * 0.5) - 6} ${width - 32},${Math.round(height * 0.5) + 6} ${width - 21},${Math.round(height * 0.5)}" fill="#0b0e14"/>
-      <text x="${textX}" y="${height - 10}" fill="${accent}" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="11" font-weight="700" opacity="0.9">TRACK 0${index + 1}</text>
+      <rect x="1.5" y="1.5" width="${width - 3}" height="${height - 3}" rx="20" fill="url(#glass)" stroke="#ffffff" stroke-opacity="0.24" stroke-width="1.5"/>
+      <text x="${textX}" y="${Math.round(height * 0.42)}" fill="#ffffff" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="${titleFont}" font-weight="700">${title}</text>
+      <text x="${textX}" y="${Math.round(height * 0.69)}" fill="#cbd5e1" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="${artistFont}" font-weight="400">${artist}</text>
+      <circle cx="${width - 26}" cy="${Math.round(height * 0.5)}" r="14" fill="${accent}" fill-opacity="0.92"/>
+      <polygon points="${width - 30},${Math.round(height * 0.5) - 5} ${width - 30},${Math.round(height * 0.5) + 5} ${width - 20},${Math.round(height * 0.5)}" fill="#0b0e14"/>
+      <text x="${textX}" y="${height - 9}" fill="${accent}" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="10.5" font-weight="700" opacity="0.9">TRACK 0${index + 1}</text>
     </svg>`
   );
 
@@ -398,8 +402,11 @@ async function renderLocalMusicVideo({
     fs.writeFileSync(bgPath, bgBuf);
     fs.writeFileSync(audioPath, audioBuffer);
 
-    const cardWidth = Math.min(460, Math.round(w * 0.64));
-    const cardHeight = tracks.length >= 4 ? 92 : 102;
+    const isMultiOrbit = model === "orbit" && tracks.length >= 2;
+    const cardWidth = isMultiOrbit
+      ? Math.min(350, Math.round(w * 0.50))
+      : Math.min(460, Math.round(w * 0.68));
+    const cardHeight = isMultiOrbit ? 86 : tracks.length >= 4 ? 92 : 102;
     const cardPaths = [];
     for (let i = 0; i < tracks.length; i++) {
       const cPath = path.join(runDir, `card_${i}.png`);
@@ -418,9 +425,11 @@ async function renderLocalMusicVideo({
     // Background slow zoom-in (cinematic motion)
     const fps = 30;
     const totalFrames = duration * fps;
+    const zoomW = Math.round(w * 1.06);
+    const zoomH = Math.round(h * 1.06);
     filters.push(
-      `[0:v]scale=${Math.round(w * 1.12)}:${Math.round(h * 1.12)}:force_original_aspect_ratio=increase,crop=${Math.round(w * 1.12)}:${Math.round(h * 1.12)},` +
-      `zoompan=z='min(zoom+0.0005,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${w}x${h}:fps=${fps},format=rgba[bg]`
+      `[0:v]scale=${zoomW}:${zoomH}:force_original_aspect_ratio=increase,crop=${zoomW}:${zoomH},` +
+      `zoompan=z='min(zoom+0.0004,1.06)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${w}x${h}:fps=${fps},format=rgba[bg]`
     );
 
     // Subtle animated audio waveform bar at bottom
@@ -478,9 +487,9 @@ async function renderLocalMusicVideo({
     } else {
       // model === "orbit" (default): kartu-kartu lagu mengorbit halus secara elips
       const cx = Math.round((w - cardWidth) / 2);
-      const cy = Math.round(h * 0.44 - cardHeight / 2);
-      const rx = Math.max(24, Math.round((w - cardWidth) * 0.42));
-      const ry = Math.max(40, Math.round((h * 0.56 - cardHeight) * 0.44));
+      const cy = Math.round(h * 0.46 - cardHeight / 2);
+      const rx = Math.max(36, Math.round((w - cardWidth) * 0.44));
+      const ry = Math.max(60, Math.round((h * 0.64 - cardHeight) * 0.46));
       const speed = 0.55;
 
       for (let i = 0; i < cardPaths.length; i++) {
