@@ -92,6 +92,9 @@ try {
 try {
   db.exec(`ALTER TABLE group_settings ADD COLUMN antikudeta INTEGER DEFAULT 0`);
 } catch {}
+try {
+  db.exec(`ALTER TABLE chat_features ADD COLUMN spyrvo INTEGER DEFAULT 0`);
+} catch {}
 
 // Pre-compiled statements for high-throughput performance
 const stmts = {
@@ -128,6 +131,7 @@ const stmts = {
   ),
   initChatFeature: db.prepare("INSERT OR IGNORE INTO chat_features (chat_jid) VALUES (?)"),
   getChatFeature: db.prepare("SELECT * FROM chat_features WHERE chat_jid = ?"),
+  getSpyRvoChats: db.prepare("SELECT chat_jid FROM chat_features WHERE spyrvo = 1"),
   insertReminder: db.prepare(
     "INSERT INTO reminders (chat_jid, user_jid, message, due_at, repeat_ms, created_at) VALUES (?, ?, ?, ?, ?, ?)"
   ),
@@ -148,6 +152,7 @@ const stmts = {
 const updateChatFeatureStmts = {};
 const CHAT_FEATURE_FIELDS = {
   autodl: "autodl",
+  spyrvo: "spyrvo",
 };
 for (const [key, col] of Object.entries(CHAT_FEATURE_FIELDS)) {
   updateChatFeatureStmts[key] = db.prepare(`UPDATE chat_features SET ${col} = ? WHERE chat_jid = ?`);
@@ -334,7 +339,7 @@ export function isMessageAllowedByMode(handler, m) {
 }
 
 export function getChatFeature(chatJid) {
-  if (!chatJid) return { autodl: false };
+  if (!chatJid) return { autodl: false, spyrvo: false };
   let row = stmts.getChatFeature.get(chatJid);
   if (!row) {
     stmts.initChatFeature.run(chatJid);
@@ -343,7 +348,12 @@ export function getChatFeature(chatJid) {
   return {
     chatJid,
     autodl: row.autodl === 1,
+    spyrvo: row.spyrvo === 1,
   };
+}
+
+export function getSpyRvoChats() {
+  return stmts.getSpyRvoChats.all().map((r) => r.chat_jid);
 }
 
 export function updateChatFeature(chatJid, field, value) {
