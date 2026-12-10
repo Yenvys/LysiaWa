@@ -23,11 +23,42 @@ const omDownloader = new OmDownloader();
 
 const OPUS_MIME = "audio/webm;codecs=opus";
 const OPUS_BITRATE = "24k";
-const OPUS_FALLBACKS = ["24k", "22k", "21k", "20k", "19k", "18k", "16k", "14k", "12k"];
+const OPUS_FALLBACKS = ["24k", "22k", "20k", "18k", "16k", "14k", "12k"];
 const MAX_AUDIO_B64 = 880000;
 const MAX_RAW_AUDIO_SIZE = 30 * 1024 * 1024;
+const CACHE_MAX_ITEMS = 25;
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const iplayCache = new Map();
 const UA =
   "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
+
+function getCachedTrack(key) {
+  const hit = iplayCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > CACHE_TTL_MS) {
+    iplayCache.delete(key);
+    return null;
+  }
+  // Refresh LRU order
+  iplayCache.delete(key);
+  iplayCache.set(key, hit);
+  return hit;
+}
+
+function setCachedTrack(key, value) {
+  iplayCache.set(key, { ...value, ts: Date.now() });
+  if (iplayCache.size > CACHE_MAX_ITEMS) {
+    const oldest = iplayCache.keys().next().value;
+    iplayCache.delete(oldest);
+  }
+}
+
+function withTimeout(promise, ms, label = "Timeout") {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} (${ms}ms)`)), ms)),
+  ]);
+}
 
 function extractVideoId(url) {
   const match = String(url || "").match(
@@ -103,29 +134,36 @@ async function downloadSaveTubeFallback(youtubeUrl) {
 async function resolveAudioBuffer(youtubeUrl) {
   const errors = [];
 
-  // 1. OmDownloader (Lysia primary)
-  try {
-    const data = await omDownloader.resolve(youtubeUrl);
+  // 1. Race dua engine tercepat secara paralel (OmDownloader vs YTMusic Innertube)
+  const tryOm = (async () => {
+    const data = await withTimeout(omDownloader.resolve(youtubeUrl), 12000, "OmDownloader resolve");
     const audioFmt = data.formats?.find((f) => f.kind === "audio" && f.dl);
-    if (audioFmt?.dl) {
-      const buf = await omDownloader.downloadBuffer(audioFmt.dl, { cookies: data.sessionCookies });
-      if (buf.length > 0 && buf.length <= MAX_RAW_AUDIO_SIZE && sniffAudio(buf)) return buf;
-    }
-  } catch (e) {
-    errors.push(`OmDownloader: ${e.message}`);
-  }
+    if (!audioFmt?.dl) throw new Error("Format audio kosong");
+    const buf = await withTimeout(
+      omDownloader.downloadBuffer(audioFmt.dl, { cookies: data.sessionCookies }),
+      20000,
+      "OmDownloader download"
+    );
+    if (buf.length > 0 && buf.length <= MAX_RAW_AUDIO_SIZE && sniffAudio(buf)) return buf;
+    throw new Error("Buffer audio tidak valid");
+  })();
 
-  // 2. YouTube Music Innertube
-  try {
-    const ytm = await ytMusic.download(youtubeUrl, { format: "mp3", buffer: true });
+  const tryYtm = (async () => {
+    const ytm = await withTimeout(ytMusic.download(youtubeUrl, { format: "mp3", buffer: true }), 22000, "YTMusic");
     if (ytm?.buffer?.length > 0 && ytm.buffer.length <= MAX_RAW_AUDIO_SIZE) return ytm.buffer;
-  } catch (e) {
-    errors.push(`YTMusic: ${e.message}`);
+    throw new Error("Buffer YTMusic kosong");
+  })();
+
+  try {
+    return await Promise.any([tryOm, tryYtm]);
+  } catch (agg) {
+    const errs = agg?.errors || [agg];
+    for (const e of errs) errors.push(e?.message || String(e));
   }
 
-  // 3. yt-dlp lokal
+  // 2. yt-dlp lokal
   try {
-    const dl = await ytDlpDownload(youtubeUrl, "mp3");
+    const dl = await withTimeout(ytDlpDownload(youtubeUrl, "mp3"), 28000, "yt-dlp");
     try {
       const buf = fsSync.readFileSync(dl.filePath);
       if (buf.length > 0 && buf.length <= MAX_RAW_AUDIO_SIZE) return buf;
@@ -136,7 +174,7 @@ async function resolveAudioBuffer(youtubeUrl) {
     errors.push(`yt-dlp: ${e.message}`);
   }
 
-  // 4. SaveTube cadangan
+  // 3. SaveTube cadangan
   try {
     return await downloadSaveTubeFallback(youtubeUrl);
   } catch (e) {
@@ -167,34 +205,23 @@ async function fetchThumb(url) {
   }
 }
 
-export function compressOpusJernih(inputBuffer, bitrate = OPUS_BITRATE, totalDurationSec = 0) {
-  return new Promise(async (resolve, reject) => {
-    const tmpDir = DATA_PATHS.tmpDir;
-    fsSync.mkdirSync(tmpDir, { recursive: true });
-    const tag = `${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
-    const inPath = path.join(tmpDir, `iplay_in_${tag}.tmp`);
-    const outPath = path.join(tmpDir, `iplay_out_${tag}.webm`);
-
-    try {
-      await fs.writeFile(inPath, inputBuffer);
-    } catch (e) {
-      return reject(e);
-    }
-
-    const maxDuration = Math.min(270, totalDurationSec || 180);
+function encodeOpusFromFile(inPath, outPath, bitrate, maxDuration) {
+  return new Promise((resolve, reject) => {
     const args = [
       "-y",
+      "-hide_banner",
+      "-loglevel", "error",
       "-i", inPath,
       "-t", String(maxDuration),
       "-vn",
       "-ac", "1",
-      "-ar", "48000",
+      "-ar", "24000",
       "-c:a", "libopus",
       "-b:a", bitrate,
       "-vbr", "on",
       "-application", "audio",
       "-frame_duration", "40",
-      "-compression_level", "10",
+      "-compression_level", "5",
       outPath,
     ];
 
@@ -204,13 +231,8 @@ export function compressOpusJernih(inputBuffer, bitrate = OPUS_BITRATE, totalDur
       stderr += chunk.toString();
       if (stderr.length > 2000) stderr = stderr.slice(-2000);
     });
-    ff.on("error", async (err) => {
-      await fs.unlink(inPath).catch(() => {});
-      await fs.unlink(outPath).catch(() => {});
-      reject(err);
-    });
+    ff.on("error", reject);
     ff.on("close", async (code) => {
-      await fs.unlink(inPath).catch(() => {});
       if (code !== 0) {
         await fs.unlink(outPath).catch(() => {});
         return reject(new Error(`FFmpeg opus error (code ${code}): ${stderr.slice(-200)}`));
@@ -224,6 +246,62 @@ export function compressOpusJernih(inputBuffer, bitrate = OPUS_BITRATE, totalDur
       }
     });
   });
+}
+
+function pickOptimalBitrates(totalDurationSec) {
+  const maxDuration = Math.min(270, Math.max(30, Number(totalDurationSec) || 180));
+  // Hitung bitrate maksimal aman agar base64 muat di MAX_AUDIO_B64 dalam 1x pass FFmpeg
+  const safeMaxBytes = Math.floor(MAX_AUDIO_B64 * 0.72);
+  const estKbps = Math.floor((safeMaxBytes * 8) / (maxDuration * 1000));
+  const startIdx = OPUS_FALLBACKS.findIndex((b) => parseInt(b, 10) <= estKbps);
+  return {
+    maxDuration,
+    candidates: startIdx >= 0 ? OPUS_FALLBACKS.slice(startIdx) : [OPUS_FALLBACKS[OPUS_FALLBACKS.length - 1]],
+  };
+}
+
+export async function compressOpusSmart(inputBuffer, totalDurationSec = 0) {
+  const tmpDir = DATA_PATHS.tmpDir;
+  fsSync.mkdirSync(tmpDir, { recursive: true });
+  const tag = `${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+  const inPath = path.join(tmpDir, `iplay_in_${tag}.tmp`);
+  const outPath = path.join(tmpDir, `iplay_out_${tag}.webm`);
+
+  const { maxDuration, candidates } = pickOptimalBitrates(totalDurationSec);
+  await fs.writeFile(inPath, inputBuffer);
+
+  try {
+    let audioDataUri = "";
+    let usedBitrate = candidates[0];
+    for (const br of candidates) {
+      const compressed = await encodeOpusFromFile(inPath, outPath, br, maxDuration);
+      usedBitrate = br;
+      audioDataUri = `data:${OPUS_MIME};base64,${compressed.toString("base64")}`;
+      if (audioDataUri.length <= MAX_AUDIO_B64) {
+        return { audioDataUri, usedBitrate };
+      }
+    }
+    return { audioDataUri, usedBitrate };
+  } finally {
+    await fs.unlink(inPath).catch(() => {});
+    await fs.unlink(outPath).catch(() => {});
+  }
+}
+
+export async function compressOpusJernih(inputBuffer, bitrate = OPUS_BITRATE, totalDurationSec = 0) {
+  const tmpDir = DATA_PATHS.tmpDir;
+  fsSync.mkdirSync(tmpDir, { recursive: true });
+  const tag = `${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+  const inPath = path.join(tmpDir, `iplay_in_${tag}.tmp`);
+  const outPath = path.join(tmpDir, `iplay_out_${tag}.webm`);
+  const maxDuration = Math.min(270, totalDurationSec || 180);
+  await fs.writeFile(inPath, inputBuffer);
+  try {
+    return await encodeOpusFromFile(inPath, outPath, bitrate, maxDuration);
+  } finally {
+    await fs.unlink(inPath).catch(() => {});
+    await fs.unlink(outPath).catch(() => {});
+  }
 }
 
 async function sendRichHtml(sock, jid, html) {
@@ -453,7 +531,7 @@ ${audioHtml}
       <div class="rw"><span>Artis</span><span>${escHtml(track.artist)}</span></div>
       <div class="rw"><span>Durasi</span><span>${fmtTime(total)}</span></div>
       <div class="rw"><span>Dilihat</span><span>${escHtml(String(info.views ?? "-"))}</span></div>
-      <div class="rw"><span>Audio</span><span>Opus ${bitrate} mono 48 kHz</span></div>
+      <div class="rw"><span>Audio</span><span>Opus ${bitrate} mono 24 kHz</span></div>
       <div class="rw"><span>Sumber</span><span>YouTube</span></div>
     </div>
     <small>Ketuk untuk menutup</small></div>
@@ -596,57 +674,87 @@ const iplay = {
       if (!videos.length) throw new Error("Lagu tidak ditemukan di YouTube.");
 
       const video = videos[0];
-      const thumb = await fetchThumb(video.thumbnail);
-      const shortTitle = String(video.title || "").replace(/\s+/g, " ").trim().slice(0, 70);
+      const videoId = extractVideoId(video.url) || video.url;
+      const durationSec = video.duration_seconds || 180;
+      const cleanTitle = (video.title || "Music")
+        .replace(/\(Official.*?\)|\[Official.*?\]|\(Lyric.*?\)|\[Lyric.*?\]/gi, "")
+        .trim();
+      const cleanArtist = (video.author?.name || "YouTube").replace(/VEVO|Topic/gi, "").trim();
 
-      // Kartu pratinjau singkat saat memproses audio
-      try {
-        let jt = thumb;
-        if (jt && jt.length > 30000) {
-          jt = await sharp(jt).resize(260, 260, { fit: "cover" }).jpeg({ quality: 60 }).toBuffer().catch(() => jt);
-        }
-        await sock.sendMessage(
-          m.from,
+      // Cek cache memori dulu (instan < 1 detik untuk lagu yang sudah pernah diputar)
+      const cached = getCachedTrack(videoId);
+      if (cached) {
+        const html = buildPlayerHtml(
+          { title: cached.cleanTitle, artist: cached.cleanArtist },
           {
-            location: {
-              degreesLatitude: 0,
-              degreesLongitude: 0,
-              name: shortTitle,
-              address: `${video.author?.name || "YouTube"} • ${video.duration || "-"} • Sedang menyiapkan player...`,
-              ...(jt ? { jpegThumbnail: jt } : {}),
-            },
-          },
-          { quoted: m }
+            thumb: cached.thumbDataUri,
+            audioDataUri: cached.audioDataUri,
+            totalSec: cached.durationSec,
+            accent: cached.accent,
+            info: { views: video.views },
+            bitrate: cached.usedBitrate,
+          }
         );
-      } catch {}
+        await react("▶️");
+        await sendRichHtml(sock, m.from, html);
+        await react("✅");
+        return;
+      }
+
+      // Jalankan unduh audio, unduh thumbnail, & kirim kartu preview secara PARALEL
+      const audioPromise = resolveAudioBuffer(video.url);
+      const thumbPromise = fetchThumb(video.thumbnail).then(async (thumbBuf) => {
+        const shortTitle = String(video.title || "").replace(/\s+/g, " ").trim().slice(0, 70);
+        const accentPromise = accentFrom(thumbBuf);
+        // Kirim kartu pratinjau non-blocking agar tidak menghambat proses audio
+        (async () => {
+          try {
+            let jt = thumbBuf;
+            if (jt && jt.length > 30000) {
+              jt = await sharp(jt).resize(260, 260, { fit: "cover" }).jpeg({ quality: 60 }).toBuffer().catch(() => jt);
+            }
+            await sock.sendMessage(
+              m.from,
+              {
+                location: {
+                  degreesLatitude: 0,
+                  degreesLongitude: 0,
+                  name: shortTitle,
+                  address: `${video.author?.name || "YouTube"} • ${video.duration || "-"} • Sedang menyiapkan player...`,
+                  ...(jt ? { jpegThumbnail: jt } : {}),
+                },
+              },
+              { quoted: m }
+            );
+          } catch {}
+        })();
+        return { thumbBuf, accent: await accentPromise };
+      });
 
       await react("⏬");
-      const rawAudio = await resolveAudioBuffer(video.url);
-      const durationSec = video.duration_seconds || 180;
+      const [rawAudio, { thumbBuf: thumb, accent }] = await Promise.all([audioPromise, thumbPromise]);
 
-      let audioDataUri = "";
-      let usedBitrate = OPUS_BITRATE;
-      for (const br of OPUS_FALLBACKS) {
-        const compressed = await compressOpusJernih(rawAudio, br, durationSec);
-        usedBitrate = br;
-        audioDataUri = `data:${OPUS_MIME};base64,${compressed.toString("base64")}`;
-        if (audioDataUri.length <= MAX_AUDIO_B64) break;
-      }
+      const { audioDataUri, usedBitrate } = await compressOpusSmart(rawAudio, durationSec);
 
       if (!audioDataUri || audioDataUri.length > MAX_AUDIO_B64) {
         throw new Error("Durasi lagu terlalu panjang untuk disematkan ke dalam Rich HTML player.");
       }
 
-      const cleanTitle = (video.title || "Music")
-        .replace(/\(Official.*?\)|\[Official.*?\]|\(Lyric.*?\)|\[Lyric.*?\]/gi, "")
-        .trim();
-      const cleanArtist = (video.author?.name || "YouTube").replace(/VEVO|Topic/gi, "").trim();
-      const accent = await accentFrom(thumb);
+      const thumbDataUri = toDataUri(thumb);
+      setCachedTrack(videoId, {
+        audioDataUri,
+        usedBitrate,
+        thumbDataUri,
+        accent,
+        cleanTitle,
+        cleanArtist,
+        durationSec,
+      });
 
       const html = buildPlayerHtml(
         { title: cleanTitle, artist: cleanArtist },
         {
-          thumb: toDataUri(thumb),
+          thumb: thumbDataUri,
           audioDataUri,
           totalSec: durationSec,
           accent,

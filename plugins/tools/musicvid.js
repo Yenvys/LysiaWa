@@ -843,8 +843,10 @@ const musicvid = {
       return m.reply(res.warn("Parameter `start` harus berupa angka >= 0 detik."));
     }
 
+    const startedAt = Date.now();
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } }).catch(() => {});
 
+    let statusMsg = null;
     try {
       let photoBuffer = null;
       let autoBlurBackdrop = false;
@@ -855,20 +857,32 @@ const musicvid = {
       }
 
       const songQueries = songs.length ? songs : [params.audio_song || "Music"];
-
-      const statusMsg = await m.reply(
+      const renderStatusText = (stage) =>
         `✨ *MUSICVID RENDERING (LOKAL)*\n\n` +
         `🎵 *Lagu:*\n${songQueries.map((s, i) => `> ${i + 1}. ${s}`).join("\n")}\n\n` +
         `> 🎬 *Model:* ${model}\n` +
         `> 📐 *Ratio:* ${ratio}\n` +
         `> ⏱️ *Durasi:* ${duration} detik\n\n` +
-        `_Mengambil metadata, audio, & merender video lokal..._`
+        stage;
+
+      const updateStatus = async (stage) => {
+        if (!statusMsg?.key) return;
+        await sock.sendMessage(m.from, { text: renderStatusText(stage), edit: statusMsg.key }).catch(() => {});
+      };
+
+      const isCardWithPhoto = (model === "card" || model === "stack") && Boolean(photoBuffer);
+      statusMsg = await m.reply(
+        renderStatusText(
+          isCardWithPhoto
+            ? "_⏳ [1/3] Mencari metadata lagu & memotong subjek foto..._"
+            : "_⏳ [1/3] Mencari metadata & cover album lagu..._"
+        )
       );
 
       // Untuk model=card dengan foto kustom, jalankan cutout subjek paralel bersama pencarian lagu
       const dims = RATIO_DIMS[ratio] || RATIO_DIMS[DEFAULT_RATIO];
       const cutoutPromise =
-        (model === "card" || model === "stack") && photoBuffer
+        isCardWithPhoto
           ? (async () => {
               try {
                 const cropped = await sharp(photoBuffer)
@@ -911,6 +925,8 @@ const musicvid = {
         autoBlurBackdrop = true;
       }
 
+      await updateStatus("_⏳ [2/3] Mengunduh audio lagu utama..._");
+
       // Ambil audio utama
       let audioBuffer;
       let audioDurationSec = tracks[0]?.durationSec || 180;
@@ -930,6 +946,8 @@ const musicvid = {
 
       const defaultStart = audioDurationSec > duration + 40 ? 35 : 0;
       const startSec = customStart !== null ? Math.min(customStart, Math.max(0, audioDurationSec - duration)) : defaultStart;
+
+      await updateStatus(`_⏳ [3/3] Merender video lokal (${model} • ${ratio})..._`);
 
       const videoBuffer = await renderLocalMusicVideo({
         photoBuffer,
@@ -963,14 +981,18 @@ const musicvid = {
         { quoted: m }
       );
 
-      if (statusMsg?.key) {
-        await sock.sendMessage(m.from, { delete: statusMsg.key }).catch(() => {});
-      }
+      const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+      await updateStatus(`✅ *Selesai! Video musik berhasil dibuat (${elapsed}s).*`);
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } }).catch(() => {});
     } catch (err) {
       console.error("[MUSICVID_ERR]", err);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
-      return m.reply(res.error(`Gagal membuat video: ${err.message || "Terjadi kesalahan."}`));
+      const errMsg = res.error(`Gagal membuat video: ${err.message || "Terjadi kesalahan."}`);
+      if (statusMsg?.key) {
+        await sock.sendMessage(m.from, { text: errMsg, edit: statusMsg.key }).catch(() => m.reply(errMsg));
+      } else {
+        return m.reply(errMsg);
+      }
     }
   },
 };
