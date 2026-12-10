@@ -9,6 +9,7 @@ import { downloadContentFromMessage } from "baileys";
 import { OmDownloader } from "../../src/omdown.js";
 import DATA_PATHS from "../../src/paths.js";
 import { res } from "../../src/response.js";
+import { removeBackground } from "../../src/scrape/backgroundremover.js";
 import ytMusic from "../../src/scrape/ytmusic.js";
 import { ytDlpDownload } from "../../src/scrape/ytdlp.js";
 import { assertSafePublicUrl } from "../../src/utils.js";
@@ -198,6 +199,7 @@ async function resolveAudioBuffer(videoUrl) {
 }
 
 async function createBackdropImage(photoBuffer, w, h, model, { autoBlur = false } = {}) {
+  const isCard = model === "card" || model === "stack";
   const blurSigma = autoBlur ? 18 : model === "vinyl" ? 4 : 0;
   let pipeline;
   if (photoBuffer?.length) {
@@ -219,6 +221,11 @@ async function createBackdropImage(photoBuffer, w, h, model, { autoBlur = false 
       </svg>`
     );
     pipeline = sharp(gradSvg);
+  }
+
+  // Untuk model=card, pertahankan foto asli tetap cerah & natural agar selaras sempurna dengan cutout subjek
+  if (isCard && !autoBlur) {
+    return pipeline.png().toBuffer();
   }
 
   const vignetteSvg = Buffer.from(
@@ -247,10 +254,135 @@ async function createBackdropImage(photoBuffer, w, h, model, { autoBlur = false 
     .toBuffer();
 }
 
-async function createRoundedThumb(thumbBuf, size) {
+function fmtCardTimestamp(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, "0")}`;
+}
+
+async function createVerticalPlayerCardPng(track, { width = 282, angleDeg = 0, index = 0 } = {}) {
+  const height = Math.round(width * 1.56);
+  const pad = Math.round(width * 0.06);
+  const artSize = width - pad * 2;
+  const thumbPng = await createRoundedThumb(track.thumbBuffer, artSize, 0.055);
+
+  const totalSec = Math.max(90, Number(track.durationSec) || 205);
+  const progRatio = [0.34, 0.42, 0.56, 0.28, 0.48][index % 5];
+  const elapsedSec = Math.round(totalSec * progRatio);
+  const remainSec = Math.max(10, totalSec - elapsedSec);
+  const elapsedTxt = fmtCardTimestamp(elapsedSec);
+  const remainTxt = `-${fmtCardTimestamp(remainSec)}`;
+
+  const title = xmlEscape(truncateText(track.title, 20));
+  const artist = xmlEscape(truncateText(track.artist, 26));
+
+  const infoTop = pad + artSize;
+  const infoH = height - infoTop;
+  const yBrand = infoTop + Math.round(infoH * 0.13);
+  const yTitle = infoTop + Math.round(infoH * 0.29);
+  const yArtist = infoTop + Math.round(infoH * 0.41);
+  const yProg = infoTop + Math.round(infoH * 0.51);
+  const yTime = infoTop + Math.round(infoH * 0.62);
+  const yCtrl = infoTop + Math.round(infoH * 0.76);
+  const yVol = infoTop + Math.round(infoH * 0.91);
+
+  const barX = pad;
+  const barW = width - pad * 2;
+  const filledW = Math.round(barW * progRatio);
+  const midX = Math.round(width / 2);
+
+  // Margin luar 18px untuk sparkle sudut + drop shadow lembut
+  const m = 18;
+  const cw = width + m * 2;
+  const ch = height + m * 2;
+
+  const cardSvg = Buffer.from(
+    `<svg width="${cw}" height="${ch}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="vglass" x1="0" y1="0" x2="0.8" y2="1">
+          <stop offset="0%" stop-color="#22272f" stop-opacity="0.72"/>
+          <stop offset="55%" stop-color="#171b22" stop-opacity="0.78"/>
+          <stop offset="100%" stop-color="#0e1116" stop-opacity="0.84"/>
+        </linearGradient>
+        <radialGradient id="glint" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95"/>
+          <stop offset="45%" stop-color="#ffffff" stop-opacity="0.35"/>
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+
+      <!-- Soft drop shadow -->
+      <rect x="${m + 3}" y="${m + 7}" width="${width}" height="${height}" rx="18" fill="#000000" fill-opacity="0.32"/>
+
+      <!-- Frosted glass card body -->
+      <rect x="${m}" y="${m}" width="${width}" height="${height}" rx="18" fill="url(#vglass)" stroke="#ffffff" stroke-opacity="0.36" stroke-width="1.4"/>
+      <rect x="${m + 1.5}" y="${m + 1.5}" width="${width - 3}" height="${height - 3}" rx="17" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+
+      <!-- Corner sparkle glint -->
+      <circle cx="${m + 6}" cy="${m + 6}" r="14" fill="url(#glint)"/>
+      <path d="M${m + 6} ${m - 5} L${m + 8} ${m + 4} L${m + 17} ${m + 6} L${m + 8} ${m + 8} L${m + 6} ${m + 17} L${m + 4} ${m + 8} L${m - 5} ${m + 6} L${m + 4} ${m + 4} Z" fill="#ffffff" fill-opacity="0.92"/>
+
+      <!-- Brand micro label -->
+      <text x="${m + barX}" y="${m + yBrand}" fill="#cbd5e1" fill-opacity="0.78" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="10" font-weight="600">∿ Lysia</text>
+
+      <!-- Title & Heart outline -->
+      <text x="${m + barX}" y="${m + yTitle}" fill="#ffffff" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="16" font-weight="700">${title}</text>
+      <path d="M${m + width - pad - 8} ${m + yTitle - 1} c-3.2-2.7-6-5.2-6-8.1 0-2.2 1.7-3.8 3.8-3.8 1.2 0 2.3.6 3.0 1.5.7-.9 1.8-1.5 3.0-1.5 2.1 0 3.8 1.6 3.8 3.8 0 2.9-2.8 5.4-6 8.1l-.8.7-.8-.7z" fill="none" stroke="#ffffff" stroke-opacity="0.82" stroke-width="1.4"/>
+
+      <!-- Artist -->
+      <text x="${m + barX}" y="${m + yArtist}" fill="#cbd5e1" fill-opacity="0.82" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="11.5" font-weight="400">${artist}</text>
+
+      <!-- Progress bar -->
+      <rect x="${m + barX}" y="${m + yProg}" width="${barW}" height="3" rx="1.5" fill="#ffffff" fill-opacity="0.26"/>
+      <rect x="${m + barX}" y="${m + yProg}" width="${filledW}" height="3" rx="1.5" fill="#ffffff" fill-opacity="0.92"/>
+      <circle cx="${m + barX + filledW}" cy="${m + yProg + 1.5}" r="4" fill="#ffffff"/>
+
+      <!-- Timestamps -->
+      <text x="${m + barX}" y="${m + yTime}" fill="#cbd5e1" fill-opacity="0.76" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="9.5">${elapsedTxt}</text>
+      <text x="${m + width - pad}" y="${m + yTime}" text-anchor="end" fill="#cbd5e1" fill-opacity="0.76" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="9.5">${remainTxt}</text>
+
+      <!-- Media controls: Prev | Pause | Next -->
+      <g fill="#ffffff" fill-opacity="0.95">
+        <!-- Prev (double left arrows) -->
+        <polygon points="${m + midX - 42},${m + yCtrl} ${m + midX - 31},${m + yCtrl - 6.5} ${m + midX - 31},${m + yCtrl + 6.5}"/>
+        <polygon points="${m + midX - 53},${m + yCtrl} ${m + midX - 42},${m + yCtrl - 6.5} ${m + midX - 42},${m + yCtrl + 6.5}"/>
+        <!-- Pause -->
+        <rect x="${m + midX - 7.5}" y="${m + yCtrl - 9.5}" width="5" height="19" rx="1.4"/>
+        <rect x="${m + midX + 2.5}" y="${m + yCtrl - 9.5}" width="5" height="19" rx="1.4"/>
+        <!-- Next (double right arrows) -->
+        <polygon points="${m + midX + 42},${m + yCtrl} ${m + midX + 31},${m + yCtrl - 6.5} ${m + midX + 31},${m + yCtrl + 6.5}"/>
+        <polygon points="${m + midX + 53},${m + yCtrl} ${m + midX + 42},${m + yCtrl - 6.5} ${m + midX + 42},${m + yCtrl + 6.5}"/>
+      </g>
+
+      <!-- Volume bar -->
+      <path d="M${m + barX} ${m + yVol - 2.5} h2.8 l2.8 -2.3 v8.6 l-2.8 -2.3 h-2.8 z" fill="#ffffff" fill-opacity="0.75"/>
+      <rect x="${m + barX + 13}" y="${m + yVol - 1.4}" width="${barW - 28}" height="2.8" rx="1.4" fill="#ffffff" fill-opacity="0.24"/>
+      <rect x="${m + barX + 13}" y="${m + yVol - 1.4}" width="${Math.round((barW - 28) * 0.72)}" height="2.8" rx="1.4" fill="#ffffff" fill-opacity="0.88"/>
+      <path d="M${m + width - pad - 10} ${m + yVol - 2.5} h2.4 l2.8 -2.3 v8.6 l-2.8 -2.3 h-2.4 z" fill="#ffffff" fill-opacity="0.82"/>
+      <path d="M${m + width - pad - 2} ${m + yVol - 3} q2.5 3 0 6" fill="none" stroke="#ffffff" stroke-opacity="0.82" stroke-width="1.25" stroke-linecap="round"/>
+    </svg>`
+  );
+
+  const composed = await sharp(cardSvg)
+    .composite([{ input: thumbPng, left: m + pad, top: m + pad }])
+    .png()
+    .toBuffer();
+
+  if (angleDeg) {
+    return sharp(composed)
+      .rotate(angleDeg, { background: { r: 0, g: 0, b: 0, alpha: 0 } })
+      .png()
+      .toBuffer();
+  }
+  return composed;
+}
+
+async function createRoundedThumb(thumbBuf, size, radiusRatio = 0.18) {
+  const r = Math.max(6, Math.round(size * radiusRatio));
   const mask = Buffer.from(
     `<svg width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg">
-      <rect x="0" y="0" width="${size}" height="${size}" rx="${Math.round(size * 0.18)}" ry="${Math.round(size * 0.18)}" fill="#fff"/>
+      <rect x="0" y="0" width="${size}" height="${size}" rx="${r}" ry="${r}" fill="#fff"/>
     </svg>`
   );
 
@@ -399,6 +531,7 @@ function runFfmpeg(args, timeoutMs = 180000) {
 async function renderLocalMusicVideo({
   photoBuffer,
   autoBlurBackdrop = false,
+  foregroundCutoutBuffer = null,
   tracks,
   audioBuffer,
   model = DEFAULT_MODEL,
@@ -411,7 +544,8 @@ async function renderLocalMusicVideo({
   fs.mkdirSync(runDir, { recursive: true });
 
   try {
-    const bgPath = path.join(runDir, "bg.jpg");
+    const isCardModel = model === "card" || model === "stack";
+    const bgPath = path.join(runDir, isCardModel ? "bg.png" : "bg.jpg");
     const audioPath = path.join(runDir, "audio.mp3");
     const outPath = path.join(runDir, "out.mp4");
 
@@ -419,6 +553,120 @@ async function renderLocalMusicVideo({
     fs.writeFileSync(bgPath, bgBuf);
     fs.writeFileSync(audioPath, audioBuffer);
 
+    const fps = 30;
+    const totalFrames = duration * fps;
+    const inputs = [
+      "-y",
+      "-loop", "1", "-framerate", String(fps), "-i", bgPath,
+      "-ss", String(startSec), "-i", audioPath,
+    ];
+
+    const filters = [];
+
+    // =========================================================================
+    // MODEL = CARD: 3-Layer Depth (Foto Asli -> Kartu Vertikal Miring -> Cutout Subjek di Depan!)
+    // =========================================================================
+    if (isCardModel) {
+      filters.push(`[0:v]scale=${w}:${h},format=rgba[bg]`);
+      let lastVideo = "bg";
+
+      // Jika hanya 1 lagu, tampilkan 1 kartu elegan di pojok atas; 2-4 lagu tersebar di 4 sudut seperti referensi
+      const cardW = Math.round(Math.min(w * 0.39, h * 0.25));
+      const allSlots = [
+        { xPct: 0.012, yPct: 0.11, angle: -4.8, phase: 0.0 },
+        { xPct: 0.555, yPct: 0.075, angle: 4.5, phase: 1.4 },
+        { xPct: 0.015, yPct: 0.515, angle: -3.2, phase: 2.6 },
+        { xPct: 0.55, yPct: 0.485, angle: 3.2, phase: 3.9 },
+        { xPct: 0.28, yPct: 0.27, angle: -1.5, phase: 5.1 },
+      ];
+
+      const displayTracks = tracks.slice(0, 5);
+      // Untuk 2 lagu gunakan diagonal (kiri-atas & kanan-atas) agar subjek di tengah tetap lega
+      const slotIndices =
+        displayTracks.length === 1
+          ? [1]
+          : displayTracks.length === 2
+            ? [0, 1]
+            : displayTracks.map((_, idx) => idx);
+
+      let nextInputIdx = 2;
+      for (let i = 0; i < displayTracks.length; i++) {
+        const slot = allSlots[slotIndices[i]];
+        const cPath = path.join(runDir, `vcard_${i}.png`);
+        const cBuf = await createVerticalPlayerCardPng(displayTracks[i], {
+          width: cardW,
+          angleDeg: slot.angle,
+          index: i,
+        });
+        fs.writeFileSync(cPath, cBuf);
+
+        const meta = await sharp(cBuf).metadata();
+        const maxX = Math.max(0, w - (meta.width || cardW));
+        const maxY = Math.max(0, h - (meta.height || Math.round(cardW * 1.44)));
+        const px = Math.min(maxX, Math.max(0, Math.round(w * slot.xPct)));
+        const py = Math.min(maxY, Math.max(0, Math.round(h * slot.yPct)));
+
+        inputs.push("-loop", "1", "-framerate", String(fps), "-i", cPath);
+        const inIdx = nextInputIdx++;
+        const nextLabel = `v_vc${i}`;
+        filters.push(
+          `[${lastVideo}][${inIdx}:v]overlay=x=${px}:y='${py}+7*sin(t*1.35+${slot.phase.toFixed(2)})':shortest=1[${nextLabel}]`
+        );
+        lastVideo = nextLabel;
+      }
+
+      // Layer 3 (PALING DEPAN): Subject Cutout sehingga subjek/orang/hewan menonjol di depan kartu musik!
+      if (foregroundCutoutBuffer?.length) {
+        const fgPath = path.join(runDir, "fg.png");
+        const fgAligned = await sharp(foregroundCutoutBuffer)
+          .resize(w, h, { fit: "fill" })
+          .png()
+          .toBuffer();
+        fs.writeFileSync(fgPath, fgAligned);
+        inputs.push("-loop", "1", "-framerate", String(fps), "-i", fgPath);
+        const fgIdx = nextInputIdx++;
+        filters.push(`[${lastVideo}][${fgIdx}:v]overlay=x=0:y=0:shortest=1[v_fg]`);
+        lastVideo = "v_fg";
+      }
+
+      const fadeOutVideoStart = Math.max(0.5, duration - 0.8).toFixed(2);
+      const fadeOutAudioStart = Math.max(0.5, duration - 1.2).toFixed(2);
+      filters.push(
+        `[${lastVideo}]format=yuv420p,fade=t=in:st=0:d=0.4,fade=t=out:st=${fadeOutVideoStart}:d=0.8[vout]`
+      );
+      filters.push(
+        `[1:a]atrim=0:${duration},asetpts=PTS-STARTPTS,` +
+        `afade=t=in:st=0:d=0.5,afade=t=out:st=${fadeOutAudioStart}:d=1.2[aout]`
+      );
+
+      const ffmpegArgs = [
+        ...inputs,
+        "-filter_complex", filters.join(";"),
+        "-map", "[vout]",
+        "-map", "[aout]",
+        "-t", String(duration),
+        "-c:v", "libx264",
+        "-preset", "veryfast",
+        "-crf", "22",
+        "-pix_fmt", "yuv420p",
+        "-r", String(fps),
+        "-c:a", "aac",
+        "-b:a", "128k",
+        "-ar", "44100",
+        "-movflags", "+faststart",
+        outPath,
+      ];
+
+      await runFfmpeg(ffmpegArgs);
+      const outBuffer = fs.readFileSync(outPath);
+      if (!outBuffer.length) throw new Error("Hasil render video kosong.");
+      if (outBuffer.length > MAX_VIDEO_SIZE) throw new Error("Ukuran video melebihi batas 64 MB.");
+      return outBuffer;
+    }
+
+    // =========================================================================
+    // MODEL = ORBIT / VINYL
+    // =========================================================================
     const isMultiOrbit = model === "orbit" && tracks.length >= 2;
     const cardWidth = isMultiOrbit
       ? Math.min(350, Math.round(w * 0.50))
@@ -432,16 +680,7 @@ async function renderLocalMusicVideo({
       cardPaths.push(cPath);
     }
 
-    const inputs = [
-      "-y",
-      "-loop", "1", "-framerate", "30", "-i", bgPath,
-      "-ss", String(startSec), "-i", audioPath,
-    ];
-
-    const filters = [];
     // Background slow zoom-in (cinematic motion)
-    const fps = 30;
-    const totalFrames = duration * fps;
     const zoomW = Math.round(w * 1.06);
     const zoomH = Math.round(h * 1.06);
     filters.push(
@@ -464,7 +703,7 @@ async function renderLocalMusicVideo({
       const vinylSize = Math.min(340, Math.round(Math.min(w, h) * 0.46));
       const vinylPath = path.join(runDir, "vinyl.png");
       fs.writeFileSync(vinylPath, await createVinylDiscPng(tracks[0]?.thumbBuffer, vinylSize));
-      inputs.push("-loop", "1", "-framerate", "30", "-i", vinylPath);
+      inputs.push("-loop", "1", "-framerate", String(fps), "-i", vinylPath);
       const vinylIdx = 2;
 
       const vx = Math.round((w - vinylSize) / 2);
@@ -476,7 +715,7 @@ async function renderLocalMusicVideo({
       lastVideo = "v_after_disc";
 
       // Main track card below vinyl
-      inputs.push("-loop", "1", "-framerate", "30", "-i", cardPaths[0]);
+      inputs.push("-loop", "1", "-framerate", String(fps), "-i", cardPaths[0]);
       const cardIdx = 3;
       const cx = Math.round((w - cardWidth) / 2);
       const cy = Math.min(waveY - cardHeight - 24, vy + vinylSize + 44);
@@ -484,23 +723,6 @@ async function renderLocalMusicVideo({
         `[${lastVideo}][${cardIdx}:v]overlay=x=${cx}:y='${cy}+6*sin(t*1.6)':shortest=1[v_cards]`
       );
       lastVideo = "v_cards";
-    } else if (model === "card" || model === "stack") {
-      const gap = 14;
-      const totalStackH = cardPaths.length * cardHeight + (cardPaths.length - 1) * gap;
-      const startY = Math.max(40, waveY - totalStackH - 26);
-      const baseX = Math.round((w - cardWidth) / 2);
-
-      for (let i = 0; i < cardPaths.length; i++) {
-        inputs.push("-loop", "1", "-framerate", "30", "-i", cardPaths[i]);
-        const inIdx = 2 + i;
-        const yPos = startY + i * (cardHeight + gap);
-        const phase = (i * 0.8).toFixed(2);
-        const nextLabel = `v_c${i}`;
-        filters.push(
-          `[${lastVideo}][${inIdx}:v]overlay=x=${baseX}:y='${yPos}+5*sin(t*1.5+${phase})':shortest=1[${nextLabel}]`
-        );
-        lastVideo = nextLabel;
-      }
     } else {
       // model === "orbit" (default): kartu-kartu lagu mengorbit halus secara elips
       const cx = Math.round((w - cardWidth) / 2);
@@ -510,7 +732,7 @@ async function renderLocalMusicVideo({
       const speed = 0.55;
 
       for (let i = 0; i < cardPaths.length; i++) {
-        inputs.push("-loop", "1", "-framerate", "30", "-i", cardPaths[i]);
+        inputs.push("-loop", "1", "-framerate", String(fps), "-i", cardPaths[i]);
         const inIdx = 2 + i;
         const phase = ((2 * Math.PI * i) / Math.max(1, cardPaths.length)).toFixed(3);
         const nextLabel = `v_o${i}`;
@@ -643,17 +865,45 @@ const musicvid = {
         `_Mengambil metadata, audio, & merender video lokal..._`
       );
 
+      // Untuk model=card dengan foto kustom, jalankan cutout subjek paralel bersama pencarian lagu
+      const dims = RATIO_DIMS[ratio] || RATIO_DIMS[DEFAULT_RATIO];
+      const cutoutPromise =
+        (model === "card" || model === "stack") && photoBuffer
+          ? (async () => {
+              try {
+                const cropped = await sharp(photoBuffer)
+                  .rotate()
+                  .resize(dims.w, dims.h, { fit: "cover", position: "attention" })
+                  .png()
+                  .toBuffer();
+                const bgRemoved = await Promise.race([
+                  removeBackground(cropped, "image/png"),
+                  new Promise((_, reject) =>
+                    setTimeout(() => reject(new Error("Cutout timeout (22s)")), 22000)
+                  ),
+                ]);
+                return bgRemoved?.buffer || null;
+              } catch (bgErr) {
+                console.warn("[MUSICVID_CUTOUT_FALLBACK]", bgErr.message);
+                return null;
+              }
+            })()
+          : Promise.resolve(null);
+
       // Cari metadata + unduh thumbnail secara paralel
-      const tracks = await Promise.all(
-        songQueries.map(async (q) => {
-          const meta = await searchTrackMetadata(q);
-          let thumbBuffer = null;
-          if (meta.thumbnail) {
-            thumbBuffer = await fetchBufferSafe(meta.thumbnail, 12000).catch(() => null);
-          }
-          return { ...meta, thumbBuffer };
-        })
-      );
+      const [tracks, foregroundCutoutBuffer] = await Promise.all([
+        Promise.all(
+          songQueries.map(async (q) => {
+            const meta = await searchTrackMetadata(q);
+            let thumbBuffer = null;
+            if (meta.thumbnail) {
+              thumbBuffer = await fetchBufferSafe(meta.thumbnail, 12000).catch(() => null);
+            }
+            return { ...meta, thumbBuffer };
+          })
+        ),
+        cutoutPromise,
+      ]);
 
       // Jika user tidak melampirkan/reply foto, gunakan cover album lagu pertama sebagai backdrop blur
       if (!photoBuffer) {
@@ -684,6 +934,7 @@ const musicvid = {
       const videoBuffer = await renderLocalMusicVideo({
         photoBuffer,
         autoBlurBackdrop,
+        foregroundCutoutBuffer,
         tracks,
         audioBuffer,
         model,
