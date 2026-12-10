@@ -18,6 +18,7 @@ import fetch from "node-fetch";
 import { execFile } from "node:child_process";
 import config from "./config.js";
 import DATA_PATHS from "./paths.js";
+import { recordViewOnceSnapshot } from "./lib/viewOnce.js";
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -75,6 +76,9 @@ export function toBuffer(val) {
 
 export function saveViewOnceMessage(msg) {
   if (!msg?.key?.id || !msg?.message) return;
+  try {
+    recordViewOnceSnapshot(msg.key.id, msg.key, msg.message, msg.messageTimestamp);
+  } catch {}
   let target = msg.message;
   let isViewOnce = false;
 

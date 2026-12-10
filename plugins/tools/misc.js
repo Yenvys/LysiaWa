@@ -1,11 +1,18 @@
-import { downloadContentFromMessage, downloadMediaMessage } from "baileys";
 import { res } from "../../src/response.js";
 import {
   getViewOnceFromStoreById,
   getRawMessageFromStoreById,
   getMessageFromStoreById,
-  toBuffer,
 } from "../../src/helper.js";
+import {
+  MEDIA_TYPE_MAP,
+  buildDecodedMediaPayload,
+  collectViewOnceCandidates,
+  decryptViewOnceMedia,
+  findDeepContextInfo,
+  recordViewOnceSnapshot,
+  toMediaBuffer,
+} from "../../src/lib/viewOnce.js";
 
 const DEFAULT_PP = "https://cdn.pixabay.com/photo/2015/10/05/22/37/blank-profile-picture-973460_960_720.png";
 
@@ -43,43 +50,19 @@ const getpp = {
   },
 };
 
-function extractMediaFromObject(obj) {
-  if (!obj || typeof obj !== "object") return null;
-
-  if (obj.deviceSentMessage?.message) return extractMediaFromObject(obj.deviceSentMessage.message);
-  if (obj.viewOnceMessage?.message) return extractMediaFromObject(obj.viewOnceMessage.message);
-  if (obj.viewOnceMessageV2?.message) return extractMediaFromObject(obj.viewOnceMessageV2.message);
-  if (obj.viewOnceMessageV2Extension?.message) return extractMediaFromObject(obj.viewOnceMessageV2Extension.message);
-  if (obj.ephemeralMessage?.message) return extractMediaFromObject(obj.ephemeralMessage.message);
-  if (obj.documentWithCaptionMessage?.message) return extractMediaFromObject(obj.documentWithCaptionMessage.message);
-
-  if (obj.imageMessage) return { type: "image", node: obj.imageMessage, fullType: "imageMessage" };
-  if (obj.videoMessage) return { type: "video", node: obj.videoMessage, fullType: "videoMessage" };
-  if (obj.audioMessage) return { type: "audio", node: obj.audioMessage, fullType: "audioMessage" };
-  if (obj.documentMessage) return { type: "document", node: obj.documentMessage, fullType: "documentMessage" };
-
-  if (obj.mimetype?.startsWith("image/") || (obj.height && obj.width)) {
-    return { type: "image", node: obj, fullType: "imageMessage" };
-  }
-  if (obj.mimetype?.startsWith("video/") || typeof obj.seconds === "number") {
-    return { type: "video", node: obj, fullType: "videoMessage" };
-  }
-  if (obj.mimetype?.startsWith("audio/") || /ogg|opus|mp3|m4a/i.test(obj.mimetype)) {
-    return { type: "audio", node: obj, fullType: "audioMessage" };
-  }
-  if (obj.mimetype && (obj.url || obj.directPath || obj.mediaKey)) {
-    return { type: "document", node: obj, fullType: "documentMessage" };
-  }
-
-  return null;
-}
-
 const rvo = {
   cmd: ["rvo", "readviewonce", "antiviewonce", "vv"],
   category: "tools",
-  desc: "Membongkar isi pesan media sekali lihat (View Once)",
+  desc: "Membongkar isi pesan media sekali lihat (View Once) dengan multi-store & retry dekripsi",
   exec: async (m, { sock, command }) => {
-    if (!m.quoted) {
+    const ctx =
+      m?.msg?.contextInfo ||
+      m?.contextInfo ||
+      findDeepContextInfo(m?.message) ||
+      findDeepContextInfo(m?.quoted?.fakeObj?.message) ||
+      null;
+
+    if (!m.quoted && !ctx?.quotedMessage) {
       return m.reply(
         res.format(
           m.prefix,
@@ -91,125 +74,120 @@ const rvo = {
       );
     }
 
-    const stanzaId = m.quoted.id || m.quoted.key?.id;
+    const stanzaId =
+      m?.quoted?.id ||
+      m?.quoted?.key?.id ||
+      m?.quoted?.fakeObj?.key?.id ||
+      ctx?.stanzaId ||
+      "";
 
-    const candidates = [
-      getViewOnceFromStoreById(stanzaId)?.message,
-      getViewOnceFromStoreById(stanzaId)?.rawMessage,
-      getRawMessageFromStoreById(stanzaId)?.message,
-      getRawMessageFromStoreById(stanzaId),
-      getMessageFromStoreById(stanzaId),
-      m.quoted.message,
-      m.quoted.msg,
-      m.quoted.fakeObj?.message,
+    const voStore = getViewOnceFromStoreById(stanzaId);
+    const rawStore = getRawMessageFromStoreById(stanzaId);
+    const msgStore = getMessageFromStoreById(stanzaId);
+    const fallbackKey = m?.quoted?.key || m?.quoted?.fakeObj?.key || (stanzaId ? { remoteJid: m.from, id: stanzaId } : null);
+
+    const previewMessages = [
+      m?.quoted?.fakeObj?.message,
+      ctx?.quotedMessage,
+      m?.quoted?.message,
+      m?.quoted?.msg,
     ].filter(Boolean);
 
-    const isAllZeros = (buf) => {
-      if (!buf) return false;
-      const b = toBuffer(buf);
-      return b && b.length === 32 && b.every((byte) => byte === 0);
-    };
+    const parsedCandidates = collectViewOnceCandidates({
+      stanzaId,
+      previewMessages,
+      extraSources: [
+        voStore?.rawMessage ? { label: "ViewOnceRaw", message: voStore.rawMessage, key: voStore.key } : null,
+        voStore?.message ? { label: "ViewOnceStore", message: voStore.message, key: voStore.key } : null,
+        rawStore?.message ? { label: "RawStore", message: rawStore.message, key: rawStore.key } : null,
+        msgStore ? { label: "MsgStore", message: msgStore, key: fallbackKey } : null,
+        m?.quoted?.fakeObj?.message ? { label: "QuotedFakeObj", message: m.quoted.fakeObj.message, key: fallbackKey } : null,
+        ctx?.quotedMessage ? { label: "ContextQuoted", message: ctx.quotedMessage, key: fallbackKey } : null,
+        m?.quoted?.message ? { label: "QuotedMessage", message: m.quoted.message, key: fallbackKey } : null,
+        m?.quoted?.msg ? { label: "QuotedMsg", message: m.quoted.msg, key: fallbackKey } : null,
+      ].filter(Boolean),
+    });
 
-    let mediaData = null;
-    for (const cand of candidates) {
-      const extracted = extractMediaFromObject(cand);
-      if (!extracted || !extracted.node) continue;
-
-      const node = extracted.node;
-      const hasKey = Boolean(node.mediaKey);
-      const hasUrl = Boolean(node.url || node.directPath);
-      const isStub = isAllZeros(node.fileSha256);
-
-      if (hasKey && hasUrl && !isStub) {
-        mediaData = extracted;
-        break;
-      }
-      if (hasKey && !isStub && !mediaData) {
-        mediaData = extracted;
-      } else if (!mediaData) {
-        mediaData = extracted;
-      }
-    }
-
-    if (!mediaData || !mediaData.node) {
+    const validItems = parsedCandidates.filter((x) => x.parsed.type);
+    if (!validItems.length) {
       return m.reply(
         res.warn("Pesan yang di-reply bukan merupakan media sekali lihat (View Once) atau format media tidak dikenali.")
       );
     }
 
-    const { type, node, fullType } = mediaData;
-
-    if (node.mediaKey) node.mediaKey = toBuffer(node.mediaKey);
-    if (node.fileEncSha256) node.fileEncSha256 = toBuffer(node.fileEncSha256);
-    if (node.fileSha256) node.fileSha256 = toBuffer(node.fileSha256);
-
-    if (!node.mediaKey || (!node.url && !node.directPath)) {
-      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
-      return m.reply(
-        res.warn(
-          "Gagal membongkar pesan View Once!\n\n" +
-          "> *Penyebab:* Kunci dekripsi (`mediaKey`) tidak tersedia dari server WhatsApp.\n" +
-          "> *Catatan:* Pembaruan server WhatsApp Multi-Device membatasi pengiriman kunci View Once ke perangkat tertaut / bot."
-        )
-      );
-    }
+    const keyedMediaItems = validItems.filter((x) => (x.parsed.type in MEDIA_TYPE_MAP) && x.parsed.hasKeys);
+    const nonMediaItems = validItems.filter((x) => !(x.parsed.type in MEDIA_TYPE_MAP));
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } }).catch(() => {});
 
-    try {
-      let buffer = null;
-
+    let lastError = null;
+    for (const item of keyedMediaItems) {
+      const { type, body } = item.parsed;
       try {
-        const stream = await downloadContentFromMessage(node, type);
-        const chunks = [];
-        for await (const chunk of stream) chunks.push(chunk);
-        buffer = Buffer.concat(chunks);
-      } catch {
-        const dummyMsg = {
-          key: m.quoted.key || { remoteJid: m.from, id: stanzaId },
-          message: { [fullType]: node },
-        };
-        buffer = await downloadMediaMessage(
-          dummyMsg,
-          "buffer",
-          {},
-          { reuploadRequest: sock?.updateMediaMessage, logger: sock?.logger }
-        );
+        const buffer = await decryptViewOnceMedia(body, type, item.key || fallbackKey, sock);
+        const captionText = body?.caption ? `*View Once Opened*\n\n${body.caption}` : "*View Once Opened*";
+        const payload = buildDecodedMediaPayload(type, body, buffer, captionText);
+
+        await sock.sendMessage(m.from, payload, { quoted: m });
+        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } }).catch(() => {});
+        return;
+      } catch (err) {
+        lastError = err;
       }
-
-      if (!buffer || buffer.length === 0) throw new Error("Hasil download media kosong.");
-
-      const captionText = node.caption ? `*View Once Opened*\n\n${node.caption}` : "*View Once Opened*";
-
-      if (type === "image") {
-        await sock.sendMessage(m.from, { image: buffer, caption: captionText }, { quoted: m });
-      } else if (type === "video") {
-        await sock.sendMessage(m.from, { video: buffer, caption: captionText }, { quoted: m });
-      } else if (type === "audio") {
-        await sock.sendMessage(
-          m.from,
-          { audio: buffer, mimetype: node.mimetype || "audio/ogg; codecs=opus", ptt: Boolean(node.ptt) },
-          { quoted: m }
-        );
-      } else if (type === "document") {
-        await sock.sendMessage(
-          m.from,
-          {
-            document: buffer,
-            mimetype: node.mimetype || "application/octet-stream",
-            fileName: node.fileName || `rvo_${Date.now()}`,
-            caption: captionText,
-          },
-          { quoted: m }
-        );
-      }
-
-      await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } }).catch(() => {});
-    } catch (e) {
-      console.error("[RVO_ERR]", e);
-      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
-      return m.reply(res.error(`Gagal membongkar View Once: ${e.message || String(e)}`));
     }
+
+    // Jika View-Once berupa teks
+    if (!keyedMediaItems.length && nonMediaItems.length) {
+      for (const item of nonMediaItems) {
+        const { type, body } = item.parsed;
+        const textVal = type === "conversation" ? body : body?.text || body?.caption || "";
+        if (textVal) {
+          await sock.sendMessage(m.from, { text: `*View Once Opened*\n\n${textVal}` }, { quoted: m });
+          await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } }).catch(() => {});
+          return;
+        }
+      }
+    }
+
+    // Fallback thumbnail jika media penuh gagal / mediaKey dibatasi server WA
+    const thumbBuf = toMediaBuffer(validItems.find((x) => x.parsed.body?.jpegThumbnail)?.parsed.body?.jpegThumbnail);
+    const reasonText = lastError?.message
+      ? lastError.message
+      : "Kunci dekripsi (`mediaKey`) tidak tersedia dari server WhatsApp (batasan companion Multi-Device atau media kedaluwarsa).";
+
+    if (thumbBuf?.length) {
+      await sock.sendMessage(
+        m.from,
+        {
+          image: thumbBuf,
+          caption: `*View Once (Thumbnail Fallback)*\n> _Media penuh tidak dapat didekripsi: ${reasonText}_`,
+        },
+        { quoted: m }
+      );
+      await sock.sendMessage(m.from, { react: { text: "⚠️", key: m.key } }).catch(() => {});
+      return;
+    }
+
+    await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
+    return m.reply(
+      res.warn(
+        `Gagal membongkar pesan View Once!\n\n` +
+        `> *Penyebab:* ${reasonText}\n` +
+        `> *Tips:* Kirim ulang pesan View Once baru saat bot aktif agar snapshot tersimpan penuh.`
+      )
+    );
+  },
+
+  before: async (m) => {
+    try {
+      if (!m) return false;
+      const id = m.key?.id || m.id;
+      const raw = m.message || m.fakeObj?.message;
+      if (id && raw) {
+        recordViewOnceSnapshot(id, m.key, raw, m.messageTimestamp);
+      }
+    } catch {}
+    return false;
   },
 };
 

@@ -1,16 +1,18 @@
-import { downloadContentFromMessage, downloadMediaMessage } from "baileys";
 import { config } from "../../src/config.js";
 import { getChatFeature, getGroupSettings, getSpyRvoChats, updateChatFeature } from "../../src/database.js";
+import { getRawMessageFromStoreById, getViewOnceFromStoreById } from "../../src/helper.js";
 import {
-  getRawMessageFromStoreById,
-  getViewOnceFromStoreById,
-  toBuffer,
-} from "../../src/helper.js";
+  MEDIA_TYPE_MAP,
+  buildDecodedMediaPayload,
+  collectViewOnceCandidates,
+  decryptViewOnceMedia,
+  toMediaBuffer,
+  unwrapViewOncePayload,
+} from "../../src/lib/viewOnce.js";
 import { res } from "../../src/response.js";
 import { normJid } from "../../src/utils.js";
 
 const GLOBAL_SCOPE = "__GLOBAL__";
-const VIEW_ONCE_WRAPPERS = ["viewOnceMessage", "viewOnceMessageV2", "viewOnceMessageV2Extension"];
 
 function resolveOwnerJids() {
   const envOwners = process.env.OWNER_NUMBERS
@@ -21,100 +23,6 @@ function resolveOwnerJids() {
     : [];
   const nums = [...new Set([...envOwners, ...cfgOwners])];
   return nums.map((n) => `${n}@s.whatsapp.net`);
-}
-
-function hasViewOnceFlag(obj, depth = 0) {
-  if (!obj || typeof obj !== "object" || depth > 6) return false;
-  for (const key of VIEW_ONCE_WRAPPERS) {
-    if (obj[key]?.message) return true;
-  }
-  if (obj.viewOnce === true) return true;
-  if (obj.deviceSentMessage?.message) return hasViewOnceFlag(obj.deviceSentMessage.message, depth + 1);
-  if (obj.ephemeralMessage?.message) return hasViewOnceFlag(obj.ephemeralMessage.message, depth + 1);
-  for (const k of ["imageMessage", "videoMessage", "audioMessage", "documentMessage"]) {
-    if (obj[k]?.viewOnce === true) return true;
-  }
-  return false;
-}
-
-function extractMediaFromObject(obj, depth = 0) {
-  if (!obj || typeof obj !== "object" || depth > 8) return null;
-
-  if (obj.deviceSentMessage?.message) return extractMediaFromObject(obj.deviceSentMessage.message, depth + 1);
-  for (const key of VIEW_ONCE_WRAPPERS) {
-    if (obj[key]?.message) return extractMediaFromObject(obj[key].message, depth + 1);
-  }
-  if (obj.ephemeralMessage?.message) return extractMediaFromObject(obj.ephemeralMessage.message, depth + 1);
-  if (obj.documentWithCaptionMessage?.message) {
-    return extractMediaFromObject(obj.documentWithCaptionMessage.message, depth + 1);
-  }
-
-  if (obj.imageMessage) return { type: "image", node: obj.imageMessage, fullType: "imageMessage" };
-  if (obj.videoMessage) return { type: "video", node: obj.videoMessage, fullType: "videoMessage" };
-  if (obj.audioMessage) return { type: "audio", node: obj.audioMessage, fullType: "audioMessage" };
-  if (obj.documentMessage) return { type: "document", node: obj.documentMessage, fullType: "documentMessage" };
-
-  return null;
-}
-
-function isAllZeros(buf) {
-  if (!buf) return false;
-  const b = toBuffer(buf);
-  return Boolean(b && b.length === 32 && b.every((byte) => byte === 0));
-}
-
-async function downloadViewOnceMedia(m, sock) {
-  const candidates = [
-    getViewOnceFromStoreById(m.id)?.message,
-    getViewOnceFromStoreById(m.id)?.rawMessage,
-    getRawMessageFromStoreById(m.id)?.message,
-    getRawMessageFromStoreById(m.id),
-    m.message,
-  ].filter(Boolean);
-
-  let mediaData = null;
-  for (const cand of candidates) {
-    const extracted = extractMediaFromObject(cand);
-    if (!extracted?.node) continue;
-    const node = extracted.node;
-    const hasKey = Boolean(node.mediaKey);
-    const hasUrl = Boolean(node.url || node.directPath);
-    const isStub = isAllZeros(node.fileSha256);
-
-    if (hasKey && hasUrl && !isStub) {
-      mediaData = extracted;
-      break;
-    }
-    if (hasKey && !isStub && !mediaData) mediaData = extracted;
-  }
-
-  if (!mediaData?.node) return null;
-  const { type, fullType } = mediaData;
-  const node = { ...mediaData.node };
-  if (node.mediaKey) node.mediaKey = toBuffer(node.mediaKey);
-  if (node.fileEncSha256) node.fileEncSha256 = toBuffer(node.fileEncSha256);
-  if (node.fileSha256) node.fileSha256 = toBuffer(node.fileSha256);
-
-  if (!node.mediaKey || (!node.url && !node.directPath)) return null;
-
-  let buffer = null;
-  try {
-    const stream = await downloadContentFromMessage(node, type);
-    const chunks = [];
-    for await (const chunk of stream) chunks.push(chunk);
-    buffer = Buffer.concat(chunks);
-  } catch {
-    const dummyMsg = { key: m.key, message: { [fullType]: node } };
-    buffer = await downloadMediaMessage(
-      dummyMsg,
-      "buffer",
-      {},
-      { reuploadRequest: sock?.updateMediaMessage, logger: sock?.logger }
-    );
-  }
-
-  if (!buffer?.length) return null;
-  return { type, node, buffer };
 }
 
 const spyrvo = {
@@ -204,60 +112,86 @@ const spyrvo = {
       const isEnabled = getChatFeature(m.from).spyrvo || getChatFeature(GLOBAL_SCOPE).spyrvo;
       if (!isEnabled) return false;
 
-      const rawFromStore = getViewOnceFromStoreById(m.id)?.rawMessage || getRawMessageFromStoreById(m.id)?.message;
-      const isVo = Boolean(m.isViewOnce || hasViewOnceFlag(m.message) || hasViewOnceFlag(rawFromStore));
+      const voStore = getViewOnceFromStoreById(m.id);
+      const rawStore = getRawMessageFromStoreById(m.id);
+      const candidates = collectViewOnceCandidates({
+        stanzaId: m.id,
+        previewMessages: [m.message, voStore?.rawMessage, rawStore?.message].filter(Boolean),
+        extraSources: [
+          voStore?.rawMessage ? { label: "ViewOnceRaw", message: voStore.rawMessage, key: voStore.key } : null,
+          voStore?.message ? { label: "ViewOnceStore", message: voStore.message, key: voStore.key } : null,
+          rawStore?.message ? { label: "RawStore", message: rawStore.message, key: rawStore.key } : null,
+          m.message ? { label: "Incoming", message: m.message, key: m.key } : null,
+        ].filter(Boolean),
+      });
+
+      const isVo = Boolean(
+        m.isViewOnce ||
+        candidates.some((c) => c.parsed.isViewOnce) ||
+        unwrapViewOncePayload(m.message).isViewOnce
+      );
       if (!isVo) return false;
 
       const ownerJids = resolveOwnerJids();
       if (!ownerJids.length) return false;
 
-      // Hindari loop / kirim ulang jika pesan berasal dari PC owner sendiri
+      // Hindari loop jika pesan berasal dari PC owner sendiri
       if (!m.isGroup && ownerJids.some((oj) => normJid(oj) === normJid(m.from))) return false;
 
-      const captured = await downloadViewOnceMedia(m, sock);
-      if (!captured) return false;
-
-      const { type, node, buffer } = captured;
       const senderNum = normJid(m.sender) || "unknown";
       const senderName = m.pushName && m.pushName !== "Unknown" ? m.pushName : senderNum;
       const originLabel = m.isGroup
         ? m.groupName || getGroupSettings(m.from)?.name || m.from
         : `Chat Pribadi (${senderName})`;
 
-      const infoLines = [
-        `*👁️ SPY VIEW ONCE*`,
-        `> *Asal:* ${originLabel}`,
-        `> *Pengirim:* ${senderName} (@${senderNum})`,
-        `> *Tipe:* ${type.toUpperCase()}`,
-      ];
-      if (node.caption) infoLines.push(`> *Caption:* ${node.caption}`);
-      const captionText = infoLines.join("\n");
-      const mentions = m.sender ? [m.sender] : [];
-
-      for (const ownerJid of ownerJids) {
+      const keyedMedia = candidates.filter((c) => (c.parsed.type in MEDIA_TYPE_MAP) && c.parsed.hasKeys);
+      let decoded = null;
+      for (const item of keyedMedia) {
         try {
-          if (type === "image") {
-            await sock.sendMessage(ownerJid, { image: buffer, caption: captionText, mentions });
-          } else if (type === "video") {
-            await sock.sendMessage(ownerJid, { video: buffer, caption: captionText, mentions });
-          } else if (type === "audio") {
-            await sock.sendMessage(ownerJid, { text: captionText, mentions });
-            await sock.sendMessage(ownerJid, {
-              audio: buffer,
-              mimetype: node.mimetype || "audio/ogg; codecs=opus",
-              ptt: Boolean(node.ptt),
-            });
-          } else if (type === "document") {
-            await sock.sendMessage(ownerJid, {
-              document: buffer,
-              mimetype: node.mimetype || "application/octet-stream",
-              fileName: node.fileName || `spyrvo_${Date.now()}`,
-              caption: captionText,
-              mentions,
-            });
+          const buffer = await decryptViewOnceMedia(item.parsed.body, item.parsed.type, item.key || m.key, sock);
+          decoded = { type: item.parsed.type, body: item.parsed.body, buffer };
+          break;
+        } catch {}
+      }
+
+      const mentions = m.sender ? [m.sender] : [];
+      if (decoded) {
+        const { type, body, buffer } = decoded;
+        const infoLines = [
+          `*👁️ SPY VIEW ONCE*`,
+          `> *Asal:* ${originLabel}`,
+          `> *Pengirim:* ${senderName} (@${senderNum})`,
+          `> *Tipe:* ${MEDIA_TYPE_MAP[type].toUpperCase()}${type === "ptvMessage" ? " (PTV)" : ""}`,
+        ];
+        if (body?.caption) infoLines.push(`> *Caption:* ${body.caption}`);
+        const captionText = infoLines.join("\n");
+        const payload = buildDecodedMediaPayload(type, body, buffer, captionText);
+
+        for (const ownerJid of ownerJids) {
+          try {
+            if (type === "audioMessage" || type === "ptvMessage" || type === "stickerMessage") {
+              await sock.sendMessage(ownerJid, { text: captionText, mentions });
+              await sock.sendMessage(ownerJid, payload);
+            } else {
+              await sock.sendMessage(ownerJid, { ...payload, mentions });
+            }
+          } catch (sendErr) {
+            console.error(`[SPYRVO_SEND_ERR] ${ownerJid}:`, sendErr.message);
           }
-        } catch (sendErr) {
-          console.error(`[SPYRVO_SEND_ERR] ${ownerJid}:`, sendErr.message);
+        }
+        return false;
+      }
+
+      // Fallback thumbnail ke PC Owner jika mediaKey dibatasi server WA
+      const thumbBuf = toMediaBuffer(candidates.find((c) => c.parsed.body?.jpegThumbnail)?.parsed.body?.jpegThumbnail);
+      if (thumbBuf?.length) {
+        const captionText =
+          `*👁️ SPY VIEW ONCE (Thumbnail)*\n` +
+          `> *Asal:* ${originLabel}\n` +
+          `> *Pengirim:* ${senderName} (@${senderNum})\n` +
+          `> _Media penuh tidak memiliki mediaKey dari server WA._`;
+        for (const ownerJid of ownerJids) {
+          await sock.sendMessage(ownerJid, { image: thumbBuf, caption: captionText, mentions }).catch(() => {});
         }
       }
     } catch (err) {
