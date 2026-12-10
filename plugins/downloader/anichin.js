@@ -125,7 +125,7 @@ async function sendSeriesDetail(sock, m, seriesUrl) {
 
 async function sendEpisodeDocument(sock, m, episodeUrl, quality = "720") {
   await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-  const waitMsg = await m.reply(`_Mengambil episode Anichin (${quality}p) dan menyiapkan dokumen MP4..._`);
+  const waitMsg = await m.reply(`_Mengambil episode (${quality}p) dan menyiapkan dokumen MP4..._`);
 
   try {
     const ep = await getAnichinEpisode(episodeUrl);
@@ -172,7 +172,7 @@ async function sendEpisodeDocument(sock, m, episodeUrl, quality = "720") {
       );
 
       const doneSummary =
-        `✅ *ANICHIN EPISODE SELESAI DIUNDUH*\n\n` +
+        `✅ *EPISODE SELESAI DIUNDUH*\n\n` +
         `> *Episode:* ${ep.title}\n` +
         `> *Kualitas:* ${quality}p\n` +
         `> *Ukuran:* ${dl.sizeMb.toFixed(1)} MB\n` +
