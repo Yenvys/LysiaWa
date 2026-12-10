@@ -197,13 +197,29 @@ async function resolveAudioBuffer(videoUrl) {
   throw new Error("Gagal mengambil audio lagu secara lokal.");
 }
 
-async function createBackdropImage(photoBuffer, w, h, model) {
-  const blurSigma = model === "vinyl" ? 4 : 0;
-  let pipeline = sharp(photoBuffer)
-    .rotate()
-    .resize(w, h, { fit: "cover", position: "attention" });
-
-  if (blurSigma > 0) pipeline = pipeline.blur(blurSigma);
+async function createBackdropImage(photoBuffer, w, h, model, { autoBlur = false } = {}) {
+  const blurSigma = autoBlur ? 18 : model === "vinyl" ? 4 : 0;
+  let pipeline;
+  if (photoBuffer?.length) {
+    pipeline = sharp(photoBuffer)
+      .rotate()
+      .resize(w, h, { fit: "cover", position: "attention" });
+    if (blurSigma > 0) pipeline = pipeline.blur(blurSigma);
+  } else {
+    const gradSvg = Buffer.from(
+      `<svg width="${w}" height="${h}" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#141e30"/>
+            <stop offset="50%" stop-color="#1b263b"/>
+            <stop offset="100%" stop-color="#0d1321"/>
+          </linearGradient>
+        </defs>
+        <rect width="${w}" height="${h}" fill="url(#bg)"/>
+      </svg>`
+    );
+    pipeline = sharp(gradSvg);
+  }
 
   const vignetteSvg = Buffer.from(
     `<svg width="${w}" height="${h}" xmlns="http://www.w3.org/2000/svg">
@@ -382,6 +398,7 @@ function runFfmpeg(args, timeoutMs = 180000) {
 
 async function renderLocalMusicVideo({
   photoBuffer,
+  autoBlurBackdrop = false,
   tracks,
   audioBuffer,
   model = DEFAULT_MODEL,
@@ -398,7 +415,7 @@ async function renderLocalMusicVideo({
     const audioPath = path.join(runDir, "audio.mp3");
     const outPath = path.join(runDir, "out.mp4");
 
-    const bgBuf = await createBackdropImage(photoBuffer, w, h, model);
+    const bgBuf = await createBackdropImage(photoBuffer, w, h, model, { autoBlur: autoBlurBackdrop });
     fs.writeFileSync(bgPath, bgBuf);
     fs.writeFileSync(audioPath, audioBuffer);
 
@@ -555,18 +572,18 @@ const musicvid = {
     const { params, songs } = parseMusicVidInput(args);
 
     const imageSource = !params.media ? getImageSource(m) : null;
-    if ((!imageSource && !params.media) || (!songs.length && !params.audio && !params.audio_song)) {
+    if (!songs.length && !params.audio && !params.audio_song) {
       return m.reply(
         res.format(
           pfx,
           `${command} <lagu1 | lagu2> [opsi=nilai]`,
           [
             "Bahtera Cinta | Mangu",
+            "boys dont cry model=vinyl",
             "About You | Multo model=orbit ratio=9:16 duration=12",
-            "Nina model=vinyl start=45",
             "Sialan | Komang | Evaluasi model=card",
           ],
-          "Kirim atau reply gambar, lalu tuliskan 1–5 judul lagu dipisahkan `|`.\n" +
+          "Bisa langsung ketik judul lagu (background otomatis dari cover album) ATAU kirim/reply foto untuk background kustom. Maks 5 lagu dipisahkan `|`.\n" +
           "• `model=` `orbit` (default), `vinyl`, atau `card`\n" +
           "• `ratio=` `9:16` (default), `4:5`, `1:1`, atau `16:9`\n" +
           "• `duration=` 5–30 detik (default 12)\n" +
@@ -607,9 +624,13 @@ const musicvid = {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } }).catch(() => {});
 
     try {
-      const photoBuffer = params.media
-        ? await fetchBufferSafe(params.media, 25000)
-        : await downloadImageBuffer(imageSource.target);
+      let photoBuffer = null;
+      let autoBlurBackdrop = false;
+      if (params.media) {
+        photoBuffer = await fetchBufferSafe(params.media, 25000);
+      } else if (imageSource) {
+        photoBuffer = await downloadImageBuffer(imageSource.target);
+      }
 
       const songQueries = songs.length ? songs : [params.audio_song || "Music"];
 
@@ -634,6 +655,12 @@ const musicvid = {
         })
       );
 
+      // Jika user tidak melampirkan/reply foto, gunakan cover album lagu pertama sebagai backdrop blur
+      if (!photoBuffer) {
+        photoBuffer = tracks.find((t) => t.thumbBuffer)?.thumbBuffer || null;
+        autoBlurBackdrop = true;
+      }
+
       // Ambil audio utama
       let audioBuffer;
       let audioDurationSec = tracks[0]?.durationSec || 180;
@@ -656,6 +683,7 @@ const musicvid = {
 
       const videoBuffer = await renderLocalMusicVideo({
         photoBuffer,
+        autoBlurBackdrop,
         tracks,
         audioBuffer,
         model,
