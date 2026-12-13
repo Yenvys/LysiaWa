@@ -9,6 +9,8 @@ import ffmpeg from "fluent-ffmpeg";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import sharp from "sharp";
 import { res } from "../../src/response.js";
+import efek from "../../src/lib/mediaFilter.js";
+import { fotolive } from "./image-enhancer.js";
 
 ffmpeg.setFfmpegPath(ffmpegInstaller?.path || "ffmpeg");
 
@@ -36,12 +38,38 @@ async function uploadToTmpfiles(buffer, filename) {
   return data?.data?.url ? data.data.url.replace("tmpfiles.org/", "tmpfiles.org/dl/") : null;
 }
 
-export default {
-  cmd: ["convert", "conv", "topdf", "tomp3", "toimg", "tovideo", "togif", "totxt", "towav", "toogg", "tovn"],
-  category: "media",
-  desc: "Konversi berkas dokumen (Word, Excel, PPT ke PDF) dan aneka media",
+const EFEK_CMDS = new Set((efek.cmd || []).map((c) => c.toLowerCase()));
+const FOTOLIVE_CMDS = new Set((fotolive.cmd || []).map((c) => c.toLowerCase()));
 
-  exec: async (m, { sock, args, command }) => {
+export default {
+  cmd: [
+    "convert", "conv", "topdf", "tomp3", "toimg", "tovideo", "togif", "totxt", "towav", "toogg", "tovn",
+    ...(efek.cmd || []),
+    ...(fotolive.cmd || []),
+  ],
+  category: "media",
+  desc: "Konversi berkas/media, efek foto (blur/pixel/8bit/sketsa), dan Live Photo",
+
+  exec: async (m, ctx) => {
+    const { sock, args = [], command } = ctx;
+    const usedCmd = String(command || "convert").toLowerCase();
+
+    if (EFEK_CMDS.has(usedCmd)) return efek.exec(m, ctx);
+    if (FOTOLIVE_CMDS.has(usedCmd)) return fotolive.exec(m, ctx);
+
+    if (usedCmd === "convert" || usedCmd === "conv") {
+      const subClean = String(args[0] || "").toLowerCase().replace(/^-+/, "");
+      if (subClean && EFEK_CMDS.has(subClean)) {
+        const restArgs = args.slice(1);
+        const restText = restArgs.join(" ");
+        return efek.exec(m, { ...ctx, command: subClean, args: restArgs, text: restText, query: restText });
+      }
+      if (subClean && FOTOLIVE_CMDS.has(subClean)) {
+        const restArgs = args.slice(1);
+        const restText = restArgs.join(" ");
+        return fotolive.exec(m, { ...ctx, command: "fotolive", args: restArgs, text: restText, query: restText });
+      }
+    }
     const q = m.quoted || m;
     const audioStickerMeta = resolveStickerAndAudioMeta(q, m);
     const isAudioSticker = Boolean(audioStickerMeta?.isAudioSticker);
@@ -99,9 +127,13 @@ export default {
             "-tovn (Audio ke Voice Note PTT)",
             "-totxt (Ekstrak isi teks dokumen)",
             "-tourl (Upload media ke tautan URL)",
+            "-fotolive (Video pendek ke Live Photo)",
+            "-blur 20 (Efek blur foto 1-100)",
+            "-pixel 20 (Efek pixelate / -8bit)",
+            "-sketsa warna (Sketsa pensil / warna)",
           ],
-          `Reply berkas target sebelum menjalankan perintah, atau gunakan shortcut seperti ${m.prefix ?? "."}topdf / ${m.prefix ?? "."}tomp3`,
-          "Konversi berbagai jenis berkas dokumen dan media"
+          `Reply berkas/media target sebelum menjalankan perintah. Shortcut lama seperti \`.topdf\`, \`.tomp3\`, \`.blur\`, \`.pixel\`, \`.sketsa\`, dan \`.fotolive\` tetap jalan.`,
+          "Konversi Media, Efek Foto & Live Photo"
         )
       );
     }

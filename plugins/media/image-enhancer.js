@@ -421,4 +421,5 @@ const hd = {
   },
 };
 
-export default [hd, removebg, fotolive];
+export { fotolive };
+export default [hd, removebg];

@@ -1,6 +1,6 @@
 import sharp from "sharp";
 import { downloadMediaMessage } from "baileys";
-import { res } from "../../src/response.js";
+import { res } from "../response.js";
 
 const MAX_SKETCH_BYTES = 10 * 1024 * 1024;
 
