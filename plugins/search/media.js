@@ -334,7 +334,10 @@ function formatSyncedLyrics(rawSynced) {
 
 async function fetchLrclibLyrics(query) {
   try {
-    const { data } = await axios.get(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`, { timeout: 12000 });
+    const { data } = await axios.get(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`, {
+      timeout: 12000,
+      headers: { "User-Agent": "LysiaBot/1.0 (https://github.com/Yenvys/LysiaWa)" },
+    });
     if (!Array.isArray(data) || !data.length) return null;
 
     // Prefer entries that include synced timestamps so both plain & synced modes work seamlessly
@@ -414,19 +417,19 @@ async function fetchYtMusicLyrics(query, directId = null) {
 }
 
 const lirik = {
-  cmd: ["lirik", "lyrics", "lyric", "lrc", "liriks", "synclirik"],
+  cmd: ["lirik", "lyrics", "lyric", "liriksync", "lrc", "liriks", "synclirik"],
   category: "search",
-  desc: "Mencari lirik lagu polos atau synced [mm:ss] berdasarkan judul, artis, atau link YouTube",
+  desc: "Mencari lirik lagu normal atau synced [mm:ss] dari LRCLib",
   exec: async (m, { sock, query, text, args, command }) => {
     const rawInput = getInputText(m, { query, text, args });
-    let isSync = /^(?:lrc|liriks|synclirik)$/i.test(command || "");
+    let isSync = /^(?:liriksync|lrc|liriks|synclirik)$/i.test(command || "");
     let q = rawInput;
-    if (/^(?:--?sync|lrc|time)\s+/i.test(q)) {
+    if (/^(?:(?:--?)?sync|lrc|time)\s+/i.test(q)) {
       isSync = true;
-      q = q.replace(/^(?:--?sync|lrc|time)\s+/i, "").trim();
-    } else if (/\s+(?:--?sync|\|\s*sync)$/i.test(q)) {
+      q = q.replace(/^(?:(?:--?)?sync|lrc|time)\s+/i, "").trim();
+    } else if (/\s+(?:(?:--?)?sync|\|\s*sync)$/i.test(q)) {
       isSync = true;
-      q = q.replace(/\s+(?:--?sync|\|\s*sync)$/i, "").trim();
+      q = q.replace(/\s+(?:(?:--?)?sync|\|\s*sync)$/i, "").trim();
     }
 
     if (!q) {
@@ -434,9 +437,9 @@ const lirik = {
         res.format(
           m.prefix ?? ".",
           command,
-          ["Hindia Secukupnya", "sync Hindia Evaluasi", ".lrc Coldplay Yellow"],
-          "Pakai .lrc atau tambah kata 'sync' untuk lihat timestamp [mm:ss] (buat nentuin start= di .lk / .musicvid).",
-          "Pencarian Lirik Lagu (Polos & Synced)"
+          ["Hindia Evaluasi", "sync Hindia Evaluasi", ".liriksync Coldplay Yellow"],
+          "Ketik `.lirik <judul>` untuk lirik normal, atau `.lirik sync <judul>` / `.liriksync <judul>` untuk lirik synced [mm:ss] dari LRCLib.",
+          "Pencarian Lirik Lagu (Normal & Synced)"
         )
       );
     }
@@ -490,9 +493,9 @@ const lirik = {
       if (isSync && !useSynced) out += `> _Info: Timestamp synced belum tersedia, menampilkan lirik polos._\n`;
       out += `\n${lyricsBody}\n\n`;
       if (useSynced) {
-        out += `_Sumber: ${result.source} • Pakai timestamp di atas untuk \`start=mm:ss\` di ${pfx}lk_\n`;
+        out += `_Sumber: ${result.source} • Pakai timestamp [mm:ss] di atas untuk \`start=\` di ${pfx}lk_`;
       } else if (result.syncedLyrics) {
-        out += `_Sumber: ${result.source} • Ketik \`${pfx}lrc ${q}\` untuk lihat versi timestamp [mm:ss]_`;
+        out += `_Sumber: ${result.source} • Ketik \`${pfx}lirik sync ${q}\` untuk lihat versi timestamp [mm:ss]_`;
       } else {
         out += `_${result.source}_`;
       }
