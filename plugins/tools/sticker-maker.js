@@ -232,31 +232,69 @@ function formatBytes(bytes) {
   return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
 }
 
-function parseCropArgs(args = []) {
-  const rawArgs = args.join(" ").toLowerCase();
-  const asSticker = rawArgs.includes("-s") || rawArgs.includes("--sticker") || rawArgs.includes("stiker");
-  const rangeMatch = rawArgs.match(/(\d+(?:\.\d+)?)\s*[-~:]\s*(\d+(?:\.\d+)?)/);
+function parseTimeToken(token) {
+  if (!token) return null;
+  const s = String(token).trim().replace(/s$/i, "");
+  if (!s) return null;
+  if (s.includes(":")) {
+    const parts = s.split(":").map((p) => Number(p));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return null;
+  }
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function fmtSec(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const m = Math.floor(s / 60);
+  const rem = s - m * 60;
+  const remStr = Number.isInteger(rem) ? String(rem).padStart(2, "0") : rem.toFixed(2).replace(/\.?0+$/, "").padStart(2, "0");
+  return m > 0 ? `${m}:${remStr}` : `${Number(s.toFixed(2))}s`;
+}
+
+export function parseCropArgs(args = []) {
+  const rawArgs = args.join(" ").trim().toLowerCase();
+  const asSticker = /(?:^|\s)(-s|--sticker|stiker)(?:\s|$)/i.test(rawArgs);
+  const asPtt = /(?:^|\s)(-vn|--vn|ptt)(?:\s|$)/i.test(rawArgs);
+
+  // Strip known flags before matching time/range so `-s` or `-vn` never collide with `-` range
+  const cleaned = rawArgs
+    .replace(/(?:^|\s)(?:-s|--sticker|stiker|-vn|--vn|ptt)(?=\s|$)/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 
   let startTime = null;
   let endTime = null;
   let targetDuration = null;
   let isRange = false;
 
-  if (rangeMatch) {
-    let s = parseFloat(rangeMatch[1]);
-    let e = parseFloat(rangeMatch[2]);
-    if (!isNaN(s) && !isNaN(e)) {
-      if (s > e) [s, e] = [e, s];
-      startTime = s;
-      endTime = e;
-      targetDuration = Math.max(0.01, e - s);
-      isRange = true;
+  const timePat = "(?:\\d{1,2}:)?\\d{1,2}:\\d{2}(?:\\.\\d+)?|\\d+(?:\\.\\d+)?s?";
+  const rangeMatch = cleaned.match(new RegExp(`(${timePat})\\s*[-~]\\s*(${timePat})?`, "i"));
+
+  if (rangeMatch && rangeMatch[1]) {
+    let s = parseTimeToken(rangeMatch[1]);
+    let e = rangeMatch[2] ? parseTimeToken(rangeMatch[2]) : null;
+    if (s !== null) {
+      if (e !== null) {
+        if (s > e) [s, e] = [e, s];
+        startTime = s;
+        endTime = e;
+        targetDuration = Math.max(0.1, e - s);
+        isRange = true;
+      } else {
+        // Open-ended range like `1:05-` -> cut from 1:05 to end
+        startTime = s;
+        isRange = true;
+      }
     }
   } else {
-    const singleMatch = rawArgs.match(/(?:^|\s)(\d+(?:\.\d+)?)(?:\s|$)/);
+    const singleMatch = cleaned.match(new RegExp(`(?:^|\\s)(${timePat})(?:\\s|$)`, "i"));
     if (singleMatch) {
-      const val = parseFloat(singleMatch[1]);
-      if (!isNaN(val) && val > 0) {
+      const val = parseTimeToken(singleMatch[1]);
+      if (val !== null && val > 0) {
         startTime = 0;
         endTime = val;
         targetDuration = val;
@@ -264,85 +302,145 @@ function parseCropArgs(args = []) {
     }
   }
 
-  return { asSticker, startTime, endTime, targetDuration, isRange };
+  return { asSticker, asPtt, startTime, endTime, targetDuration, isRange };
 }
 
 const crop = {
-  cmd: ["crop", "square", "kotak", "cropcenter", "crop11"],
+  cmd: ["crop", "square", "kotak", "cropcenter", "crop11", "cut", "trim", "potong"],
   category: "tools",
-  desc: "Crop media gambar atau video lonjong menjadi kotak presisi (1:1 / 2:2) dengan opsi potong durasi / rentang detik",
+  desc: "Crop foto/video jadi kotak 1:1 dan potong durasi video atau audio",
   exec: async (m, { sock, args, command }) => {
     const q = m.quoted || m;
     const msg = q.msg || q;
     const mime = msg.mimetype || q.mimetype || "";
     const mtype = q.type || q.mtype || "";
 
-    const isImage = mime.startsWith("image/") || mtype === "imageMessage";
+    const isImage = mime.startsWith("image/") && mime !== "image/webp" || mtype === "imageMessage";
     const isVideo = mime.startsWith("video/") || mtype === "videoMessage";
     const isSticker = mime === "image/webp" || mtype === "stickerMessage";
+    const isAudio =
+      mime.startsWith("audio/") ||
+      mtype === "audioMessage" ||
+      (mtype === "documentMessage" && mime.startsWith("audio/"));
 
-    if (!isImage && !isVideo && !isSticker) {
+    if (!isImage && !isVideo && !isSticker && !isAudio) {
       return m.reply(
         res.format(
           m.prefix,
           `${command} [durasi / rentang] [-s]`,
-          ["", "10", "5-10", "5-10.15", "5-10 -s", "-s"],
-          "Reply gambar atau video yang lonjong (persegi panjang / 2:3 / 9:16 / 16:9) untuk di-crop menjadi kotak (rasio 1:1).\n" +
-          "Pilihan opsi:\n" +
-          "• angka         : Potong durasi video dari awal (contoh: 10 untuk 10 detik pertama)\n" +
-          "• rentang (s-e) : Potong video di detik tertentu (contoh: 5-10 atau desimal 5-10.15)\n" +
-          "• -s            : Langsung mengonversi hasil crop menjadi stiker WhatsApp",
-          "Crop media gambar atau video lonjong menjadi kotak presisi (1:1)"
+          [
+            "(reply foto/video → kotak 1:1)",
+            "10 (potong 10 detik awal — video/audio)",
+            "0:30-1:00 (potong rentang waktu — video/audio)",
+            "5-12 -s (potong + jadikan stiker)",
+          ],
+          "Reply foto, stiker, video, atau audio/VN. Format waktu: detik (`10`, `5-15`, `5-10.5`) atau menit (`0:30-1:00`, `1:05-`). Opsi: `-s` jadi stiker, `-vn` kirim audio sebagai voice note.",
+          "Crop Kotak 1:1 & Potong Video / Audio"
         )
       );
     }
 
-    const { asSticker, startTime, endTime, targetDuration, isRange } = parseCropArgs(args);
+    const { asSticker, asPtt, startTime, endTime, targetDuration, isRange } = parseCropArgs(args);
+
+    if (isAudio && startTime === null && targetDuration === null) {
+      return m.reply(
+        res.format(
+          m.prefix,
+          `${command} <durasi / rentang> [-vn]`,
+          ["30", "0:30-1:00", "1:05-"],
+          "Masukkan durasi atau rentang waktu untuk memotong audio (contoh: `0:30-1:00` atau `30`). Tambah `-vn` untuk kirim sebagai voice note.",
+          "Potong Audio / Voice Note"
+        )
+      );
+    }
+
+    const packName = config.stickerPackName || "~";
+    const authorName = config.stickerAuthor || "Lysia";
+
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const buffer = await q.download?.();
+      const buffer = await getMediaBuffer(sock, q);
       if (!buffer || !buffer.length) throw new Error("Gagal mengunduh berkas media target.");
 
-      if ((isImage && !isVideo) || isSticker) {
+      if (isAudio) {
+        const sendAsPtt = asPtt || Boolean(msg?.ptt);
+        const tmpIn = createTemp("in_audio.bin");
+        const tmpOut = createTemp(sendAsPtt ? "out_audio.ogg" : "out_audio.mp3");
+        await fsp.writeFile(tmpIn, buffer);
+
+        try {
+          await new Promise((resolve, reject) => {
+            const cmd = ffmpeg(tmpIn);
+            if (startTime !== null && startTime > 0) cmd.inputOptions(["-ss", String(startTime)]);
+            const outOpts = [];
+            if (targetDuration && targetDuration > 0) outOpts.push("-t", String(targetDuration));
+            if (sendAsPtt) {
+              outOpts.push("-vn", "-c:a", "libopus", "-b:a", "64k", "-ac", "1", "-ar", "48000");
+            } else {
+              outOpts.push("-vn", "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2");
+            }
+            cmd.outputOptions(outOpts).save(tmpOut).on("end", resolve).on("error", reject);
+          });
+
+          const cutBuf = await fsp.readFile(tmpOut);
+          if (!cutBuf.length) throw new Error("Hasil potongan audio kosong (cek rentang waktu tidak melebihi durasi audio).");
+
+          await sock.sendMessage(
+            m.from,
+            {
+              audio: cutBuf,
+              mimetype: sendAsPtt ? "audio/ogg; codecs=opus" : "audio/mpeg",
+              ptt: sendAsPtt,
+            },
+            { quoted: m }
+          );
+        } finally {
+          cleanup(tmpIn, tmpOut);
+        }
+      } else if ((isImage && !isVideo) || isSticker) {
         const meta = await sharp(buffer, { animated: true }).metadata().catch(() => ({}));
         const width = meta.width || 0;
         const height = meta.height || 0;
         const isAnimated = (meta.pages || 1) > 1;
 
         if (isAnimated) {
+          const wantSticker = asSticker || isSticker;
           const tmpIn = createTemp("in_anim.webp");
-          const tmpOut = createTemp("out_anim.webp");
+          const tmpOut = createTemp(wantSticker ? "out_anim.webp" : "out_anim.mp4");
           await fsp.writeFile(tmpIn, buffer);
 
           try {
-            const animTimeOpts = [];
-            if (startTime !== null && startTime > 0) animTimeOpts.push("-ss", String(startTime));
-            if (targetDuration && targetDuration > 0) animTimeOpts.push("-t", String(targetDuration));
-
             await new Promise((resolve, reject) => {
-              ffmpeg(tmpIn)
-                .outputOptions([
-                  ...animTimeOpts,
+              const cmd = ffmpeg(tmpIn);
+              if (startTime !== null && startTime > 0) cmd.inputOptions(["-ss", String(startTime)]);
+              const outOpts = [];
+              if (targetDuration && targetDuration > 0) outOpts.push("-t", String(targetDuration));
+              if (wantSticker) {
+                outOpts.push(
                   "-vf", "crop=min(iw\\,ih):min(iw\\,ih),scale=512:512,format=rgba,setsar=1",
-                  "-c:v", "libwebp", "-lossless", "0", "-q:v", "75", "-loop", "0", "-an",
-                ])
-                .save(tmpOut)
-                .on("end", resolve)
-                .on("error", reject);
+                  "-c:v", "libwebp", "-lossless", "0", "-q:v", "75", "-loop", "0", "-an"
+                );
+              } else {
+                outOpts.push(
+                  "-vf", "crop=trunc(min(iw\\,ih)/2)*2:trunc(min(iw\\,ih)/2)*2,setsar=1",
+                  "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "faster", "-an", "-movflags", "+faststart"
+                );
+              }
+              cmd.outputOptions(outOpts).save(tmpOut).on("end", resolve).on("error", reject);
             });
 
             const croppedBuf = await fsp.readFile(tmpOut);
-            if (asSticker || isSticker) {
-              await sock.sendSticker(m.from, croppedBuf, m, { isAnimated: true });
+            if (wantSticker) {
+              const finalSticker = await addExif(croppedBuf, packName, authorName);
+              await sock.sendMessage(m.from, { sticker: finalSticker, isAnimated: true }, { quoted: m });
             } else {
-              let caption = `*CROP MEDIA SELESAI*\n> • Tipe: GIF Animasi\n> • Rasio: Kotak Presisi (1:1)\n> • Pemotongan: Tengah (Center Crop)`;
-              if (isRange && startTime !== null && endTime !== null) {
-                caption += `\n> • Rentang: Detik ${startTime} - ${endTime} (${targetDuration.toFixed(2).replace(/\.?0+$/, "")} detik)`;
+              let caption = `*CROP MEDIA SELESAI*\n> • Tipe: GIF Animasi\n> • Rasio: Kotak 1:1 (Tengah)`;
+              if (isRange && startTime !== null) {
+                caption += `\n> • Rentang: ${fmtSec(startTime)} – ${endTime !== null ? fmtSec(endTime) : "akhir"}`;
               } else if (targetDuration) {
-                caption += `\n> • Durasi: Dipotong ke ${targetDuration.toFixed(2).replace(/\.?0+$/, "")} detik`;
+                caption += `\n> • Durasi: ${fmtSec(targetDuration)}`;
               }
-
               await sock.sendMessage(m.from, { video: croppedBuf, gifPlayback: true, caption }, { quoted: m });
             }
           } finally {
@@ -353,14 +451,14 @@ const crop = {
           const croppedBuf = await sharp(buffer).rotate().resize(side, side, { fit: "cover", position: "center" }).toBuffer();
 
           if (asSticker || isSticker) {
-            await sock.sendSticker(m.from, croppedBuf, m, { isAnimated: false });
+            const finalSticker = await writeExifImg(croppedBuf, { packname: packName, author: authorName });
+            await sock.sendMessage(m.from, { sticker: finalSticker, isAnimated: false }, { quoted: m });
           } else {
             const caption =
               `*CROP MEDIA SELESAI*\n` +
-              `> • Tipe      : Gambar\n` +
-              `> • Dimensi   : ${width}x${height} ➔ ${side}x${side} (Kotak 1:1)\n` +
-              `> • Pemotongan: Tengah (Center Crop)\n` +
-              `> • Ukuran    : ${formatBytes(croppedBuf.length)}`;
+              `> • Tipe    : Gambar\n` +
+              `> • Dimensi : ${width}x${height} ➔ ${side}x${side} (1:1)\n` +
+              `> • Ukuran  : ${formatBytes(croppedBuf.length)}`;
 
             await sock.sendMessage(m.from, { image: croppedBuf, caption }, { quoted: m });
           }
@@ -371,47 +469,40 @@ const crop = {
         await fsp.writeFile(tmpIn, buffer);
 
         try {
-          const timeOpts = [];
-          if (startTime !== null && startTime > 0) timeOpts.push("-ss", String(startTime));
-          if (targetDuration && targetDuration > 0) {
-            timeOpts.push("-t", String(asSticker ? Math.min(targetDuration, 8) : targetDuration));
-          } else if (asSticker) {
-            timeOpts.push("-t", "7");
-          }
-
-          const ffOpts = [...timeOpts];
-          if (asSticker) {
-            ffOpts.push(
-              "-vf", "fps=10,crop=min(iw\\,ih):min(iw\\,ih),scale=512:512,format=rgba,setsar=1",
-              "-c:v", "libwebp", "-lossless", "0", "-q:v", "45", "-loop", "0", "-an"
-            );
-          } else {
-            ffOpts.push(
-              "-vf", "crop=min(iw\\,ih):min(iw\\,ih),setsar=1",
-              "-vcodec", "libx264", "-pix_fmt", "yuv420p", "-preset", "faster", "-acodec", "aac", "-b:a", "128k", "-movflags", "+faststart"
-            );
-          }
-
           await new Promise((resolve, reject) => {
-            ffmpeg(tmpIn).outputOptions(ffOpts).save(tmpOut).on("end", resolve).on("error", reject);
+            const cmd = ffmpeg(tmpIn);
+            if (startTime !== null && startTime > 0) cmd.inputOptions(["-ss", String(startTime)]);
+            const ffOpts = [];
+            if (targetDuration && targetDuration > 0) {
+              ffOpts.push("-t", String(asSticker ? Math.min(targetDuration, 8) : targetDuration));
+            } else if (asSticker) {
+              ffOpts.push("-t", "7");
+            }
+            if (asSticker) {
+              ffOpts.push(
+                "-vf", "fps=10,crop=min(iw\\,ih):min(iw\\,ih),scale=512:512,format=rgba,setsar=1",
+                "-c:v", "libwebp", "-lossless", "0", "-q:v", "45", "-loop", "0", "-an"
+              );
+            } else {
+              ffOpts.push(
+                "-vf", "crop=trunc(min(iw\\,ih)/2)*2:trunc(min(iw\\,ih)/2)*2,setsar=1",
+                "-vcodec", "libx264", "-pix_fmt", "yuv420p", "-preset", "faster", "-acodec", "aac", "-b:a", "128k", "-movflags", "+faststart"
+              );
+            }
+            cmd.outputOptions(ffOpts).save(tmpOut).on("end", resolve).on("error", reject);
           });
 
           const croppedBuf = await fsp.readFile(tmpOut);
           if (asSticker) {
-            await sock.sendSticker(m.from, croppedBuf, m, { isAnimated: true });
+            const finalSticker = await addExif(croppedBuf, packName, authorName);
+            await sock.sendMessage(m.from, { sticker: finalSticker, isAnimated: true }, { quoted: m });
           } else {
-            let caption =
-              `*CROP MEDIA SELESAI*\n` +
-              `> • Tipe      : Video\n` +
-              `> • Rasio     : Kotak Presisi (1:1 / Center)\n` +
-              `> • Pemotongan: Tengah (Center Crop)`;
-
-            if (isRange && startTime !== null && endTime !== null) {
-              caption += `\n> • Rentang   : Detik ${startTime} - ${endTime} (${targetDuration.toFixed(2).replace(/\.?0+$/, "")} detik)`;
+            let caption = `*CROP MEDIA SELESAI*\n> • Tipe  : Video\n> • Rasio : Kotak 1:1 (Tengah)`;
+            if (isRange && startTime !== null) {
+              caption += `\n> • Rentang: ${fmtSec(startTime)} – ${endTime !== null ? fmtSec(endTime) : "akhir"}`;
             } else if (targetDuration) {
-              caption += `\n> • Durasi    : Dipotong ke ${targetDuration.toFixed(2).replace(/\.?0+$/, "")} detik`;
+              caption += `\n> • Durasi : ${fmtSec(targetDuration)}`;
             }
-
             await sock.sendMessage(m.from, { video: croppedBuf, caption }, { quoted: m });
           }
         } finally {
@@ -423,7 +514,7 @@ const crop = {
     } catch (err) {
       console.error("[CROP_ERR]", err);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal melakukan crop media: ${err.message}`));
+      return m.reply(res.error(`Gagal memproses crop/potong media: ${err.message}`));
     }
   },
 };
