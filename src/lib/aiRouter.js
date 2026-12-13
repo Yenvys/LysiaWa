@@ -15,7 +15,7 @@ const DEFAULT_CONFIG = {
     apiKey: "",
   },
   gemini: {
-    model: config.geminiModel || "gemini-3.5-flash-lite",
+    model: config.geminiModel || "gemini-2.5-flash",
     audioModel: "gemini-2.5-flash",
     apiKey: "",
   },
@@ -189,7 +189,9 @@ async function callGeminiText({ apiKey, model, prompt, system, json, temperature
   const ai = getGeminiClient(apiKey);
   if (!ai) throw new Error("GEMINI_API_KEY belum diset.");
 
-  const models = [...new Set([model, config.geminiModel || "gemini-3.5-flash-lite", "gemini-flash-lite-latest"].filter(Boolean))];
+  const models = [
+    ...new Set([model, config.geminiModel || "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-lite-latest"].filter(Boolean)),
+  ];
   let lastErr = null;
   for (const m of models) {
     try {

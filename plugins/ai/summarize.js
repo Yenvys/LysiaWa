@@ -4,7 +4,7 @@ import { res } from "../../src/response.js";
 import { config } from "../../src/config.js";
 import { assertSafePublicUrl, safeFetch } from "../../src/utils.js";
 
-const MODEL = config.geminiModel || "gemini-3.5-flash-lite";
+const MODEL = config.geminiModel || "gemini-2.5-flash";
 
 export default {
   cmd: ["summarize", "ringkas", "rangkum", "summary"],

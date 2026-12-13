@@ -6,14 +6,14 @@ function formatTemplateList(title, items, pfx, extraFooter = "") {
   const rows = items.map((it, i) => {
     const dur = it.duration ? `${it.duration}s` : "-";
     const slots = it.slots ? `${it.slots} foto` : "-";
-    return `*${i + 1}. ${it.title}*\n   > ID: \`${it.id}\` • ${it.appLabel} • ${it.ratio} • ${slots} • ${dur}\n   > ${it.url}`;
+    return `*${i + 1}. ${it.title}*\n> ID: \`${it.id}\` • ${it.appLabel} • ${it.ratio} • ${slots} • ${dur}\n> ${it.url}`;
   });
   return [
-    `*${title}*`,
+    `『 *${title}* 』`,
     "",
     rows.join("\n\n"),
     "",
-    extraFooter || `_Lihat preview video & detail: \`${pfx}template <ID>\` (contoh: \`${pfx}template ${items[0].id}\`)_`,
+    extraFooter || `_Preview video & detail: \`${pfx}template <ID>\` (contoh: \`${pfx}template ${items[0].id}\`)_`,
   ].join("\n");
 }
 
@@ -49,13 +49,13 @@ export default {
       // 1. Groups / Categories (`.template groups` / `.template kategori`)
       if (sub === "groups" || sub === "group" || sub === "kategori" || sub === "cat") {
         const list = await tv.groups();
-        const lines = list.map((g) => `• *${g.name}* — ${g.count} template\n  > ${g.url}`);
+        const lines = list.map((g) => `• *${g.name}* — ${g.count} template\n> ${g.url}`);
         await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } }).catch(() => {});
         return m.reply(
           [
-            "*KATEGORI TEMPLATE VIRAL*",
+            "『 *KATEGORI TEMPLATE VIRAL* 』",
             "",
-            ...lines,
+            lines.join("\n\n"),
             "",
             `_Pakai \`${pfx}capcut\`, \`${pfx}am\`, atau \`${pfx}template <kata kunci>\` untuk mencari._`,
           ].join("\n")
@@ -88,13 +88,13 @@ export default {
           );
         }
         const rows = resolved.presets.map(
-          (p, i) => `*${i + 1}. ${p.title}*${p.id ? ` (ID: \`${p.id}\`)` : ""}\n   > ${p.url || "-"}`
+          (p, i) => `*${i + 1}. ${p.title}*${p.id ? ` (ID: \`${p.id}\`)` : ""}\n> ${p.url || "-"}`
         );
         return m.reply(
           [
-            "*HASIL RESOLVE LINK TEMPLATE*",
+            "『 *HASIL RESOLVE LINK TEMPLATE* 』",
             "",
-            ...rows,
+            rows.join("\n\n"),
             "",
             `_Buka link di atas untuk langsung ganti foto & export MP4 di browser._`,
           ].join("\n")
@@ -140,7 +140,7 @@ export default {
       const pageMatch = !raw ? [null, "1"] : raw.match(/^(?:p|page|hal|halaman)\s*(\d{1,3})$/i);
       if (pageMatch) {
         const page = Number(pageMatch[1]) || 1;
-        const data = await tv.templates(8, page, forcedApp);
+        const data = await tv.templates(6, page, forcedApp);
         const heading = forcedApp === "capcut"
           ? `TEMPLATE CAPCUT TERBARU (Hal. ${page})`
           : forcedApp === "alight-motion"
@@ -155,7 +155,7 @@ export default {
       }
 
       // 5. Search by keyword (`.template jj`, `.capcut soft`, `.am hardtekk`)
-      const found = await tv.search(raw, 8, forcedApp);
+      const found = await tv.search(raw, 6, forcedApp);
       const heading = `HASIL CARI TEMPLATE: "${raw}"`;
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } }).catch(() => {});
       return m.reply(formatTemplateList(heading, found.items, pfx));

@@ -85,7 +85,7 @@ async function describeMediaForAgent(buffer, mime, userPrompt = "") {
     return `[Media terlampir (${cleanMime}), tetapi GEMINI_API_KEY belum diset sehingga isi visual/audio tidak dapat dianalisis.]`;
   }
 
-  const models = [...new Set([config.geminiModel || "gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"].filter(Boolean))];
+  const models = [...new Set([config.geminiModel || "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-lite-latest"].filter(Boolean))];
   const instruction =
     "Kamu adalah modul pembaca media untuk AI coding agent bot WhatsApp. " +
     "Ekstrak seluruh detail penting dari media ini secara akurat dalam bahasa Indonesia: " +

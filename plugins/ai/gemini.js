@@ -3,12 +3,12 @@ import { downloadContentFromMessage } from "baileys";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "../../src/config.js";
+import { store } from "../../src/helper.js";
+import { loadRouterConfig, routeText } from "../../src/lib/aiRouter.js";
 import DATA_PATHS from "../../src/paths.js";
 import { res } from "../../src/response.js";
 import { formatToWhatsApp, normJid, trackBotAiMessage, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
 
-const PRIMARY_MODEL = config.geminiModel || "gemini-3.5-flash-lite";
-const FALLBACK_MODELS = [...new Set([PRIMARY_MODEL, "gemini-3.5-flash-lite", "gemini-flash-lite-latest"].filter(Boolean))];
 const HISTORY_DIR = DATA_PATHS.historyDir;
 const MAX_HISTORY = 18;
 const sentBotMsgIds = new Set();
@@ -16,14 +16,32 @@ const sentBotMsgIds = new Set();
 let cachedAiClient = null;
 let cachedApiKey = "";
 
+function getGeminiApiKey() {
+  return loadRouterConfig().gemini.apiKey || process.env.GEMINI_API_KEY || "";
+}
+
 function getAiClient() {
-  const apiKey = process.env.GEMINI_API_KEY || "";
-  if (!apiKey) throw new Error("GEMINI_API_KEY belum diatur di .env");
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) return null;
   if (!cachedAiClient || cachedApiKey !== apiKey) {
     cachedAiClient = new GoogleGenAI({ apiKey });
     cachedApiKey = apiKey;
   }
   return cachedAiClient;
+}
+
+function getFallbackModels() {
+  const routerModel = loadRouterConfig().gemini.model;
+  return [
+    ...new Set([
+      routerModel,
+      config.geminiModel,
+      "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-2.0-flash",
+      "gemini-flash-lite-latest",
+    ].filter((m) => m && m !== "gemini-3.5-flash-lite")),
+  ];
 }
 
 const streamToBuffer = async (stream) => {
@@ -46,13 +64,52 @@ async function saveHistory(id, history) {
   await fs.writeFile(path.join(HISTORY_DIR, `${id}.json`), JSON.stringify(history, null, 2));
 }
 
+function extractTextFromRawMsg(raw) {
+  if (!raw || typeof raw !== "object") return "";
+  const m = raw.ephemeralMessage?.message || raw.viewOnceMessage?.message || raw.viewOnceMessageV2?.message || raw;
+  return (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    m.documentMessage?.caption ||
+    m.interactiveMessage?.body?.text ||
+    m.interactiveMessage?.header?.title ||
+    m.buttonsMessage?.contentText ||
+    m.templateMessage?.hydratedTemplate?.hydratedContentText ||
+    m.listMessage?.description ||
+    ""
+  );
+}
+
 function getQuotedText(q) {
-  return q?.text || q?.body || q?.caption || q?.msg?.text || q?.msg?.caption || q?.msg?.conversation || q?.msg?.extendedTextMessage?.text || "";
+  if (!q) return "";
+  const direct =
+    q?.text ||
+    q?.body ||
+    q?.caption ||
+    q?.msg?.text ||
+    q?.msg?.caption ||
+    q?.msg?.body?.text ||
+    q?.msg?.contentText ||
+    q?.msg?.header?.title ||
+    q?.msg?.conversation ||
+    q?.msg?.extendedTextMessage?.text ||
+    extractTextFromRawMsg(q?.message || q?.fakeObj?.message) ||
+    "";
+  if (String(direct).trim()) return String(direct).trim();
+
+  // Fallback to in-memory message store when WhatsApp client sends an unloaded quoted stub
+  const qId = q?.id || q?.key?.id;
+  if (qId && store?.messages?.has?.(qId)) {
+    return String(extractTextFromRawMsg(store.messages.get(qId)) || "").trim();
+  }
+  return "";
 }
 
 async function generateWithFallback(ai, contents) {
   let lastError;
-  for (const model of FALLBACK_MODELS) {
+  for (const model of getFallbackModels()) {
     try {
       return await ai.models.generateContent({
         model,
@@ -70,14 +127,17 @@ async function generateWithFallback(ai, contents) {
   throw lastError;
 }
 
-async function runGemini(m, sock, command = "gemini") {
+async function runGemini(m, sock, command = "gemini", { isAutoReply = false } = {}) {
   let waitMsg = null;
   try {
     const q = m.quoted || m;
     const msgData = q.msg || q;
     const mime = msgData.mimetype || q.mimetype || msgData.mediaType || "";
-    const isMedia = /image|video|audio|application|webp|pdf|document/i.test(mime);
-    const quotedText = m.quoted && !sentBotMsgIds.has(m.quoted?.id) ? getQuotedText(m.quoted) : "";
+    const mtype = q.type || q.mtype || "";
+    const isMedia =
+      /image|video|audio|application|webp|pdf|document/i.test(mime) ||
+      /^(image|video|audio|sticker|document)Message$/i.test(mtype);
+    const quotedText = m.quoted && !(isAutoReply && sentBotMsgIds.has(m.quoted?.id)) ? getQuotedText(m.quoted) : "";
     const query = (m.query || "").trim();
     const id = m.isGroup ? m.from : m.sender;
 
@@ -103,6 +163,7 @@ async function runGemini(m, sock, command = "gemini") {
     }
 
     const parts = [{ text: finalQuery || "Lihat media ini terus tanggepin ya." }];
+    let attachedMedia = false;
 
     if (isMedia) {
       let buffer = null;
@@ -111,16 +172,27 @@ async function runGemini(m, sock, command = "gemini") {
       }
       if (!buffer && (msgData.url || msgData.directPath || msgData.mediaKey)) {
         let type = "document";
-        if (mime.startsWith("image/") || mime.includes("webp")) type = "image";
-        else if (mime.startsWith("video/")) type = "video";
-        else if (mime.startsWith("audio/")) type = "audio";
+        if (mime.startsWith("image/") || mime.includes("webp") || mtype === "imageMessage" || mtype === "stickerMessage") type = "image";
+        else if (mime.startsWith("video/") || mtype === "videoMessage") type = "video";
+        else if (mime.startsWith("audio/") || mtype === "audioMessage") type = "audio";
         buffer = await streamToBuffer(await downloadContentFromMessage(msgData, type)).catch(() => null);
       }
 
       if (buffer?.length) {
+        attachedMedia = true;
+        const fallbackMime =
+          mtype === "stickerMessage"
+            ? "image/webp"
+            : mtype === "imageMessage"
+              ? "image/jpeg"
+              : mtype === "videoMessage"
+                ? "video/mp4"
+                : mtype === "audioMessage"
+                  ? "audio/ogg"
+                  : "application/octet-stream";
         parts.push({
           inlineData: {
-            mimeType: mime.split(";")[0] || "application/octet-stream",
+            mimeType: mime.split(";")[0] || fallbackMime,
             data: buffer.toString("base64"),
           },
         });
@@ -134,8 +206,36 @@ async function runGemini(m, sock, command = "gemini") {
     const history = await loadHistory(id);
     const requestUserContent = { role: "user", parts };
 
-    const response = await generateWithFallback(ai, [...history, requestUserContent]);
-    const rawText = response?.text?.trim();
+    let rawText = "";
+    if (ai) {
+      try {
+        const response = await generateWithFallback(ai, [...history, requestUserContent]);
+        rawText = response?.text?.trim() || "";
+      } catch (gemErr) {
+        if (attachedMedia) throw gemErr;
+        // Seamless text failover to AI Router (Dahl / DeepSeek / Claude) if Gemini hits quota/limit
+        const histContext = history
+          .slice(-6)
+          .map((h) => `${h.role === "user" ? "User" : "Assistant"}: ${h.parts?.[0]?.text || ""}`)
+          .join("\n");
+        const routed = await routeText({
+          prompt: histContext ? `${histContext}\nUser: ${finalQuery}` : finalQuery,
+          system: WHATSAPP_CHAT_PERSONA,
+          temperature: 0.8,
+        });
+        rawText = routed.text;
+      }
+    } else if (!attachedMedia) {
+      const routed = await routeText({
+        prompt: finalQuery,
+        system: WHATSAPP_CHAT_PERSONA,
+        temperature: 0.8,
+      });
+      rawText = routed.text;
+    } else {
+      throw new Error("GEMINI_API_KEY belum diatur di .env atau `.airoute setkey gemini <key>`.");
+    }
+
     const resultText = rawText ? formatToWhatsApp(rawText) : "Hmm, lagi bingung nih nggak keluar jawabannya. Coba tanya lagi ya.";
 
     await sock.sendMessage(m.from, { text: resultText, edit: waitMsg.key });
@@ -202,6 +302,6 @@ export default {
     }
 
     m.query = m.body || "";
-    await runGemini(m, sock);
+    await runGemini(m, sock, "gemini", { isAutoReply: true });
   },
 };
