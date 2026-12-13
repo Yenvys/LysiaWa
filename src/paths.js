@@ -20,6 +20,7 @@ export const DATA_PATHS = {
   defenseFile: path.join(CONFIG_DIR, "defense.json"),
   claudeConfig: path.join(CONFIG_DIR, "claude_config.json"),
   deepseekToken: path.join(CONFIG_DIR, "deepseek_token.txt"),
+  aiRouterConfig: path.join(CONFIG_DIR, "ai_router.json"),
   githubToken: path.join(CONFIG_DIR, "github_token.txt"),
   agentConfig: path.join(CONFIG_DIR, "agent_config.json"),
   broadcastSettings: path.join(CONFIG_DIR, "broadcast_gc.json"),

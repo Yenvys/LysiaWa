@@ -1,10 +1,9 @@
-import { GoogleGenAI } from "@google/genai";
 import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { config } from "../config.js";
 import DATA_PATHS from "../paths.js";
+import { routeAudio, routeText } from "./aiRouter.js";
 import {
   audioEnergy,
   boxBlur,
@@ -44,15 +43,15 @@ export function loadMonoFonts() {
     try {
       const cached = await fs.readFile(cachePath);
       if (cached.length > 8000 && GlobalFonts.register(cached, key)) return true;
-    } catch {}
+    } catch { }
     for (const ext of ["woff", "woff2"]) {
       try {
         const buf = await grab(`${MONO_BASE}${file}.${ext}`, 10000);
         if (buf.length > 8000 && GlobalFonts.register(buf, key)) {
-          await fs.writeFile(cachePath, buf).catch(() => {});
+          await fs.writeFile(cachePath, buf).catch(() => { });
           return true;
         }
-      } catch {}
+      } catch { }
     }
     return false;
   };
@@ -335,7 +334,7 @@ export async function fetchLrclibLyrics(query, artist = "") {
         duration: Number(plain.duration) || 0,
       };
     }
-  } catch {}
+  } catch { }
   return null;
 }
 
@@ -380,75 +379,115 @@ export function sliceLrcWindow(lrcLines, requestedStart, duration) {
   return { lines, windowStart: base };
 }
 
-/* ---------------------------------------------------------- Gemini Auto-Sync */
+/* ---------------------------------------------------- AI Audio & Rhythm Sync */
 
-let cachedAi = null;
-let cachedKey = "";
-function getGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY || "";
-  if (!apiKey) return null;
-  if (!cachedAi || cachedKey !== apiKey) {
-    cachedAi = new GoogleGenAI({ apiKey });
-    cachedKey = apiKey;
+async function encodeCompactSyncAudio(audioPath, duration, tmpDir) {
+  const compactAudio = path.join(tmpDir, `sync-${Date.now().toString(36)}.mp3`);
+  await runFfmpeg([
+    "-y",
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-i",
+    audioPath,
+    "-t",
+    String(duration),
+    "-ac",
+    "1",
+    "-ar",
+    "16000",
+    "-b:a",
+    "32k",
+    compactAudio,
+  ]);
+  try {
+    const audioBuf = await fs.readFile(compactAudio);
+    if (!audioBuf.length || audioBuf.length > 4 * 1024 * 1024) return null;
+    return audioBuf;
+  } finally {
+    await fs.unlink(compactAudio).catch(() => {});
   }
-  return cachedAi;
+}
+
+/**
+ * Listens directly to an audio clip (<=30s) via Gemini multimodal audio routing
+ * and transcribes sung lyrics with per-phrase [start, end] timestamps.
+ */
+export async function transcribeTimedLyricsFromAudio({ audioPath, duration, tmpDir }) {
+  if (!audioPath) return null;
+  try {
+    const audioBuf = await encodeCompactSyncAudio(audioPath, duration, tmpDir);
+    if (!audioBuf) return null;
+
+    const prompt = [
+      `Listen carefully to the sung vocals and melody in this ${duration.toFixed(1)}-second music clip.`,
+      `Transcribe EVERY sung lyric phrase in its original language (Indonesian/English/Japanese/etc.) with accurate start and end timestamps (in seconds, to 0.1s precision) matching when the singer actually sings each phrase.`,
+      `Break into short natural musical phrases (3 to 8 words per line). Skip purely instrumental intro/outro silence.`,
+      `Return ONLY valid JSON: {"title":"short song or phrase title","lines":[{"text":"...","start":1.2,"end":3.8}]}`,
+      `Rules: 0 <= start < end <= ${duration.toFixed(2)}, strictly non-decreasing start times, no markdown fences.`,
+    ].join("\n");
+
+    const { text: rawOut, model } = await routeAudio({
+      audioBuffer: audioBuf,
+      mimeType: "audio/mp3",
+      prompt,
+      json: true,
+      temperature: 0.15,
+    });
+
+    const match = rawOut.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    const parsed = JSON.parse(match[0]);
+    const rawLines = Array.isArray(parsed?.lines) ? parsed.lines : [];
+    if (!rawLines.length) return null;
+
+    const result = [];
+    let cursor = 0.05;
+    for (const item of rawLines.slice(0, 24)) {
+      const text = String(item?.text || "").trim();
+      const sRaw = Number(item?.start);
+      const eRaw = Number(item?.end);
+      if (!text || !Number.isFinite(sRaw) || !Number.isFinite(eRaw)) continue;
+      const start = clamp(sRaw, cursor, Math.max(cursor, duration - 0.5));
+      const end = clamp(Math.max(eRaw, start + 0.45), start + 0.45, duration - 0.1);
+      result.push({ text, start, end });
+      cursor = Math.min(duration - 0.4, end + 0.02);
+    }
+
+    if (!result.length) return null;
+    return {
+      title: String(parsed?.title || "").trim(),
+      lines: result,
+      model,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function alignLyricsWithGemini({ audioPath, plainLines, duration, tmpDir }) {
-  const ai = getGeminiClient();
-  if (!ai || !audioPath || !plainLines.length) return null;
+  if (!audioPath || !plainLines.length) return null;
 
-  const compactAudio = path.join(tmpDir, "sync-gemini.mp3");
   try {
-    await runFfmpeg([
-      "-y",
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-i",
-      audioPath,
-      "-t",
-      String(duration),
-      "-ac",
-      "1",
-      "-ar",
-      "16000",
-      "-b:a",
-      "32k",
-      compactAudio,
-    ]);
-    const audioBuf = await fs.readFile(compactAudio);
-    if (!audioBuf.length || audioBuf.length > 4 * 1024 * 1024) return null;
+    const audioBuf = await encodeCompactSyncAudio(audioPath, duration, tmpDir);
+    if (!audioBuf) return null;
 
     const numbered = plainLines.map((line, i) => `${i}: ${line}`).join("\n");
     const prompt = [
-      `Listen to this ${duration.toFixed(1)}-second music clip and align each numbered lyric line to when it is actually sung.`,
+      `Listen carefully to the vocals, melody, and pauses in this ${duration.toFixed(1)}-second music clip.`,
+      `Align each numbered lyric line to the exact start and end second when the vocalist sings that phrase (respecting instrumental gaps and holds).`,
       `Return ONLY valid JSON: an array of objects [{"i":0,"start":0.5,"end":3.2}, ...] for every index 0..${plainLines.length - 1}.`,
       `Rules: 0 <= start < end <= ${duration.toFixed(2)}, strictly non-decreasing start times, no markdown fences, no commentary.`,
       `Lines:\n${numbered}`,
     ].join("\n");
 
-    const models = [...new Set([config.geminiModel || "gemini-3.5-flash-lite", "gemini-flash-lite-latest"].filter(Boolean))];
-    let rawOut = "";
-    for (const model of models) {
-      try {
-        const resp = await ai.models.generateContent({
-          model,
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { inlineData: { mimeType: "audio/mp3", data: audioBuf.toString("base64") } },
-                { text: prompt },
-              ],
-            },
-          ],
-          config: { temperature: 0.1, responseMimeType: "application/json" },
-        });
-        rawOut = resp.text || "";
-        if (rawOut.trim()) break;
-      } catch {}
-    }
+    const { text: rawOut } = await routeAudio({
+      audioBuffer: audioBuf,
+      mimeType: "audio/mp3",
+      prompt,
+      json: true,
+      temperature: 0.1,
+    });
 
     const match = rawOut.match(/\[[\s\S]*\]/);
     if (!match) return null;
@@ -467,7 +506,7 @@ export async function alignLyricsWithGemini({ audioPath, plainLines, duration, t
     if (byIdx.size < Math.ceil(plainLines.length * 0.6)) return null;
 
     const result = [];
-    let cursor = 0.15;
+    let cursor = 0.1;
     for (let i = 0; i < plainLines.length; i++) {
       const hit = byIdx.get(i);
       const remaining = plainLines.length - i;
@@ -481,9 +520,79 @@ export async function alignLyricsWithGemini({ audioPath, plainLines, duration, t
     return result;
   } catch {
     return null;
-  } finally {
-    await fs.unlink(compactAudio).catch(() => {});
   }
+}
+
+/**
+ * Fallback musical rhythm estimator via active text AI Router (Dahl / Gemini / Claude)
+ * when audio-level alignment is unavailable (e.g. only Dahl key configured).
+ */
+export async function estimateMusicalTimingsWithAi(plainLines, duration) {
+  if (!plainLines.length) return null;
+  try {
+    const numbered = plainLines.map((l, i) => `${i}: ${l}`).join("\n");
+    const prompt = [
+      `Estimate natural sung musical timings for these ${plainLines.length} lyric lines fitting inside a ${duration.toFixed(1)}-second clip (accounting for syllable cadence, emotional holds, and short breaths between phrases).`,
+      `Return ONLY JSON: {"lines":[{"i":0,"start":0.4,"end":3.1}]}`,
+      `Rules: 0 <= start < end <= ${(duration - 0.2).toFixed(2)}, strictly increasing starts, no commentary.`,
+      numbered,
+    ].join("\n");
+
+    const { text, provider } = await routeText({ prompt, json: true, temperature: 0.2, timeoutMs: 15000 });
+    const match = text.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    const parsed = JSON.parse(match[0]);
+    const list = Array.isArray(parsed?.lines) ? parsed.lines : [];
+    if (list.length < Math.ceil(plainLines.length * 0.7)) return null;
+
+    const byIdx = new Map();
+    for (const item of list) {
+      const i = Number(item?.i);
+      const s = Number(item?.start);
+      const e = Number(item?.end);
+      if (Number.isInteger(i) && i >= 0 && i < plainLines.length && Number.isFinite(s) && Number.isFinite(e)) {
+        byIdx.set(i, { s, e });
+      }
+    }
+
+    const out = [];
+    let cur = 0.25;
+    for (let i = 0; i < plainLines.length; i++) {
+      const hit = byIdx.get(i);
+      const rem = plainLines.length - i;
+      const slot = Math.max(0.5, (duration - 0.35 - cur) / rem);
+      const start = hit ? clamp(hit.s, cur, Math.max(cur, duration - 0.55)) : cur;
+      const end = hit ? clamp(hit.e, start + 0.4, duration - 0.15) : clamp(start + slot * 0.9, start + 0.4, duration - 0.15);
+      out.push({ text: plainLines[i], start, end });
+      cur = Math.min(duration - 0.4, end + 0.04);
+    }
+    return { lines: out, provider };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Gently nudges lyric starts off dead silence onto nearby vocal/beat energy onsets.
+ */
+export function snapTimingsToAudioEnergy(timedLines, energy, fps, duration) {
+  if (!energy || !energy.length || !timedLines.length) return timedLines;
+  return timedLines.map((line, idx) => {
+    const f0 = clamp(Math.floor(line.start * fps), 0, energy.length - 1);
+    if (energy[f0] >= 0.18) return line;
+    const maxLook = Math.min(energy.length - 1, f0 + Math.round(fps * 0.4));
+    for (let f = f0 + 1; f <= maxLook; f++) {
+      if (energy[f] >= 0.22) {
+        const snappedStart = f / fps;
+        const nextLimit = timedLines[idx + 1] ? timedLines[idx + 1].start - 0.15 : duration - 0.2;
+        if (snappedStart < line.end - 0.35 && snappedStart < nextLimit) {
+          return { ...line, start: snappedStart };
+        }
+        break;
+      }
+    }
+    return line;
+  });
 }
 
 export function buildProportionalTimings(plainLines, duration) {
@@ -1460,18 +1569,19 @@ export async function renderLirikKodeVideo({
 
   const theme = resolveTheme(themeKey);
   const safeDur = clamp(Number(duration) || 20, LK_MIN_DURATION, LK_MAX_DURATION);
-  const doc = buildCodeDocument(timedLines, title, theme.lang);
-  const { sprites, maxLineW } = buildLineSprites(doc, theme);
-  const panelW = Math.max(2800, maxLineW + 1400);
-  const panelH = sprites.length * LINE_HEIGHT + 120;
-  const particles = createParticles(theme.particles, theme.particles === "bokeh" ? 16 : 32);
-
   let energy = null;
   if (audioPath) {
     try {
       energy = await audioEnergy(audioPath, safeDur, LK_FPS);
-    } catch {}
+    } catch { }
   }
+
+  const syncedLines = snapTimingsToAudioEnergy(timedLines, energy, LK_FPS, safeDur);
+  const doc = buildCodeDocument(syncedLines, title, theme.lang);
+  const { sprites, maxLineW } = buildLineSprites(doc, theme);
+  const panelW = Math.max(2800, maxLineW + 1400);
+  const panelH = sprites.length * LINE_HEIGHT + 120;
+  const particles = createParticles(theme.particles, theme.particles === "bokeh" ? 16 : 32);
 
   const mainCanvas = createCanvas(LK_WIDTH, LK_HEIGHT);
   const ctx = mainCanvas.getContext("2d");

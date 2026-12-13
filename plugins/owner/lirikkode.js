@@ -6,6 +6,7 @@ import yts from "yt-search";
 import {
   alignLyricsWithGemini,
   buildProportionalTimings,
+  estimateMusicalTimingsWithAi,
   fetchLrclibLyrics,
   LK_MAX_DURATION,
   LK_MIN_DURATION,
@@ -15,7 +16,9 @@ import {
   sliceLrcWindow,
   THEME_ALIASES,
   THEMES,
+  transcribeTimedLyricsFromAudio,
 } from "../../src/lib/lirikkode.js";
+import { loadRouterConfig } from "../../src/lib/aiRouter.js";
 import { clamp, grab, lookupTrack, runFfmpeg, splitSongQuery, videoInfo } from "../../src/lib/postermusic/shared.js";
 import { OmDownloader } from "../../src/omdown.js";
 import DATA_PATHS from "../../src/paths.js";
@@ -229,13 +232,13 @@ export default {
       return m.reply(
         res.format(
           m.prefix,
-          "lk <judul lagu> [| tema]",
+          "lk <judul / |tema>",
           [
-            "Hindia - Evaluasi",
             "Hindia - Evaluasi | daun",
-            "senja (reply audio + lirik di baris baru)",
+            "|daun (reply audio/VN — lirik otomatis didengar AI)",
+            "senja (reply audio + tulis lirik di baris baru)",
           ],
-          "Tema: sinematik (1), bawahair (2), daun (3), senja (4). Opsi opsional: durasi=20, start=45.",
+          "Tema: sinematik (1), bawahair (2), daun (3), senja (4). Opsi opsional: durasi=20, start=1:04.",
           "Video Lirik Kode (Maks. 30 Detik, Khusus Owner)"
         )
       );
@@ -358,31 +361,67 @@ export default {
         clipAudioPath,
       ]);
 
-      // If still no timedLines, align plain lyrics via Gemini (hybrid) or fallback proportional
+      // If still no timedLines:
+      // - If user replied audio with NO lyrics -> transcribe & timestamp directly from audio (Gemini)
+      // - If user gave plain lyrics -> align to audio vocals (Gemini) -> rhythm AI Router (Dahl/Claude) -> proportional
       if (!timedLines.length) {
+        const routerCfg = loadRouterConfig();
+
         if (!userPlain.length) {
-          throw new Error(
-            `Lirik tidak ditemukan untuk "${trackTitle}". Tulis lirik di baris baru setelah command ya.`
-          );
-        }
-
-        if (opts.sync !== "rata" && process.env.GEMINI_API_KEY) {
-          await editStatus(sock, m.from, statusMsg, res.wait("Menyelaraskan timing lirik dengan audio (Gemini)..."));
-          const aligned = await alignLyricsWithGemini({
-            audioPath: clipAudioPath,
-            plainLines: userPlain,
-            duration,
-            tmpDir,
-          });
-          if (aligned?.length) {
-            timedLines = aligned;
-            syncLabel = "Gemini auto-sync";
+          if (audioSource) {
+            if (!routerCfg.gemini.apiKey) {
+              throw new Error(
+                "Reply audio tanpa teks lirik membutuhkan GEMINI_API_KEY (set di .env atau `.airoute setkey gemini <key>`), atau tulis lirik di baris baru."
+              );
+            }
+            await editStatus(sock, m.from, statusMsg, res.wait("Mendengarkan audio & menyusun lirik otomatis (AI)..."));
+            const auto = await transcribeTimedLyricsFromAudio({
+              audioPath: clipAudioPath,
+              duration,
+              tmpDir,
+            });
+            if (!auto?.lines?.length) {
+              throw new Error(
+                "Vokal/lirik tidak terdeteksi jelas dari audio ini. Coba tulis lirik manual di baris baru setelah command."
+              );
+            }
+            timedLines = auto.lines;
+            if (!opts.title && (!trackTitle || trackTitle === "LirikKode") && auto.title) {
+              trackTitle = auto.title;
+            }
+            syncLabel = `AI audio (${auto.model})`;
+          } else {
+            throw new Error(
+              `Lirik tidak ditemukan untuk "${trackTitle}". Tulis lirik di baris baru setelah command ya.`
+            );
           }
-        }
+        } else {
+          if (opts.sync !== "rata" && routerCfg.gemini.apiKey) {
+            await editStatus(sock, m.from, statusMsg, res.wait("Menyelaraskan lirik ke vokal & nada (Gemini)..."));
+            const aligned = await alignLyricsWithGemini({
+              audioPath: clipAudioPath,
+              plainLines: userPlain,
+              duration,
+              tmpDir,
+            });
+            if (aligned?.length) {
+              timedLines = aligned;
+              syncLabel = "Gemini vocal-sync";
+            }
+          }
 
-        if (!timedLines.length) {
-          timedLines = buildProportionalTimings(userPlain, duration);
-          syncLabel = "proporsional";
+          if (!timedLines.length && opts.sync !== "rata") {
+            const aiRhythm = await estimateMusicalTimingsWithAi(userPlain, duration);
+            if (aiRhythm?.lines?.length) {
+              timedLines = aiRhythm.lines;
+              syncLabel = `AI rhythm (${aiRhythm.provider})`;
+            }
+          }
+
+          if (!timedLines.length) {
+            timedLines = buildProportionalTimings(userPlain, duration);
+            syncLabel = "proporsional";
+          }
         }
       }
 
