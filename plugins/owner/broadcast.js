@@ -141,9 +141,9 @@ const broadcastgcPlugin = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
-          "Halo semuanya! Ada pengumuman penting hari ini.",
-          "Opsi perintah:\n• .broadcastgc list (Melihat daftar & status grup)\n• .broadcastgc toggle <no/JID> (Kecualikan/aktifkan grup)",
+          `${command} <pesan / opsi>`,
+          ["Halo semuanya! Ada pengumuman penting hari ini.", "list (lihat daftar grup)", "toggle 1 (kecualikan/aktifkan grup)"],
+          "Bisa juga reply teks/media untuk disiarkan ke seluruh grup aktif.",
           "Broadcast Pesan ke Grup"
         )
       );
@@ -279,10 +279,10 @@ const tochannelPlugin = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
-          ["", "caption baru", "PackName|Author", "120363xxx@newsletter", "inspect"],
-          "Reply pesan, media, stiker audio, atau sticker pack yang ingin diteruskan ke saluran",
-          "Meneruskan pesan, media, stiker audio, atau sticker pack ke saluran (newsletter)"
+          `${command} [caption / PackName|Author / jid]`,
+          ["(reply pesan / media)", "caption baru", "PackName|Author", "120363xxx@newsletter", "inspect"],
+          "Reply pesan, media, stiker audio, atau sticker pack yang ingin diteruskan ke saluran.",
+          "Teruskan Pesan / Media ke Saluran (Newsletter)"
         )
       );
     }

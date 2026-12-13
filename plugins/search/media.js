@@ -81,10 +81,10 @@ const song = {
       return m.reply(
         res.format(
           m.prefix ?? ".",
-          command,
+          `${command} <judul lagu>`,
           "Marshmello Alone",
-          "Masukkan judul lagu atau nama musisi yang ingin diputar",
-          "Pencarian dan pemutar lagu dari Apple Music"
+          "Masukkan judul lagu atau nama musisi yang ingin diputar.",
+          "Pencarian & Pemutar Lagu Apple Music"
         )
       );
     }
@@ -436,7 +436,7 @@ const lirik = {
       return m.reply(
         res.format(
           m.prefix ?? ".",
-          command,
+          `${command} [sync] <judul>`,
           ["Hindia Evaluasi", "sync Hindia Evaluasi", ".liriksync Coldplay Yellow"],
           "Ketik `.lirik <judul>` untuk lirik normal, atau `.lirik sync <judul>` / `.liriksync <judul>` untuk lirik synced [mm:ss] dari LRCLib.",
           "Pencarian Lirik Lagu (Normal & Synced)"

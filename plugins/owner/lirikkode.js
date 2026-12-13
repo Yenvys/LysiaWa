@@ -221,7 +221,7 @@ export default {
   cmd: ["lirikkode", "lk", "lyriccode", "lirikcode"],
   category: "owner",
   desc: "Buat video animasi lirik gaya editor kode (khusus owner / calon fitur premium)",
-  exec: async (m, { sock, isOwner }) => {
+  exec: async (m, { sock, isOwner, command }) => {
     // shortcut: owner-only guard, swap to premium check when premium tier is added
     if (!isOwner) {
       return m.reply(res.error("Fitur *Lirik Kode* saat ini khusus Owner (akan dibuka untuk Premium nanti)."));
@@ -234,7 +234,7 @@ export default {
       return m.reply(
         res.format(
           m.prefix,
-          "lk <judul / |tema>",
+          `${command} <judul / |tema>`,
           [
             "Hindia - Evaluasi | daun",
             "|daun (reply audio/VN — lirik otomatis didengar AI)",

@@ -25,7 +25,15 @@ function createRolePlugin(action, cmd, desc, promptNote, successVerb, failPrefix
 
       const targets = resolveTargets(m, query);
       if (!targets.length) {
-        return m.reply(res.format(m.prefix, command, "@tag atau reply pesan target", promptNote));
+        return m.reply(
+          res.format(
+            m.prefix,
+            `${command} <@tag / reply>`,
+            ["@user", "(reply pesan target)"],
+            "Tag atau balas pesan member yang ingin diubah jabatannya.",
+            promptNote
+          )
+        );
       }
 
       try {

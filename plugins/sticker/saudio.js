@@ -775,18 +775,17 @@ export default {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} [PackName|Author] [crop]`,
           [
-            "",
+            "(kirim / reply foto atau video)",
             "crop",
             "PackName|Author",
             "PackName|Author crop",
           ],
-          "Kirim atau reply foto/video (durasi audio video > 36 detik otomatis dipotong, animasi stiker dimaksimalkan s.d. 10-12 detik).\n" +
-          "Opsi:\n" +
-          "• Tambahkan 'crop' atau '-c' agar video/foto lonjong di-crop menjadi kotak 1:1.\n" +
-          "• Jika foto statis, kirim/reply audio setelah bot merespon sesi.",
-          "Membuat stiker gambar atau GIF bersuara (Audio Sticker)"
+          "Kirim atau reply foto/video (durasi audio > 36 detik otomatis dipotong, animasi maks 10-12 detik).\n" +
+          "• Tambahkan `crop` atau `-c` agar foto/video lonjong di-crop kotak 1:1\n" +
+          "• Jika foto statis, kirim/reply audio setelah bot membuka sesi",
+          "Buat Stiker Gambar / GIF Bersuara (Audio Sticker)"
         )
       );
     }

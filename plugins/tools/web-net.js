@@ -20,8 +20,28 @@ const fetchTool = {
   category: "tools",
   desc: "Ambil data atau unduh media dari URL secara otomatis",
   exec: async (m, { sock, query, command }) => {
-    if (!query) return m.reply(res.format(m.prefix, command, `<url_target>`));
-    if (!/^https?:\/\//i.test(query)) return m.reply(res.format(m.prefix, command, `https://...`));
+    if (!query) {
+      return m.reply(
+        res.format(
+          m.prefix,
+          `${command} <url>`,
+          "https://api.github.com",
+          "Ambil respons JSON/teks atau unduh media langsung dari URL.",
+          "Ambil Data & Media dari URL (HTTP Fetch)"
+        )
+      );
+    }
+    if (!/^https?:\/\//i.test(query)) {
+      return m.reply(
+        res.format(
+          m.prefix,
+          `${command} <url>`,
+          "https://api.github.com",
+          "URL harus diawali http:// atau https://.",
+          "Ambil Data & Media dari URL (HTTP Fetch)"
+        )
+      );
+    }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
@@ -117,7 +137,7 @@ const ssweb = {
     const rawTarget = args[0] || (m.quoted ? m.quoted.text || "" : text);
     if (!rawTarget) {
       return m.reply(
-        res.format(m.prefix, command, "https://github.com", "Kirim URL website yang ingin diambil tangkapan layarnya.", "Web Screenshot Tool")
+        res.format(m.prefix, `${command} <url>`, "https://github.com", "Kirim URL website yang ingin diambil tangkapan layarnya.", "Web Screenshot Tool")
       );
     }
 
@@ -152,7 +172,7 @@ const iplookup = {
   desc: "Mengecek informasi detail lokasi dan provider alamat IP",
   exec: async (m, { sock, text, command }) => {
     if (!text) {
-      return m.reply(res.format(m.prefix, command, "1.1.1.1", "Ketik alamat IP publik yang ingin dicek.", "IP Lookup & Info Geolocation"));
+      return m.reply(res.format(m.prefix, `${command} <ip / domain>`, "1.1.1.1", "Ketik alamat IP publik yang ingin dicek.", "IP Lookup & Info Geolocation"));
     }
 
     const ip = text.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
@@ -224,7 +244,7 @@ const getweb = {
     const rawTarget = (args?.[0] || query || text || (m.quoted ? m.quoted.text : "") || "").trim();
     if (!rawTarget) {
       return m.reply(
-        res.format(m.prefix, command, "https://example.com", "Ketik URL website yang ingin disedot asetnya.", "Download Web Page Assets (ZIP)")
+        res.format(m.prefix, `${command} <url>`, "https://example.com", "Ketik URL website yang ingin disedot asetnya.", "Download Web Page Assets (ZIP)")
       );
     }
 

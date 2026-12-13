@@ -748,9 +748,9 @@ const rvo = {
         res.format(
           usedPrefix,
           command,
-          "",
-          "Reply pesan viewOnce nya!",
-          "Membongkar isi pesan media sekali lihat (View Once)"
+          "(reply pesan View Once)",
+          "Balas (reply) foto, video, atau VN sekali lihat (View Once) yang ingin dibongkar.",
+          "Membongkar Pesan Media Sekali Lihat (View Once)"
         )
       );
     }

@@ -202,9 +202,9 @@ const anichinPlugin = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <judul / url>`,
           ["swallowed star", "https://anichin.moe/swallowed-star/", "https://anichin.moe/swallowed-star-episode-253-subtitle-indonesia/ -720p"],
-          "Cari judul donghua (reply nomor untuk lihat detail + poster, lalu reply `<episode> -<resolusi>` untuk download dokumen MP4).\nResolusi tersedia: `-360p`, `-480p`, `-720p` (default), `-1080p`.",
+          "Cari judul donghua (reply nomor untuk detail + poster, lalu reply `<episode> -<resolusi>` untuk download MP4).\n• Resolusi: `-360p`, `-480p`, `-720p` (default), `-1080p`",
           "Anichin Donghua Search & Downloader"
         )
       );

@@ -268,8 +268,7 @@ const autosetPlugin = {
       `• *Auto React:* ${ctx.handler?.autoreact ? "✅ ON" : "❌ OFF"}`,
       `• *Auto Reject:* ${ctx.handler?.autoreject ? "✅ ON" : "❌ OFF"}`,
       `• *Defense:* ${defCfg?.active ? "✅ ON" : "❌ OFF"}`,
-      "",
-      "Alias lama .autoread, .autoreact, .autoreject, .defense, .skip, .smp tetap jalan.",
+      "• Alias lama: `.autoread`, `.autoreact`, `.autoreject`, `.defense`, `.skip`, `.smp`",
     ].join("\n");
 
     return m.reply(
@@ -310,8 +309,7 @@ const setbotPlugin = {
     const info = [
       `• *Mode:* ${(ctx.handler?.mode || "-").toUpperCase()}`,
       `• *Prefix:* ${ctx.handler?.prefix?.filter(Boolean).join(", ") || "none"}`,
-      "",
-      "Alias lama .setnamebot, .setpp, .setprefix, .mode tetap jalan.",
+      "• Alias lama: `.setnamebot`, `.setpp`, `.setprefix`, `.mode`",
     ].join("\n");
 
     return m.reply(

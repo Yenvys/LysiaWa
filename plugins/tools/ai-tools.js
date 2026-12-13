@@ -72,7 +72,7 @@ const ocr = {
         res.format(
           m.prefix,
           command,
-          "",
+          "(kirim / reply foto teks)",
           "Kirim atau reply foto / gambar bertuliskan teks yang ingin diekstrak.",
           "Optical Character Recognition (OCR)"
         )
@@ -159,7 +159,7 @@ const transcribe = {
         res.format(
           m.prefix,
           command,
-          "",
+          "(kirim / reply VN atau audio)",
           "Kirim VN / Audio atau balas (reply) rekaman suara yang ingin ditranskripsikan.",
           "Transkrip Audio / Suara ke Teks"
         )
@@ -247,9 +247,10 @@ const tts = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} [kode_bahasa] <teks>`,
           ["id Halo semuanya", "en Hello world"],
-          "Kode bahasa bersifat opsional (default: id)"
+          "Kode bahasa bersifat opsional (default: id).",
+          "Ubah Teks Menjadi Audio Suara (TTS)"
         )
       );
     }
@@ -327,10 +328,10 @@ const translate = {
       return m.reply(
         res.format(
           m.prefix,
-          "tr [bahasa] <teks>",
+          `${command} [bahasa] <teks>`,
           ["en Halo dunia", "id Good morning", "ja (sambil reply pesan)", "? (melihat daftar kode bahasa)"],
-          "Bisa langsung mengetik teks atau me-reply pesan yang ingin diterjemahkan",
-          "Menerjemahkan teks ke berbagai bahasa"
+          "Bisa langsung mengetik teks atau me-reply pesan yang ingin diterjemahkan.",
+          "Menerjemahkan Teks ke Berbagai Bahasa"
         )
       );
     }

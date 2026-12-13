@@ -86,14 +86,14 @@ async function runDeepSeek(m, sock, rawInput, command = "deepseek") {
     return m.reply(
       res.format(
         m.prefix,
-        command,
+        `${command} <pertanyaan>`,
         [
           "jelaskan teori kuantum dengan sederhana",
           "--think selesaikan persamaan x^2 - 5x + 6 = 0",
           "--search berita teknologi hari ini",
           "reset (mulai sesi chat baru)",
         ],
-        "Mendukung mode DeepThink (`--think` / `.dsr1`), Web Search (`--search`), analisis gambar/file (reply media), dan lanjutan chat (reply balasan bot).",
+        "Mendukung DeepThink (`--think` / `.dsr1`), Web Search (`--search`), analisis gambar/file (reply media), dan lanjut chat (reply balasan bot).",
         "DeepSeek AI Assistant"
       )
     );

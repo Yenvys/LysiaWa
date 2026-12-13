@@ -809,9 +809,9 @@ const musicvid = {
           "Bisa langsung ketik judul lagu (background otomatis dari cover album) ATAU kirim/reply foto untuk background kustom. Maks 5 lagu dipisahkan `|`.\n" +
           "• `model=` `orbit` (default), `vinyl`, atau `card`\n" +
           "• `ratio=` `9:16` (default), `4:5`, `1:1`, atau `16:9`\n" +
-          "• `duration=` 5–30 detik (default 12)\n" +
-          "• `start=` detik mulai lagu (default 35)",
-          "Video Animasi Kartu Musik Lokal (Tanpa API Key)"
+          "• `duration=` 5–30 detik (default 12) | `start=` detik mulai (default 35)\n" +
+          "• Mode Poster 3D: `.musicvid poster` atau pakai alias `.pm1`–`.pm4`",
+          "Video & Poster Animasi Kartu Musik Lokal (2-in-1)"
         )
       );
     }

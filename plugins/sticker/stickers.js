@@ -43,7 +43,13 @@ const brat = {
   exec: async (m, { sock, query, command }) => {
     if (!query) {
       return m.reply(
-        res.format(m.prefix, command, "teks stiker brat", `Gunakan ${m.prefix}bratv untuk versi animasi/video`)
+        res.format(
+          m.prefix,
+          `${command} <teks>`,
+          "teks stiker brat",
+          `Gunakan ${m.prefix}bratv untuk versi animasi/video.`,
+          "Buat Stiker Teks Brat Album"
+        )
       );
     }
 
@@ -94,14 +100,22 @@ const qc = {
   cmd: ["qc", "quote"],
   category: "sticker",
   desc: "Membuat stiker Quote Chat WhatsApp dengan rendering cepat (Sharp Engine)",
-  exec: async (m, { sock, args }) => {
+  exec: async (m, { sock, args, command }) => {
     const target = m.quoted || m;
     let text = args.join(" ");
     if (!text && m.quoted) text = m.quoted.text || m.quoted.body || m.quoted.query || "";
 
     const isImage = target.type === "imageMessage" || (target.mimetype && target.mimetype.startsWith("image/"));
     if (!text && !isImage) {
-      return m.reply(res.format(m.prefix, "qc", "Halo dunia", "Kirim atau reply pesan (teks/gambar) untuk dibuat stiker quote"));
+      return m.reply(
+        res.format(
+          m.prefix,
+          `${command} <teks>`,
+          ["Halo dunia", "(reply pesan / gambar)"],
+          "Kirim atau reply pesan (teks/gambar) untuk dibuat stiker quote chat.",
+          "Buat Stiker Quote Chat WhatsApp"
+        )
+      );
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
@@ -360,10 +374,10 @@ const smeme = {
         return m.reply(
           res.format(
             m.prefix,
-            command,
+            `${command} <teks atas | bawah>`,
             "ketika error | malah tambah error",
-            "Kirim atau reply gambar. Gunakan pemisah | untuk teks atas & bawah",
-            "Membuat gambar meme dengan teks atas dan bawah"
+            "Kirim atau reply gambar. Gunakan pemisah `|` untuk teks atas & bawah.",
+            "Buat Stiker Meme Gambar"
           )
         );
       }

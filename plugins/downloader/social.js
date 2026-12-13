@@ -391,10 +391,10 @@ const ig = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <url> [-mp3]`,
           ["https://www.instagram.com/reel/...", "https://www.instagram.com/reel/... -mp3"],
-          "Kirim atau reply link Instagram (reels, post, video, atau carousel).\nTambahkan `-mp3` untuk mengirim media + audio MP3.",
-          "Download video/foto dari Instagram"
+          "Kirim atau reply link Instagram (reels, post, video, atau carousel). Tambahkan `-mp3` untuk media + audio MP3.",
+          "Download Video & Foto Instagram"
         )
       );
     }
@@ -504,10 +504,10 @@ const tt = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <url> [-mp3]`,
           ["https://vt.tiktok.com/...", "https://vt.tiktok.com/... -mp3"],
-          "Kirim atau reply link video/foto TikTok (tanpa watermark dan slideshow).\nTambahkan `-mp3` untuk mengirim media + audio MP3.",
-          "Download video/foto TikTok"
+          "Kirim atau reply link video/foto TikTok (tanpa watermark & slideshow). Tambahkan `-mp3` untuk media + audio MP3.",
+          "Download Video & Foto TikTok"
         )
       );
     }
@@ -562,10 +562,10 @@ const fb = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <url>`,
           "https://www.facebook.com/watch?v=...",
           "Kirim atau reply link video Facebook (Reels, Watch, atau Post).",
-          "Download video Facebook"
+          "Download Video Facebook"
         )
       );
     }
@@ -630,7 +630,7 @@ const twitter = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <url>`,
           "https://x.com/user/status/123456789",
           "Kirim atau reply tautan postingan Twitter/X yang ingin diunduh.",
           "Twitter / X Downloader"
@@ -791,7 +791,7 @@ const threads = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <url>`,
           "https://www.threads.net/@user/post/...",
           "Kirim atau reply link postingan Threads (video/foto/GIF).",
           "Threads Media Downloader"

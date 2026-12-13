@@ -354,7 +354,7 @@ const stabilize = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} [ringan|sedang|kuat|tripod]`,
           ["ringan", "sedang", "kuat", "tripod"],
           "Balas / reply video yang ingin distabilkan gerakannya.",
           "Video Stabilizer - FFmpeg Natural Motion Smoothing"

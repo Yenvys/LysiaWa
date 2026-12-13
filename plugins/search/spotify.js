@@ -207,10 +207,10 @@ export default {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <judul / artis>`,
           "lathi",
-          "Masukkan kata kunci judul lagu atau nama penyanyi",
-          "Cari dan dengarkan lagu dari Spotify"
+          "Masukkan kata kunci judul lagu atau nama penyanyi.",
+          "Cari & Dengarkan Lagu Spotify"
         )
       );
     }

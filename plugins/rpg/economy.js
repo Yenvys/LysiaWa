@@ -46,7 +46,20 @@ const bank = {
 
       const action = command.toLowerCase();
       const amount = args[0];
-      if (!amount) return m.reply(`Contoh penggunaan:\n${m.prefix ?? "."}${action} 1000 atau ${m.prefix ?? "."}${action} all`);
+      if (!amount) {
+        const isWd = ["wd", "tarik", "withdraw"].includes(action);
+        return m.reply(
+          res.format(
+            m.prefix,
+            `${action} <nominal | all>`,
+            ["1000", "all"],
+            isWd
+              ? "Tarik saldo tabungan Bank ke dompetmu."
+              : "Simpan Yen dari dompet ke Bank agar aman dari rob.",
+            isWd ? "Tarik Saldo Bank RPG" : "Simpan Yen ke Bank RPG"
+          )
+        );
+      }
 
       if (action === "deposit" || action === "nabung" || action === "dp") {
         const totalDepo = amount === "all" ? user.yen : parseInt(amount, 10);

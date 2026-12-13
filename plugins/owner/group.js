@@ -32,10 +32,10 @@ const joinPlugin = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
-          "<link_grup>",
-          "Tempelkan atau reply tautan undangan grup WhatsApp (chat.whatsapp.com/...)",
-          "Memasukkan bot ke grup melalui tautan undangan"
+          `${command} <link_grup>`,
+          "https://chat.whatsapp.com/xxxxxxxx",
+          "Tempelkan atau reply tautan undangan grup WhatsApp (chat.whatsapp.com/...).",
+          "Memasukkan Bot ke Grup via Tautan Undangan"
         )
       );
     }

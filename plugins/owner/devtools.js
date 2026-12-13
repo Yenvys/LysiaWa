@@ -95,7 +95,7 @@ const evalPlugin = {
   desc: "Evaluate JavaScript code (timeout: 10s)",
   exec: async (m, { query, command }) => {
     if (!m.isOwner) return m.reply(res.owner);
-    if (!query) return m.reply(res.format(m.prefix, command, "1 + 1", "Masukkan kode skrip JavaScript yang ingin dievaluasi (Timeout: 10s)", "Mengeksekusi kode skrip JavaScript"));
+    if (!query) return m.reply(res.format(m.prefix, `${command} <kode_js>`, "1 + 1", "Masukkan kode skrip JavaScript yang ingin dievaluasi (Timeout: 10s).", "Mengeksekusi Kode JavaScript"));
 
     try {
       const result = await Promise.race([
@@ -127,10 +127,10 @@ const execPlugin = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <perintah>`,
           ["git status", "ls -la", "cat package.json", "cat -n src/config.js", "df -h", "tree src"],
-          "Sandbox terminal read-only (operator shell & path sensitif diblokir, timeout 10s)",
-          "Menjalankan perintah diagnostik dalam sandbox"
+          "Sandbox terminal read-only (operator shell & path sensitif diblokir, timeout 10s).",
+          "Menjalankan Perintah Diagnostik Sandbox"
         )
       );
     }

@@ -34,9 +34,9 @@ function createGreetingPlugin({ key, cmd, desc, title, defaultExample, variables
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <on|off|set>`,
           ["on", "off", `set ${defaultExample}`],
-          `Status saat ini: *${current[key] ? "ON" : "OFF"}*\nTemplate aktif: ${current[`${key}Text`] || "Default"}\n\nVariabel yang didukung: ${variablesHint}`,
+          `• Status saat ini: *${current[key] ? "ON" : "OFF"}*\n• Template aktif: ${current[`${key}Text`] || "Default"}\n• Variabel: ${variablesHint}`,
           title
         )
       );
@@ -302,8 +302,7 @@ const antiPlugin = {
       `• *Anti-Link All:* ${g.antilinkall ? "✅ ON" : "❌ OFF"}`,
       `• *Anti-Delete:* ${g.antidelete ? "✅ ON" : "❌ OFF"}`,
       `• *Anti-Kudeta:* ${g.antikudeta ? "✅ ON" : "❌ OFF"}`,
-      "",
-      "Alias lama .antilink, .antidelete, .antikudeta tetap jalan.",
+      `• Alias lama: \`.antilink\`, \`.antidelete\`, \`.antikudeta\``,
     ].join("\n");
 
     return m.reply(

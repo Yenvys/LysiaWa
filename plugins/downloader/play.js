@@ -79,7 +79,15 @@ export default {
       : "";
     const inputQuery = (query || text || quotedText || "").trim();
     if (!inputQuery) {
-      return m.reply(res.format(m.prefix ?? usedPrefix ?? ".", command, "chase atlantic", "Cari judul lagu atau reply/masukkan URL YouTube"));
+      return m.reply(
+        res.format(
+          m.prefix ?? usedPrefix ?? ".",
+          `${command} <judul / url>`,
+          "chase atlantic",
+          "Cari judul lagu atau reply/masukkan URL YouTube.",
+          "Putar & Unduh Audio Lagu YouTube"
+        )
+      );
     }
 
     await conn.sendMessage(m.from, { react: { text: "⏳", key: m.key } });

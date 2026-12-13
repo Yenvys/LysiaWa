@@ -12,12 +12,29 @@ noMediaFn.valueOf = noMediaFn.toString;
 const formatWithPrefix = (str, pfx) => {
   if (!str || typeof str !== "string") return str;
   return str.replace(/(?<![a-zA-Z0-9_\$])\.([a-zA-Z][a-zA-Z0-9_-]*)\b/g, (match, word) => {
-    if (/^(mp3|mp4|jpg|jpeg|png|webp|gif|json|js|ts|pdf|docx|zip|rar|ogg|opus|html|txt|com|net|org|id|io|ai|us|me)$/i.test(word)) {
+    if (
+      /^(mp3|mp4|jpg|jpeg|png|webp|gif|mov|mkv|wav|flac|m4a|ogg|opus|json|js|mjs|ts|pdf|doc|docx|xls|xlsx|ppt|pptx|zip|rar|7z|html|xml|txt|csv|apk|com|net|org|id|io|ai|us|me|ly|vip|moe|win|cc|gg|xyz|web)$/i.test(
+        word
+      )
+    ) {
       return match;
     }
     return `${pfx}${word}`;
   });
 };
+
+const normalizeWaBold = (str) => String(str || "").replace(/\*\*([^*\n]+)\*\*/g, "*$1*");
+
+function splitExampleHint(raw) {
+  const s = String(raw || "").trim();
+  const m = s.match(/^(.*?)\s*\(([^()]+)\)\s*$/);
+  if (!m) return { code: s, hint: "" };
+  const left = m[1].trim();
+  const hint = m[2].trim();
+  // Jangan pisah jika bagian kiri diakhiri operator/tanda kode atau hint tidak mengandung huruf
+  if (!/[a-zA-Z]/.test(hint) || /[+\-*/=(]$/.test(left)) return { code: s, hint: "" };
+  return { code: left, hint };
+}
 
 export const res = {
   // Status templates (Bisa dipanggil res.error / res.error("pesan khusus"))
@@ -40,8 +57,8 @@ export const res = {
   // Format Standar Penggunaan Perintah
   format: (prefix, cmd, example, note = "", desc = "") => {
     const pfx = typeof prefix === "string" ? prefix : ".";
-    const cleanDesc = formatWithPrefix(desc, pfx);
-    const cleanNote = formatWithPrefix(note, pfx);
+    const cleanDesc = normalizeWaBold(formatWithPrefix(desc, pfx)).trim();
+    const cleanNote = normalizeWaBold(formatWithPrefix(note, pfx)).trim();
 
     let out = `*♯ FORMAT PENGGUNAAN*\n`;
     if (cleanDesc) {
@@ -53,39 +70,48 @@ export const res = {
     const cleanCmd = String(cmd).startsWith(".") ? String(cmd).slice(1) : String(cmd);
     out += `*Perintah:* \`${pfx}${cleanCmd}\`\n`;
 
-    const baseCmd = cleanCmd.replace(/\s*[<\[].*?[>\]]/g, "").trim();
+    const baseCmd = cleanCmd
+      .replace(/\s+(?:[<\[(@\-|].*)$/, "")
+      .replace(/\s*[<\[].*?[>\]]/g, "")
+      .trim();
 
     if (example !== null && example !== undefined && example !== false) {
-      const processEx = (ex) => {
-        let clean = String(ex).trim();
+      const renderEx = (ex) => {
+        const { code: rawCode, hint } = splitExampleHint(ex);
+        let clean = rawCode;
         if (clean.startsWith(".")) clean = `${pfx}${clean.slice(1)}`;
         clean = formatWithPrefix(clean, pfx);
 
-        if (clean.startsWith(`${pfx}${baseCmd}`)) return clean;
-        if (clean.startsWith(baseCmd)) return `${pfx}${clean}`;
-
-        return `${pfx}${baseCmd}${clean ? ` ${clean}` : ""}`;
+        let fullCmd;
+        if (clean && clean.startsWith(`${pfx}${baseCmd}`)) {
+          fullCmd = clean;
+        } else if (clean && (clean === baseCmd || clean.startsWith(`${baseCmd} `))) {
+          fullCmd = `${pfx}${clean}`;
+        } else {
+          fullCmd = `${pfx}${baseCmd}${clean ? ` ${clean}` : ""}`;
+        }
+        return hint ? `\`${fullCmd}\` — _${formatWithPrefix(hint, pfx)}_` : `\`${fullCmd}\``;
       };
 
       if (Array.isArray(example)) {
         out += `> *Contoh:*\n`;
         for (const ex of example) {
-          out += `> • \`${processEx(ex)}\`\n`;
+          out += `> • ${renderEx(ex)}\n`;
         }
       } else if (String(example).includes("\n")) {
         out += `> *Contoh:*\n`;
         const lines = String(example).split("\n");
         for (const l of lines) {
           const clean = l.replace(/^[>•\s\-_]+/, "").trim();
-          if (clean) out += `> • \`${processEx(clean)}\`\n`;
+          if (clean) out += `> • ${renderEx(clean)}\n`;
         }
       } else {
-        out += `> *Contoh:* \`${processEx(example)}\`\n`;
+        out += `> *Contoh:* ${renderEx(example)}\n`;
       }
     }
 
     if (cleanNote) {
-      let raw = cleanNote.trim();
+      let raw = cleanNote;
       if (raw.startsWith("_") && raw.endsWith("_")) {
         raw = raw.slice(1, -1).trim();
       }
@@ -98,8 +124,8 @@ export const res = {
         let foundPoint = false;
 
         for (const l of lines) {
-          const isBullet = /^[•\-\*]\s+/.test(l);
-          const isSubHeader = /^[A-Za-z0-9\s]+:\s*$/.test(l);
+          const isBullet = /^[•\-\*]\s+/.test(l) || /^\d+\.\s+/.test(l) || l.startsWith(">");
+          const isSubHeader = /^[*_]?[A-Za-z0-9\s/-]+[*_]?:\s*$/.test(l);
           if (isBullet || isSubHeader || foundPoint) {
             foundPoint = true;
             restLines.push(l);
@@ -108,25 +134,40 @@ export const res = {
           }
         }
 
-        let mainText = mainLines.join(" ").trim();
-        if (mainText.startsWith("_") && mainText.endsWith("_")) {
-          mainText = mainText.slice(1, -1).trim();
-        }
-
-        if (mainText) {
-          out += `*Catatan :* _${mainText}_\n`;
+        out += `\n`;
+        if (mainLines.length === 1 && restLines.length === 0) {
+          let mainText = mainLines[0];
+          if (mainText.startsWith("_") && mainText.endsWith("_")) {
+            mainText = mainText.slice(1, -1).trim();
+          }
+          out += `*Catatan:* _${mainText}_\n`;
         } else {
-          out += `*Catatan :*\n`;
-        }
-
-        for (const l of restLines) {
-          if (/^[•\-\*]\s+/.test(l)) {
-            const cleanBullet = l.replace(/^[•\-\*]\s*/, "").trim();
-            out += `> • ${cleanBullet}\n`;
-          } else if (l.startsWith(">")) {
-            out += `${l}\n`;
+          if (mainLines.length === 1) {
+            let mainText = mainLines[0];
+            if (mainText.startsWith("_") && mainText.endsWith("_")) {
+              mainText = mainText.slice(1, -1).trim();
+            }
+            out += `*Catatan:* _${mainText}_\n`;
           } else {
-            out += `${l}\n`;
+            out += `*Catatan:*\n`;
+            for (const ml of mainLines) {
+              out += `> • ${ml}\n`;
+            }
+          }
+
+          for (const l of restLines) {
+            if (/^[•\-\*]\s+/.test(l)) {
+              out += `> • ${l.replace(/^[•\-\*]\s*/, "").trim()}\n`;
+            } else if (/^\d+\.\s+/.test(l)) {
+              out += `> • ${l.replace(/^\d+\.\s*/, "").trim()}\n`;
+            } else if (l.startsWith(">")) {
+              out += `${l}\n`;
+            } else if (/^[*_]?[A-Za-z0-9\s/-]+[*_]?:\s*$/.test(l)) {
+              const label = l.replace(/^[*_]+|[*_]+$/g, "").trim();
+              out += `> *${label}*\n`;
+            } else {
+              out += `> • ${l}\n`;
+            }
           }
         }
       }

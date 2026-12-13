@@ -66,12 +66,23 @@ const apply = {
   cmd: ["apply", "lamar"],
   category: "rpg",
   desc: "Lamar pekerjaan yang tersedia",
-  exec: async (m, { args, sock }) => {
+  exec: async (m, { args, sock, command }) => {
     try {
       const user = await UserRPG.findOne({ noWa: m.sender });
       if (!user) return m.reply(`_Kamu belum daftar, ketik *${m.prefix ?? "."}daftar*_`);
 
       const jobId = args[0]?.toLowerCase();
+      if (!jobId) {
+        return m.reply(
+          res.format(
+            m.prefix,
+            `${command} <id_pekerjaan>`,
+            ["barista", "kurir", "cancel (batalkan interview)"],
+            `Lihat daftar ID pekerjaan yang tersedia di \`${m.prefix ?? "."}bursakerja\`.`,
+            "Melamar Pekerjaan RPG"
+          )
+        );
+      }
       if (user.pekerjaan && user.pekerjaan.toLowerCase() !== "pengangguran") {
         return m.reply(`_Kamu sudah memiliki pekerjaan sebagai *${user.pekerjaan}*!_\n\n_Ketik *${m.prefix ?? "."}resign* jika ingin keluar sebelum melamar baru._`);
       }

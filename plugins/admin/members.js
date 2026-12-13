@@ -100,7 +100,7 @@ const swgcPlugin = {
   cmd: ["swgc"],
   category: "admin",
   desc: "Mengirim ulang pesan atau media ke dalam grup (status whatsapp)",
-  exec: async (m, { sock, query }) => {
+  exec: async (m, { sock, query, command }) => {
     if (!m.isGroup) return m.reply(res.group);
     if (!m.isOwner && !m.isAdmin) return m.reply(res.admin);
 
@@ -132,7 +132,15 @@ const swgcPlugin = {
       } else {
         if (!query) {
           await m.react("❌");
-          return m.reply(res.format(m.prefix, "swgc", "Halo semua!", "Masukkan teks pesan atau reply media"));
+          return m.reply(
+            res.format(
+              m.prefix,
+              `${command} <teks / reply media>`,
+              ["Halo semua!", "(reply foto/video)"],
+              "Masukkan teks pesan atau balas media untuk dikirim sebagai Status Grup (SWGC).",
+              "Kirim Status WhatsApp Grup (SWGC)"
+            )
+          );
         }
         content.text = query;
       }

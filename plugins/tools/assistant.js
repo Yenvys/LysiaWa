@@ -228,7 +228,7 @@ const remind = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <waktu> <pesan>`,
           [
             "30m angkat jemuran",
             "2j15m rapat kelompok",

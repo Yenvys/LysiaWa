@@ -157,17 +157,17 @@ async function runClaudeChat(m, sock, rawInput, command = "claude") {
         return m.reply(
           res.format(
             m.prefix,
-            command,
+            `${command} <pertanyaan / opsi>`,
             [
               "jelasin bedanya async sama sync dong",
               "sonnet high review kode ini",
-              "models | list | new | reset",
+              "models (daftar model / list / new / reset)",
             ],
             `• Obrolan aktif: *${formatStatusLine()}*\n` +
             `• Default: *${cleanModelDisplayId(latestCfg.defaultModel)}* (${latestCfg.defaultEffort}) | Thinking: *${latestCfg.enableThinking ? "ON" : "OFF"}*\n` +
             `• Manajemen: \`.${command} models\`, \`list\`, \`new\`, \`rename\`, \`pin\`, \`unpin\`, \`del\`, \`use\`\n` +
             `• Setup Owner: \`.${command} setcookie\`, \`setorg\`, \`setmodel\`, \`seteffort\`, \`setthinking\``,
-            "Claude AI Assistant (Support teks, gambar, dokumen & ZIP)"
+            "Claude AI Assistant (Teks, Gambar, Dokumen & ZIP)"
           )
         );
       }

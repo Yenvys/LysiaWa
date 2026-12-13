@@ -28,7 +28,7 @@ export default {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <teks / url>`,
           "https://id.wikipedia.org/wiki/Kecerdasan_buatan",
           "Ketik teks panjang, URL artikel, atau balas (reply) pesan yang ingin dirangkum.",
           "AI Summarizer - Ringkas Teks & Artikel"

@@ -557,10 +557,10 @@ const mutePlugin = {
       return m.reply(
         res.format(
           m.prefix,
-          `${command} <@tag/reply/nomor>`,
-          ["@user", "list"],
-          "Member yang di-mute tidak dapat menggunakan bot dan setiap pesan yang dikirim akan dihapus otomatis.",
-          "Mute Member Grup"
+          `${command} <@tag/reply/nomor | off | list>`,
+          ["@user", "off @user (batalkan mute)", "list (daftar member di-mute)"],
+          "Member yang di-mute tidak dapat menggunakan bot dan setiap pesan yang dikirim akan dihapus otomatis. Alias `.unmute` & `.mutelist` tetap jalan.",
+          "Mute & Unmute Member Grup"
         )
       );
     }
@@ -699,7 +699,7 @@ const groupPlugin = {
         m.prefix,
         `${cmd} <open|close|locked|unlocked>`,
         ["open", "close", "locked", "unlocked"],
-        "• open / close: buka atau tutup obrolan grup\n• locked / unlocked: batasi izin edit info grup\nAlias lama .open, .close, .editinfo tetap jalan.",
+        "• *open / close:* buka atau tutup obrolan grup\n• *locked / unlocked:* batasi izin edit info grup\n• Alias lama: `.open`, `.close`, `.editinfo`",
         "Pengaturan Akses Grup"
       )
     );

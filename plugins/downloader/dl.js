@@ -212,9 +212,9 @@ export default {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <url>`,
           "https://vt.tiktok.com/...",
-          "Kirim atau reply tautan media (TikTok, IG, YouTube, Facebook, X, Threads, dll.)",
+          "Kirim atau reply tautan media (TikTok, IG, YouTube, Facebook, X, Threads, dll.).",
           "All-in-One Media Downloader"
         )
       );

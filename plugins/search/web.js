@@ -389,7 +389,7 @@ const google = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <kata kunci>`,
           "teknologi AI terbaru",
           "Ketik kata kunci yang ingin dicari di Google.",
           "Pencarian Google & Berita"
@@ -444,7 +444,7 @@ const gimage = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <kata kunci>`,
           "kucing anggora lucu",
           "Ketik kata kunci gambar yang ingin dicari di Google.",
           "Google Image Search"
@@ -503,10 +503,10 @@ const jurnal = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <topik>`,
           "data driven ui/ux design",
-          "Pencarian referensi jurnal ilmiah dan publikasi akademis dari Google Scholar",
-          "Cari artikel atau topik penelitian ilmiah"
+          "Pencarian referensi jurnal ilmiah dan publikasi akademis dari Google Scholar.",
+          "Cari Artikel & Jurnal Ilmiah"
         )
       );
     }
@@ -564,10 +564,10 @@ const wikipedia = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <topik>`,
           "Albert Einstein",
-          "Masukkan topik atau kata kunci ensiklopedia yang ingin dicari",
-          "Mencari artikel ensiklopedia di Wikipedia Indonesia"
+          "Masukkan topik atau kata kunci ensiklopedia yang ingin dicari.",
+          "Pencarian Artikel Wikipedia Indonesia"
         )
       );
     }

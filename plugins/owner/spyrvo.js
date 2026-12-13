@@ -99,8 +99,8 @@ const spyrvo = {
         pfx,
         `${command} <opsi>`,
         ["on", "off", "global on", "global off", "list"],
-        `Status chat ini: *${chatActive ? "AKTIF" : "NONAKTIF"}* • Mode Global: *${globalActive ? "AKTIF" : "NONAKTIF"}*\nHasil capture dikirim diam-diam ke PC Owner (tanpa pesan di grup).`,
-        "Auto-capture pesan View Once ke PC Owner"
+        `• Status chat ini: *${chatActive ? "AKTIF" : "NONAKTIF"}* | Mode Global: *${globalActive ? "AKTIF" : "NONAKTIF"}*\n• Hasil capture dikirim diam-diam ke PC Owner (tanpa pesan di grup).`,
+        "Auto-Capture Pesan View Once ke PC Owner"
       )
     );
   },

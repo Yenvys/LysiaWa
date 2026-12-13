@@ -155,9 +155,10 @@ async function runGemini(m, sock, command = "gemini", { isAutoReply = false } = 
       return m.reply(
         res.format(
           m.prefix,
-          command,
-          ["eh jelasin teori relativitas dong", "reset"],
-          "Bisa langsung ketik pesan atau reply chat/foto/video/audio."
+          `${command} <pertanyaan>`,
+          ["eh jelasin teori relativitas dong", "reset (mulai sesi baru)"],
+          "Bisa langsung ketik pesan atau reply chat/foto/video/audio.",
+          "Gemini AI Assistant (Teks & Media)"
         )
       );
     }

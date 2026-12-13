@@ -241,9 +241,9 @@ const removebg = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
-          "",
-          "Kirim atau balas (reply) foto yang ingin dihapus latar belakangnya.\nOpsional: tambahkan flag `doc` untuk hasil PNG transparan penuh.",
+          `${command} [doc]`,
+          ["(kirim / reply foto)", "doc (hasil PNG transparan penuh)"],
+          "Kirim atau balas (reply) foto yang ingin dihapus latar belakangnya.",
           "Hapus Background Foto Otomatis"
         )
       );
@@ -297,8 +297,8 @@ const fotolive = {
       return m.reply(
         res.format(
           m.prefix,
-          command,
-          "",
+          `${command}`,
+          "(reply video pendek)",
           "Balas / reply video pendek yang ingin dijadikan Live Photo.",
           "Live Photo Maker - WhatsApp iOS Style"
         )

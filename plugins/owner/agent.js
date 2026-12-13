@@ -908,7 +908,7 @@ export default {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <instruksi / opsi>`,
           [
             "buat plugin .pilih di plugins/tools/ buat milih 1 opsi random dipisah |",
             "-claude tambahin command .spin di plugins/tools/",
@@ -917,10 +917,10 @@ export default {
             "reset",
           ],
           `• Engine default: *${readDefaultEngine()}* (override pakai \`-ds\` / \`-claude\`, tambah \`-think\` untuk DeepThink)\n` +
-          "• Bisa kirim/reply **gambar, stiker, video, audio, atau file teks** agar Agent paham konteks visualnya.\n" +
-          "• *Reply* balasan Agent untuk lanjut ngobrol/revisi di sesi yang sama (khusus Owner), atau pakai `-new` untuk sesi baru.\n" +
-          "• Hak akses AI: bebas baca `src/` & `main.js`, tapi **hanya boleh menulis/edit di `plugins/` non-owner**.\n" +
-          "• Selesai editing → otomatis tes `npm run check` → kalau cocok, push via `.git push`.",
+          "• Bisa kirim/reply *gambar, stiker, video, audio, atau file teks* agar Agent paham konteks visualnya\n" +
+          "• *Reply* balasan Agent untuk lanjut ngobrol/revisi di sesi yang sama, atau pakai `-new` untuk sesi baru\n" +
+          "• Hak akses AI: bebas baca `src/` & `main.js`, hanya boleh menulis/edit di `plugins/` non-owner\n" +
+          "• Selesai editing → otomatis tes `npm run check` → kalau cocok, push via `.git push`",
           "AI Coding Agent Bot (Owner Only)"
         )
       );

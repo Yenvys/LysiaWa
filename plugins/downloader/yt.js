@@ -352,12 +352,12 @@ export default {
       return m.reply(
         res.format(
           m.prefix,
-          command,
+          `${command} <url / judul>`,
           [
-            "https://youtu.be/kJQP7kiw5Fk (Download via Link)",
+            "https://youtu.be/kJQP7kiw5Fk (Download via link)",
             "Vivarium (Cari & pilih nomor)",
           ],
-          "Dapat digunakan dengan 2 cara:\n1. Masukkan / balas link YouTube untuk memilih format MP3/MP4.\n2. Ketik judul video untuk mencari daftar lagu/video.",
+          "• Masukkan / balas link YouTube untuk memilih format MP3/MP4\n• Ketik judul video untuk mencari daftar lagu/video",
           "YouTube Downloader (Search & Direct Link)"
         )
       );
