@@ -918,7 +918,8 @@ function buildLineSprites(doc, theme) {
     const bctx = blurCanvas.getContext("2d");
     bctx.drawImage(sharpCanvas, 0, 0);
     const img = bctx.getImageData(0, 0, cw, ch);
-    boxBlur(img.data, cw, ch, 4, 2);
+    // Subtle 1px defocus so older code/lyric lines stay readable instead of fading out
+    boxBlur(img.data, cw, ch, 1, 1);
     bctx.putImageData(img, 0, 0);
 
     return {
@@ -1618,7 +1619,7 @@ export async function renderLirikKodeVideo({
     for (let i = 0; i <= activeIdx && i < sprites.length; i++) {
       const sp = sprites[i];
       const dist = activeIdx - i;
-      if (dist > 8) continue;
+      if (dist > 14) continue;
 
       const lineY = i * LINE_HEIGHT;
       const drawY = lineY - LINE_PAD_Y;
@@ -1627,7 +1628,7 @@ export async function renderLirikKodeVideo({
       targetCtx.save();
       targetCtx.font = monoCss(19, i === activeIdx);
       targetCtx.fillStyle = i === activeIdx ? theme.gutterActive : theme.gutter;
-      targetCtx.globalAlpha = i === activeIdx ? 1 : clamp(0.72 - dist * 0.11, 0.14, 0.72);
+      targetCtx.globalAlpha = i === activeIdx ? 1 : clamp(0.82 - dist * 0.04, 0.4, 0.82);
       targetCtx.textAlign = "right";
       targetCtx.fillText(String(sp.lineNo).padStart(2, "0"), GUTTER_W - 16, lineY + LINE_HEIGHT * 0.64);
       targetCtx.restore();
@@ -1670,11 +1671,11 @@ export async function renderLirikKodeVideo({
           }
         }
       } else {
-        // Past lines recede with smooth depth-of-field blur
-        const alpha = dist === 1 ? 0.66 : clamp(0.46 - (dist - 2) * 0.08, 0.1, 0.46);
+        // Past lines keep a gentle dim + subtle 1px blur on older lines so text stays clearly visible
+        const alpha = dist === 1 ? 0.82 : dist === 2 ? 0.68 : clamp(0.58 - (dist - 3) * 0.035, 0.36, 0.58);
         targetCtx.save();
         targetCtx.globalAlpha = alpha;
-        targetCtx.drawImage(dist === 1 ? sp.sharpCanvas : sp.blurCanvas, 0, drawY);
+        targetCtx.drawImage(dist <= 2 ? sp.sharpCanvas : sp.blurCanvas, 0, drawY);
         targetCtx.restore();
       }
     }
