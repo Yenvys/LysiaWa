@@ -321,24 +321,40 @@ const spsearch = {
   },
 };
 
+function formatSyncedLyrics(rawSynced) {
+  return String(rawSynced || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => line.replace(/\[(\d{1,2}:\d{2})(?:[.,]\d{1,3})?\]\s*/g, "[$1] "))
+    .filter((line) => !/^\[\d{1,2}:\d{2}\]\s*$/.test(line))
+    .join("\n")
+    .trim();
+}
+
 async function fetchLrclibLyrics(query) {
   try {
     const { data } = await axios.get(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`, { timeout: 12000 });
     if (!Array.isArray(data) || !data.length) return null;
 
-    const match = data.find((item) => item?.plainLyrics?.trim() || item?.syncedLyrics?.trim());
+    // Prefer entries that include synced timestamps so both plain & synced modes work seamlessly
+    const match =
+      data.find((item) => item?.syncedLyrics?.trim()) ||
+      data.find((item) => item?.plainLyrics?.trim());
     if (!match) return null;
 
+    const syncedLyrics = match.syncedLyrics?.trim() ? formatSyncedLyrics(match.syncedLyrics) : "";
     const rawLyrics =
       match.plainLyrics?.trim() ||
-      match.syncedLyrics?.replace(/\[\d{2}:\d{2}(?:\.\d{2,3})?\]\s*/g, "").trim();
+      match.syncedLyrics?.replace(/\[\d{1,2}:\d{2}(?:[.,]\d{1,3})?\]\s*/g, "").trim();
 
-    if (!rawLyrics) return null;
+    if (!rawLyrics && !syncedLyrics) return null;
     return {
       title: match.trackName || match.name || query,
       artist: match.artistName || "-",
       album: match.albumName || "",
-      lyrics: rawLyrics,
+      lyrics: rawLyrics || syncedLyrics,
+      syncedLyrics,
       source: "LRCLib",
     };
   } catch {
@@ -398,24 +414,34 @@ async function fetchYtMusicLyrics(query, directId = null) {
 }
 
 const lirik = {
-  cmd: ["lirik", "lyrics", "lyric"],
+  cmd: ["lirik", "lyrics", "lyric", "lrc", "liriks", "synclirik"],
   category: "search",
-  desc: "Mencari lirik lagu berdasarkan judul, artis, atau link YouTube",
+  desc: "Mencari lirik lagu polos atau synced [mm:ss] berdasarkan judul, artis, atau link YouTube",
   exec: async (m, { sock, query, text, args, command }) => {
-    const q = getInputText(m, { query, text, args });
+    const rawInput = getInputText(m, { query, text, args });
+    let isSync = /^(?:lrc|liriks|synclirik)$/i.test(command || "");
+    let q = rawInput;
+    if (/^(?:--?sync|lrc|time)\s+/i.test(q)) {
+      isSync = true;
+      q = q.replace(/^(?:--?sync|lrc|time)\s+/i, "").trim();
+    } else if (/\s+(?:--?sync|\|\s*sync)$/i.test(q)) {
+      isSync = true;
+      q = q.replace(/\s+(?:--?sync|\|\s*sync)$/i, "").trim();
+    }
+
     if (!q) {
       return m.reply(
         res.format(
           m.prefix ?? ".",
           command,
-          ["Hindia Secukupnya", "Coldplay Yellow"],
-          "Masukkan judul lagu, nama penyanyi, atau tautan YouTube.",
-          "Pencarian Lirik Lagu"
+          ["Hindia Secukupnya", "sync Hindia Evaluasi", ".lrc Coldplay Yellow"],
+          "Pakai .lrc atau tambah kata 'sync' untuk lihat timestamp [mm:ss] (buat nentuin start= di .lk / .musicvid).",
+          "Pencarian Lirik Lagu (Polos & Synced)"
         )
       );
     }
 
-    const waitMsg = await m.reply("_Sedang mencari lirik lagu..._");
+    const waitMsg = await m.reply(isSync ? "_Sedang mencari lirik synced [mm:ss]..._" : "_Sedang mencari lirik lagu..._");
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
@@ -423,7 +449,12 @@ const lirik = {
       let result = null;
 
       if (ytId) {
-        result = await fetchYtMusicLyrics(q, ytId);
+        if (isSync) {
+          const meta = await fetchYtOembedMeta(ytId);
+          const cleanTitle = meta.title?.replace(/\s*[\[(].*?[\])]/g, "").trim();
+          if (cleanTitle) result = await fetchLrclibLyrics(cleanTitle);
+        }
+        if (!result?.lyrics) result = await fetchYtMusicLyrics(q, ytId);
         if (!result?.lyrics) {
           const meta = await fetchYtOembedMeta(ytId);
           const cleanTitle = meta.title?.replace(/\s*[\[(].*?[\])]/g, "").trim();
@@ -443,18 +474,28 @@ const lirik = {
         });
       }
 
-      const maxLen = 3500;
+      const useSynced = isSync && Boolean(result.syncedLyrics);
+      const rawBody = useSynced ? result.syncedLyrics : result.lyrics;
+      const maxLen = useSynced ? 4200 : 3500;
       const lyricsBody =
-        result.lyrics.length > maxLen
-          ? `${result.lyrics.slice(0, maxLen).trim()}\n\n... _(lirik dipotong karena terlalu panjang)_`
-          : result.lyrics;
+        rawBody.length > maxLen
+          ? `${rawBody.slice(0, maxLen).trim()}\n\n... _(lirik dipotong karena terlalu panjang)_`
+          : rawBody;
 
-      let out = `*LIRIK LAGU*\n\n`;
+      const pfx = m.prefix ?? ".";
+      let out = useSynced ? `*LIRIK SYNCED [mm:ss]*\n\n` : `*LIRIK LAGU*\n\n`;
       out += `> *Judul:* ${result.title}\n`;
       if (result.artist && result.artist !== "-") out += `> *Artis:* ${result.artist}\n`;
       if (result.album) out += `> *Album:* ${result.album}\n`;
+      if (isSync && !useSynced) out += `> _Info: Timestamp synced belum tersedia, menampilkan lirik polos._\n`;
       out += `\n${lyricsBody}\n\n`;
-      out += `_${result.source}_`;
+      if (useSynced) {
+        out += `_Sumber: ${result.source} • Pakai timestamp di atas untuk \`start=mm:ss\` di ${pfx}lk_\n`;
+      } else if (result.syncedLyrics) {
+        out += `_Sumber: ${result.source} • Ketik \`${pfx}lrc ${q}\` untuk lihat versi timestamp [mm:ss]_`;
+      } else {
+        out += `_${result.source}_`;
+      }
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
       return sock.sendMessage(m.from, {
