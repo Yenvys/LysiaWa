@@ -1,0 +1,414 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { downloadContentFromMessage } from "baileys";
+import yts from "yt-search";
+import {
+  alignLyricsWithGemini,
+  buildProportionalTimings,
+  fetchLrclibLyrics,
+  LK_MAX_DURATION,
+  LK_MIN_DURATION,
+  parseLrc,
+  renderLirikKodeVideo,
+  resolveTheme,
+  sliceLrcWindow,
+  THEMES,
+} from "../../src/lib/lirikkode.js";
+import { clamp, grab, lookupTrack, runFfmpeg, splitSongQuery, videoInfo } from "../../src/lib/postermusic/shared.js";
+import { OmDownloader } from "../../src/omdown.js";
+import DATA_PATHS from "../../src/paths.js";
+import { res } from "../../src/response.js";
+import { ytDlpDownload } from "../../src/scrape/ytdlp.js";
+import ytMusic from "../../src/scrape/ytmusic.js";
+
+const omDownloader = new OmDownloader();
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const activeLocks = new Set();
+
+function parseTimeSec(raw) {
+  if (raw == null || raw === "") return null;
+  const s = String(raw).trim();
+  const mmss = s.match(/^(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?$/);
+  if (mmss) return Number(mmss[1]) * 60 + Number(mmss[2]) + Number((mmss[3] || "0").padEnd(3, "0")) / 1000;
+  const n = Number(s.replace(/[^\d.]/g, ""));
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+export function parseLirikKodeInput(rawText) {
+  const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+  let header = (lines[0] || "").trim();
+  const bodyLines = lines.slice(1).map((l) => l.trim()).filter(Boolean);
+
+  const opts = {
+    theme: "sinematik",
+    duration: null,
+    start: null,
+    title: "",
+    sync: "auto",
+  };
+
+  // Extract key=value flags from header (supports quoted values)
+  const flagRe = /(?:^|\s|\|)(tema|theme|mode|durasi|dur|duration|start|mulai|judul|title|sync)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s|]+)/gi;
+  header = header.replace(flagRe, (_, k, v) => {
+    const key = k.toLowerCase();
+    const val = v.replace(/^["']|["']$/g, "").trim();
+    if (key === "tema" || key === "theme" || key === "mode") opts.theme = val;
+    else if (key === "durasi" || key === "dur" || key === "duration") opts.duration = parseTimeSec(val);
+    else if (key === "start" || key === "mulai") opts.start = parseTimeSec(val);
+    else if (key === "judul" || key === "title") opts.title = val;
+    else if (key === "sync") opts.sync = val.toLowerCase();
+    return " ";
+  });
+
+  // Also strip pipe separators left over in header
+  const headerClean = header
+    .split("|")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+
+  // If header itself contains an LRC tag, treat entire input as lyrics
+  const headerIsLrc = /\[\d{1,2}:\d{2}/.test(headerClean);
+  const songQuery = headerIsLrc ? "" : headerClean;
+  const lyricLines = headerIsLrc ? [headerClean, ...bodyLines] : bodyLines;
+
+  return { opts, songQuery, lyricLines };
+}
+
+function getRepliedAudioSource(m) {
+  for (const target of [m.quoted, m].filter(Boolean)) {
+    const msg = target.msg || target.message || {};
+    const audioMsg = msg.audioMessage || target.message?.audioMessage;
+    if (audioMsg) return { target, node: audioMsg, kind: "audio" };
+    const videoMsg = msg.videoMessage || target.message?.videoMessage;
+    if (videoMsg) return { target, node: videoMsg, kind: "video" };
+    const docMsg = msg.documentMessage || target.message?.documentMessage;
+    if (docMsg && /^audio\//i.test(docMsg.mimetype || "")) return { target, node: docMsg, kind: "document" };
+  }
+  return null;
+}
+
+async function downloadAudioSource(source) {
+  if (typeof source.target?.download === "function") {
+    const buf = await source.target.download();
+    if (Buffer.isBuffer(buf) && buf.length) return buf;
+    if (buf instanceof Uint8Array && buf.length) return Buffer.from(buf);
+  }
+  const stream = await downloadContentFromMessage(source.node, source.kind);
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+async function fetchSongFullAudio(query, tmpDir) {
+  // 1. Search YouTube Music / YouTube for full track (aligns cleanly with LRCLIB timestamps & start=)
+  let title = query;
+  let artist = "";
+  let ytUrl = "";
+
+  try {
+    const ytm = await ytMusic.search(query, { filter: "songs", limit: 1 });
+    const list = Array.isArray(ytm) ? ytm : ytm?.results || ytm?.songs || [];
+    const hit = list[0];
+    if (hit && (hit.videoId || hit.url)) {
+      title = hit.title || hit.name || query;
+      artist = Array.isArray(hit.artists)
+        ? hit.artists.map((a) => a.name || a).filter(Boolean).join(", ")
+        : hit.artist || hit.author || "";
+      ytUrl = hit.url || `https://www.youtube.com/watch?v=${hit.videoId}`;
+    }
+  } catch {}
+
+  if (!ytUrl) {
+    try {
+      const s = await yts(query);
+      const vid = s?.videos?.[0];
+      if (vid?.url) {
+        title = vid.title || query;
+        artist = vid.author?.name || "";
+        ytUrl = vid.url;
+      }
+    } catch {}
+  }
+
+  if (ytUrl) {
+    const outPath = path.join(tmpDir, "song-full.audio");
+    try {
+      const data = await omDownloader.resolve(ytUrl);
+      const fmt = data.formats?.find((f) => f.kind === "audio" && f.dl);
+      if (fmt?.dl) {
+        const buf = await omDownloader.downloadBuffer(fmt.dl, { cookies: data.sessionCookies });
+        if (buf.length > 4096 && buf.length <= MAX_AUDIO_BYTES) {
+          await fs.writeFile(outPath, buf);
+          return { audioPath: outPath, title, artist, isPreview: false };
+        }
+      }
+    } catch {}
+
+    try {
+      const ytm = await ytMusic.download(ytUrl, { format: "mp3", buffer: true });
+      if (ytm?.buffer?.length > 4096 && ytm.buffer.length <= MAX_AUDIO_BYTES) {
+        await fs.writeFile(outPath, ytm.buffer);
+        return { audioPath: outPath, title, artist, isPreview: false };
+      }
+    } catch {}
+
+    try {
+      const dl = await ytDlpDownload(ytUrl, "mp3");
+      if (dl?.buffer?.length > 4096 && dl.buffer.length <= MAX_AUDIO_BYTES) {
+        await fs.writeFile(outPath, dl.buffer);
+        return { audioPath: outPath, title, artist, isPreview: false };
+      }
+    } catch {}
+  }
+
+  // 2. Fallback: iTunes 30s preview
+  const itunes = await lookupTrack(query, { needArt: false });
+  if (itunes?.previewUrl) {
+    const buf = await grab(itunes.previewUrl, 15000);
+    if (buf.length > 4096) {
+      const outPath = path.join(tmpDir, "song-preview.m4a");
+      await fs.writeFile(outPath, buf);
+      return {
+        audioPath: outPath,
+        title: itunes.title || title,
+        artist: itunes.artist || artist,
+        isPreview: true,
+      };
+    }
+  }
+
+  throw new Error(`Audio untuk "${query}" tidak ditemukan. Coba reply langsung ke file audio/VN.`);
+}
+
+async function editStatus(sock, from, msg, text) {
+  if (!msg?.key) return;
+  try {
+    await sock.sendMessage(from, { text, edit: msg.key });
+  } catch {}
+}
+
+export default {
+  cmd: ["lirikkode", "lk", "lyriccode", "lirikcode"],
+  category: "owner",
+  desc: "Buat video animasi lirik gaya editor kode (khusus owner / calon fitur premium)",
+  exec: async (m, { sock, isOwner }) => {
+    // shortcut: owner-only guard, swap to premium check when premium tier is added
+    if (!isOwner) {
+      return m.reply(res.error("Fitur *Lirik Kode* saat ini khusus Owner (akan dibuka untuk Premium nanti)."));
+    }
+
+    const rawQuery = String(m.query || "").trim();
+    const audioSource = getRepliedAudioSource(m);
+
+    if (!rawQuery && !audioSource) {
+      const themeList = Object.values(THEMES)
+        .map((t, i) => `  • \`${i + 1}\` / \`${t.id}\` — ${t.label}`)
+        .join("\n");
+      return m.reply(
+        res.usage(
+          "Video Animasi Lirik Kode (Maks. 30 Detik)",
+          `${m.prefix}lirikkode <judul lagu / opsi>\\n<baris lirik...>`,
+          [
+            `${m.prefix}lirikkode Hindia - Evaluasi tema=daun durasi=25`,
+            `${m.prefix}lirikkode tema=bawahair durasi=20 judul=Cinderella\\nI yell your name Cinderella\\nRunning through the night`,
+            `${m.prefix}lirikkode tema=jedag\\n[00:01.0] badai datang mendekatiku\\n[00:04.2] takkan ku mundur`,
+          ],
+          `Reply audio/VN/video + tulis lirik, ATAU tulis judul lagu saja (lirik otomatis dicari di LRCLIB).\n\n*Pilihan Tema:*\n${themeList}\n\n*Opsi:* \`tema=\`, \`durasi=5..30\`, \`start=detik/mm:ss\`, \`judul=\`, \`sync=auto|rata\``
+        )
+      );
+    }
+
+    const lockKey = m.sender || m.from;
+    if (activeLocks.has(lockKey)) {
+      return m.reply(res.warn("Render Lirik Kode kamu sebelumnya masih berjalan. Tunggu sebentar ya."));
+    }
+
+    const { opts, songQuery, lyricLines } = parseLirikKodeInput(rawQuery);
+    const theme = resolveTheme(opts.theme);
+    let duration = opts.duration ? clamp(Math.round(opts.duration * 10) / 10, LK_MIN_DURATION, LK_MAX_DURATION) : null;
+
+    if (!audioSource && !songQuery) {
+      return m.reply(res.error("Sertakan judul lagu atau reply pesan audio/VN/video."));
+    }
+
+    activeLocks.add(lockKey);
+    const tmpDir = path.join(DATA_PATHS.tmpDir, `lk-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`);
+    let statusMsg = null;
+
+    try {
+      await fs.mkdir(tmpDir, { recursive: true });
+      statusMsg = await m.reply(res.wait(`Menyiapkan audio & lirik (${theme.label})...`));
+
+      // 1. Resolve audio
+      let rawAudioPath = null;
+      let trackTitle = opts.title || "";
+      let trackArtist = "";
+      let isPreview = false;
+
+      if (audioSource) {
+        const buf = await downloadAudioSource(audioSource);
+        if (!buf.length) throw new Error("Gagal mengunduh media audio/video yang di-reply.");
+        if (buf.length > MAX_AUDIO_BYTES) throw new Error("Ukuran audio terlalu besar (maks. 25 MB).");
+        rawAudioPath = path.join(tmpDir, "input-media.bin");
+        await fs.writeFile(rawAudioPath, buf);
+        if (!trackTitle) {
+          const split = splitSongQuery(songQuery);
+          trackTitle = split.title || "LirikKode";
+          trackArtist = split.artist || "";
+        }
+      } else {
+        await editStatus(sock, m.from, statusMsg, res.wait(`Mencari lagu "${songQuery}"...`));
+        const song = await fetchSongFullAudio(songQuery, tmpDir);
+        rawAudioPath = song.audioPath;
+        trackTitle = trackTitle || song.title || songQuery;
+        trackArtist = song.artist || "";
+        isPreview = song.isPreview;
+      }
+
+      const info = await videoInfo(rawAudioPath);
+      if (!info.hasAudio) throw new Error("Media tidak memiliki track audio.");
+      const totalAudioSec = info.seconds > 0 ? info.seconds : 30;
+      const defaultDur = audioSource ? Math.min(LK_MAX_DURATION, Math.max(LK_MIN_DURATION, Math.floor(totalAudioSec))) : 20;
+      duration = clamp(duration ?? defaultDur, LK_MIN_DURATION, Math.min(LK_MAX_DURATION, Math.max(LK_MIN_DURATION, totalAudioSec)));
+
+      // 2. Resolve lyrics + timing (Hybrid: LRC -> LRCLIB -> Gemini -> Proportional)
+      const joinedLyrics = lyricLines.join("\n");
+      const userLrc = parseLrc(joinedLyrics);
+      const userPlain = lyricLines.filter((l) => !/^\[\d{1,2}:\d{2}/.test(l)).slice(0, 28);
+
+      let timedLines = [];
+      let syncLabel = "proporsional";
+      let startSec = opts.start ?? 0;
+
+      if (userLrc.length >= 1) {
+        const sliced = sliceLrcWindow(userLrc, opts.start, duration);
+        timedLines = sliced.lines;
+        if (opts.start === null && !audioSource && !isPreview) startSec = sliced.windowStart;
+        syncLabel = "LRC manual";
+      } else if (!userPlain.length && (songQuery || trackTitle)) {
+        await editStatus(sock, m.from, statusMsg, res.wait(`Mencari lirik tersinkronisasi untuk "${trackTitle}"...`));
+        const lrcData = await fetchLrclibLyrics(trackTitle, trackArtist);
+        if (lrcData?.syncedLines?.length && !isPreview) {
+          const sliced = sliceLrcWindow(lrcData.syncedLines, opts.start, duration);
+          timedLines = sliced.lines;
+          startSec = sliced.windowStart;
+          syncLabel = "LRCLIB synced";
+        } else if (lrcData?.plainLyrics) {
+          const picked = lrcData.plainLyrics
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .slice(0, 12);
+          userPlain.push(...picked);
+        }
+      }
+
+      // Clamp startSec inside audio duration
+      if (totalAudioSec > duration + 0.5) {
+        startSec = clamp(startSec, 0, Math.max(0, totalAudioSec - duration));
+      } else {
+        startSec = 0;
+      }
+
+      // Trim audio clip to exact [startSec, startSec + duration]
+      const clipAudioPath = path.join(tmpDir, "clip.m4a");
+      await runFfmpeg([
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        String(startSec.toFixed(2)),
+        "-i",
+        rawAudioPath,
+        "-t",
+        String(duration.toFixed(2)),
+        "-vn",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        clipAudioPath,
+      ]);
+
+      // If still no timedLines, align plain lyrics via Gemini (hybrid) or fallback proportional
+      if (!timedLines.length) {
+        if (!userPlain.length) {
+          throw new Error(
+            `Lirik tidak ditemukan untuk "${trackTitle}". Tulis lirik di baris baru setelah command ya.`
+          );
+        }
+
+        if (opts.sync !== "rata" && process.env.GEMINI_API_KEY) {
+          await editStatus(sock, m.from, statusMsg, res.wait("Menyelaraskan timing lirik dengan audio (Gemini)..."));
+          const aligned = await alignLyricsWithGemini({
+            audioPath: clipAudioPath,
+            plainLines: userPlain,
+            duration,
+            tmpDir,
+          });
+          if (aligned?.length) {
+            timedLines = aligned;
+            syncLabel = "Gemini auto-sync";
+          }
+        }
+
+        if (!timedLines.length) {
+          timedLines = buildProportionalTimings(userPlain, duration);
+          syncLabel = "proporsional";
+        }
+      }
+
+      // 3. Render Canvas -> MP4
+      await editStatus(
+        sock,
+        m.from,
+        statusMsg,
+        res.wait(`Merender video Lirik Kode (${theme.id}, ${duration}s, ${timedLines.length} baris)...`)
+      );
+
+      const videoBuf = await renderLirikKodeVideo({
+        timedLines,
+        title: trackTitle || "LirikKode",
+        artist: trackArtist,
+        themeKey: theme.id,
+        duration,
+        audioPath: clipAudioPath,
+        tmpDir,
+      });
+
+      const caption = [
+        `*LIRIK KODE* — ${theme.label}`,
+        `> Judul: ${trackTitle}${trackArtist ? ` — ${trackArtist}` : ""}`,
+        `> Durasi: ${duration}s • Baris: ${timedLines.length} • Sync: ${syncLabel}`,
+      ].join("\n");
+
+      await sock.sendMessage(
+        m.from,
+        {
+          video: videoBuf,
+          mimetype: "video/mp4",
+          caption,
+        },
+        { quoted: m }
+      );
+
+      await editStatus(sock, m.from, statusMsg, res.success("Video Lirik Kode selesai dikirim!"));
+    } catch (err) {
+      console.error("[LIRIKKODE_ERR]", err);
+      const msgText = res.error(`Gagal membuat video Lirik Kode: ${err?.message || err}`);
+      if (statusMsg) await editStatus(sock, m.from, statusMsg, msgText);
+      else await m.reply(msgText);
+    } finally {
+      activeLocks.delete(lockKey);
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  },
+};
