@@ -69,7 +69,7 @@ async function resolveAudio(videoUrl) {
 }
 
 export default {
-  cmd: ["play", "playsf"],
+  cmd: ["play"],
   category: "downloader",
   desc: "Putar lagu YouTube dan kirim langsung sebagai audio",
   exec: async (m, { sock, query, text, command, usedPrefix }) => {
