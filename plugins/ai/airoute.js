@@ -8,7 +8,7 @@ import {
 import { res } from "../../src/response.js";
 import { formatToWhatsApp, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
 
-const VALID_PROVIDERS = new Set(["dahl", "gemini", "claude", "openai"]);
+const VALID_PROVIDERS = new Set(["dahl", "gemini", "deepseek", "claude", "openai"]);
 
 function resolveModelShortcut(provider, rawModel) {
   const m = String(rawModel || "").trim();
@@ -20,7 +20,7 @@ function resolveModelShortcut(provider, rawModel) {
 }
 
 function buildStatusText(pfx) {
-  const { cfg, ready, order } = getRouterStatus();
+  const { cfg, ready, modeNote, order } = getRouterStatus();
   const mark = (ok) => (ok ? "🟢" : "⚪");
   return [
     "*AI MODEL ROUTER*",
@@ -31,7 +31,9 @@ function buildStatusText(pfx) {
     `   Key: \`${maskKey(cfg.dahl.apiKey)}\``,
     `${mark(ready.gemini)} *Gemini* — \`${cfg.gemini.model}\` (Audio: \`${cfg.gemini.audioModel}\`)`,
     `   Key: \`${maskKey(cfg.gemini.apiKey)}\``,
-    `${mark(ready.claude)} *Claude API* — \`${cfg.claude.model}\``,
+    `${mark(ready.deepseek)} *DeepSeek* — \`${cfg.deepseek.model}\` (${modeNote.deepseek})`,
+    `   Key: \`${maskKey(cfg.deepseek.apiKey)}\``,
+    `${mark(ready.claude)} *Claude* — \`${cfg.claude.model}\` (${modeNote.claude})`,
     `   Key: \`${maskKey(cfg.claude.apiKey)}\``,
     `${mark(ready.openai)} *OpenAI-Compat* — \`${cfg.openai.model || "-"}\``,
     `   Key: \`${maskKey(cfg.openai.apiKey)}\``,
@@ -39,7 +41,7 @@ function buildStatusText(pfx) {
     "*Perintah Owner:*",
     `• \`${pfx}airoute setkey dahl <API_KEY>\` *(chat pribadi)*`,
     `• \`${pfx}airoute use dahl minimax\` *(atau deepseek / glm / nama model)*`,
-    `• \`${pfx}airoute use gemini\` / \`${pfx}airoute use auto\``,
+    `• \`${pfx}airoute use deepseek\` / \`${pfx}airoute use claude\` / \`${pfx}airoute use gemini\` / \`${pfx}airoute use auto\``,
     `• \`${pfx}dahl <pertanyaan>\` atau \`${pfx}ask <pertanyaan>\``,
   ].join("\n");
 }
@@ -72,9 +74,9 @@ export default {
           return m.reply(
             res.format(
               pfx,
-              "airoute setkey <dahl|gemini|claude|openai> <API_KEY> [baseUrl]",
-              ["setkey dahl dahl_xxx", "setkey gemini AIza...", "setkey openai sk-xxx https://openrouter.ai/api/v1/chat/completions"],
-              "Key disimpan lokal di data/config/ai_router.json (tidak masuk git).",
+              "airoute setkey <dahl|gemini|deepseek|claude|openai> <API_KEY> [baseUrl]",
+              ["setkey dahl dahl_xxx", "setkey gemini AIza...", "setkey deepseek sk-xxx"],
+              "Key disimpan lokal di data/config/ai_router.json (tidak masuk git). DeepSeek & Claude juga otomatis pakai sesi .ds / .claude jika key kosong.",
               "Simpan API Key Provider AI"
             )
           );
@@ -94,8 +96,8 @@ export default {
           return m.reply(
             res.format(
               pfx,
-              "airoute use <auto|dahl|gemini|claude|openai> [model]",
-              ["use dahl minimax", "use dahl deepseek", "use dahl glm", "use gemini", "use auto"],
+              "airoute use <auto|dahl|gemini|deepseek|claude|openai> [model]",
+              ["use dahl minimax", "use dahl deepseek", "use deepseek", "use claude", "use gemini", "use auto"],
               "Shortcut model Dahl: `minimax` (MiniMax M2.7), `deepseek` (DeepSeek V4), `glm` (GLM 5.3).",
               "Ganti Provider / Model AI Aktif"
             )

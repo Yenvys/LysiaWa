@@ -4,9 +4,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.js";
 import DATA_PATHS from "../paths.js";
+import { loadClaudeConfig, sendClaudeCompletion } from "../scrape/claude.js";
+import deepseekScraper from "../scrape/deepseek.js";
 
 const DEFAULT_CONFIG = {
-  primary: "auto", // auto | dahl | gemini | claude | openai
+  primary: "auto", // auto | dahl | gemini | deepseek | claude | openai
   dahl: {
     baseUrl: "https://inference.dahl.global/v1/chat/completions",
     model: "MiniMaxAI/MiniMax-M2.7",
@@ -15,6 +17,11 @@ const DEFAULT_CONFIG = {
   gemini: {
     model: config.geminiModel || "gemini-3.5-flash-lite",
     audioModel: "gemini-2.5-flash",
+    apiKey: "",
+  },
+  deepseek: {
+    baseUrl: "https://api.deepseek.com/v1/chat/completions",
+    model: "deepseek-chat",
     apiKey: "",
   },
   claude: {
@@ -64,6 +71,11 @@ export function loadRouterConfig() {
       audioModel: stored.gemini?.audioModel || process.env.GEMINI_AUDIO_MODEL || DEFAULT_CONFIG.gemini.audioModel,
       apiKey: stored.gemini?.apiKey || process.env.GEMINI_API_KEY || "",
     },
+    deepseek: {
+      baseUrl: stored.deepseek?.baseUrl || process.env.DEEPSEEK_BASE_URL || DEFAULT_CONFIG.deepseek.baseUrl,
+      model: stored.deepseek?.model || process.env.DEEPSEEK_MODEL || DEFAULT_CONFIG.deepseek.model,
+      apiKey: stored.deepseek?.apiKey || process.env.DEEPSEEK_API_KEY || "",
+    },
     claude: {
       baseUrl: stored.claude?.baseUrl || DEFAULT_CONFIG.claude.baseUrl,
       model: stored.claude?.model || process.env.CLAUDE_MODEL || DEFAULT_CONFIG.claude.model,
@@ -92,26 +104,42 @@ export async function saveRouterConfig(mutator) {
 
 export function getRouterStatus() {
   const cfg = loadRouterConfig();
+  const hasDeepseekSession = Boolean(deepseekScraper.readToken?.());
+  const claudeStored = (() => {
+    try {
+      return loadClaudeConfig();
+    } catch {
+      return {};
+    }
+  })();
+  const hasClaudeSession = Boolean(claudeStored?.cookie);
   const ready = {
     dahl: Boolean(cfg.dahl.apiKey),
     gemini: Boolean(cfg.gemini.apiKey),
-    claude: Boolean(cfg.claude.apiKey || fsSync.existsSync(DATA_PATHS.claudeConfig)),
+    deepseek: Boolean(cfg.deepseek.apiKey || hasDeepseekSession),
+    claude: Boolean(cfg.claude.apiKey || hasClaudeSession),
     openai: Boolean(cfg.openai.apiKey && cfg.openai.baseUrl),
   };
+  const modeNote = {
+    deepseek: cfg.deepseek.apiKey ? "API key" : hasDeepseekSession ? "sesi .ds" : "belum diset",
+    claude: cfg.claude.apiKey ? "API key" : hasClaudeSession ? "sesi .claude" : "belum diset",
+  };
   const order = resolveProviderOrder(cfg, null);
-  return { cfg, ready, order };
+  return { cfg, ready, modeNote, order };
 }
 
 function resolveProviderOrder(cfg, forcedProvider) {
-  const all = ["dahl", "gemini", "claude", "openai"];
+  const all = ["dahl", "gemini", "deepseek", "claude", "openai"];
   if (forcedProvider && all.includes(forcedProvider)) {
     return [forcedProvider, ...all.filter((p) => p !== forcedProvider)];
   }
   if (cfg.primary && cfg.primary !== "auto" && all.includes(cfg.primary)) {
     return [cfg.primary, ...all.filter((p) => p !== cfg.primary)];
   }
-  // Auto: prefer Dahl when configured (huge cheap token pool), then Gemini, Claude, OpenAI-compat
-  return cfg.dahl.apiKey ? ["dahl", "gemini", "claude", "openai"] : ["gemini", "dahl", "claude", "openai"];
+  // Auto: prefer Dahl when configured (huge cheap token pool), then Gemini, DeepSeek, Claude, OpenAI-compat
+  return cfg.dahl.apiKey
+    ? ["dahl", "gemini", "deepseek", "claude", "openai"]
+    : ["gemini", "dahl", "deepseek", "claude", "openai"];
 }
 
 async function callOpenAiCompat({ baseUrl, apiKey, model, prompt, system, json, temperature = 0.4, timeoutMs = 45000 }) {
@@ -255,19 +283,58 @@ export async function routeText({
         return { text: out.text, provider: "gemini", model: out.model };
       }
 
+      if (p === "deepseek") {
+        if (cfg.deepseek.apiKey) {
+          const chosenModel = model || cfg.deepseek.model;
+          const text = await callOpenAiCompat({
+            baseUrl: cfg.deepseek.baseUrl,
+            apiKey: cfg.deepseek.apiKey,
+            model: chosenModel,
+            prompt,
+            system,
+            json,
+            temperature,
+            timeoutMs,
+          });
+          return { text, provider: "deepseek", model: chosenModel };
+        }
+        const dsToken = deepseekScraper.readToken?.();
+        if (!dsToken) continue;
+        const sessionId = await deepseekScraper.createSession(dsToken);
+        const fullPrompt = system ? `[Instruksi:\n${system}]\n\n${prompt}` : prompt;
+        const dsRes = await deepseekScraper.chat(dsToken, fullPrompt, sessionId, null, { thinking: false, search: false });
+        const text = String(dsRes?.reply || "").trim();
+        if (!text) throw new Error("Respons kosong dari sesi DeepSeek.");
+        return { text, provider: "deepseek", model: "deepseek-session" };
+      }
+
       if (p === "claude") {
-        if (!cfg.claude.apiKey) continue;
-        const chosenModel = model || cfg.claude.model;
-        const text = await callClaudeApi({
-          baseUrl: cfg.claude.baseUrl,
-          apiKey: cfg.claude.apiKey,
-          model: chosenModel,
-          prompt,
-          system,
-          temperature,
-          timeoutMs,
-        });
-        return { text, provider: "claude", model: chosenModel };
+        if (cfg.claude.apiKey) {
+          const chosenModel = model || cfg.claude.model;
+          const text = await callClaudeApi({
+            baseUrl: cfg.claude.baseUrl,
+            apiKey: cfg.claude.apiKey,
+            model: chosenModel,
+            prompt,
+            system,
+            temperature,
+            timeoutMs,
+          });
+          return { text, provider: "claude", model: chosenModel };
+        }
+        const claudeStored = (() => {
+          try {
+            return loadClaudeConfig();
+          } catch {
+            return {};
+          }
+        })();
+        if (!claudeStored?.cookie) continue;
+        const fullPrompt = system ? `[Instruksi:\n${system}]\n\n${prompt}` : prompt;
+        const clRes = await sendClaudeCompletion(fullPrompt, { isNewChat: true, skipPersona: true });
+        const text = String(clRes?.text || clRes?.reply || "").trim();
+        if (!text) throw new Error("Respons kosong dari sesi Claude.");
+        return { text, provider: "claude", model: clRes?.model || "claude-session" };
       }
 
       if (p === "openai") {
