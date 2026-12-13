@@ -233,9 +233,9 @@ export default {
           [
             "Hindia - Evaluasi",
             "Hindia - Evaluasi | daun",
-            "jedag (reply audio + lirik di baris baru)",
+            "senja (reply audio + lirik di baris baru)",
           ],
-          "Tema: sinematik (1), bawahair (2), daun (3), jedag (4). Opsi opsional: durasi=20, start=45.",
+          "Tema: sinematik (1), bawahair (2), daun (3), senja (4). Opsi opsional: durasi=20, start=45.",
           "Video Lirik Kode (Maks. 30 Detik, Khusus Owner)"
         )
       );

@@ -199,45 +199,45 @@ export const THEMES = {
       operator: "#86efac",
     },
   },
-  jedag: {
-    id: "jedag",
-    label: "Jedag-Jedug",
+  senja: {
+    id: "senja",
+    label: "Senja Hujan",
     lang: "rs",
     langName: "Rust",
     langBadge: "RS",
     langBadgeColor: "#f97316",
     ext: "rs",
-    bgTop: [4, 3, 6],
-    bgBot: [18, 8, 4],
-    editorBg: "rgba(9, 6, 7, 0.88)",
-    sidebarBg: "rgba(5, 4, 5, 0.94)",
-    tabActiveBg: "rgba(24, 12, 7, 0.96)",
-    tabIdleBg: "rgba(9, 6, 6, 0.76)",
-    borderLine: "rgba(255, 140, 36, 0.28)",
-    indentGuide: "rgba(251, 146, 60, 0.16)",
-    glowA: [255, 140, 36],
-    glowB: [255, 58, 58],
-    accent: [255, 154, 46],
-    pillBg: [249, 115, 22],
-    pillBorder: [255, 214, 153],
-    cursor: [255, 184, 76],
+    bgTop: [8, 6, 12],
+    bgBot: [26, 13, 10],
+    editorBg: "rgba(12, 8, 10, 0.86)",
+    sidebarBg: "rgba(8, 5, 8, 0.93)",
+    tabActiveBg: "rgba(26, 14, 10, 0.96)",
+    tabIdleBg: "rgba(11, 7, 9, 0.76)",
+    borderLine: "rgba(251, 146, 60, 0.24)",
+    indentGuide: "rgba(251, 146, 60, 0.14)",
+    glowA: [251, 146, 60],
+    glowB: [217, 70, 95],
+    accent: [251, 166, 76],
+    pillBg: [234, 88, 12],
+    pillBorder: [253, 213, 158],
+    cursor: [253, 186, 116],
     gutter: "rgba(253,186,116,0.36)",
     gutterActive: "#fdba74",
-    statusBarBg: "rgba(22, 10, 5, 0.92)",
-    highlightStyle: "neonStamp",
-    cameraStyle: "beatSwitch",
+    statusBarBg: "rgba(22, 11, 8, 0.92)",
+    highlightStyle: "amberGlow",
+    cameraStyle: "macroGlide",
     popupStyle: "none",
     showHud: false,
     letterbox: false,
-    particles: "sparks",
-    beatMode: true,
+    particles: "rain",
+    beatMode: false,
     syntax: {
       keyword: "#fb923c",
       fn: "#fbbf24",
       type: "#fdba74",
       ident: "#fff7ed",
       string: "#fed7aa",
-      punct: "#b45309",
+      punct: "#a16207",
       comment: "#9a3412",
       operator: "#f97316",
     },
@@ -265,13 +265,17 @@ export const THEME_ALIASES = {
   matcha: "daun",
   green: "daun",
   teh: "daun",
-  4: "jedag",
-  jedag: "jedag",
-  jedagjedug: "jedag",
-  jj: "jedag",
-  beat: "jedag",
-  hujan: "jedag",
-  amber: "jedag",
+  4: "senja",
+  senja: "senja",
+  hujan: "senja",
+  rain: "senja",
+  amber: "senja",
+  ember: "senja",
+  sunset: "senja",
+  jedag: "senja",
+  jedagjedug: "senja",
+  jj: "senja",
+  beat: "senja",
 };
 
 export function resolveTheme(raw) {
@@ -1063,14 +1067,21 @@ function drawParticles(ctx, theme, particles, t, beat) {
       ctx.lineTo(0, p.r * 0.75);
       ctx.stroke();
       ctx.restore();
-    } else if (theme.particles === "sparks") {
-      const boost = 1 + beat * 3.0;
-      const y = ((p.y - t * p.speed * boost + LK_HEIGHT * 20) % (LK_HEIGHT + 40)) - 20;
-      const x = (p.x + Math.sin(t * 2.6 + p.phase) * 32 + LK_WIDTH) % LK_WIDTH;
-      ctx.fillStyle = rgba(theme.accent, clamp(p.alpha + beat * 0.45));
+    } else if (theme.particles === "rain") {
+      // Moody diagonal twilight rain streaks
+      const speed = 260 + (p.speed % 160);
+      const len = 24 + p.r * 5;
+      const y = ((p.y + t * speed) % (LK_HEIGHT + 120)) - 60;
+      const x = ((p.x - t * speed * 0.22 + LK_WIDTH * 12) % (LK_WIDTH + 100)) - 50;
+      const rg = ctx.createLinearGradient(x, y, x - len * 0.22, y + len);
+      rg.addColorStop(0, rgba(theme.accent, 0));
+      rg.addColorStop(1, rgba(theme.accent, p.alpha * 0.65));
+      ctx.strokeStyle = rg;
+      ctx.lineWidth = 1.3;
       ctx.beginPath();
-      ctx.arc(x, y, p.r * (1 + beat * 0.9), 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x - len * 0.22, y + len);
+      ctx.stroke();
     }
   }
   ctx.restore();
@@ -1193,8 +1204,8 @@ function drawHoverTypeHint(ctx, theme, x, y, word, appearT) {
 }
 
 function drawActiveWordHighlight(ctx, theme, box, lineY, slotAge, slotProg, beatPunch) {
-  const padX = theme.highlightStyle === "neonStamp" ? 13 : 9;
-  const padY = theme.highlightStyle === "neonStamp" ? 10 : 7;
+  const padX = 9;
+  const padY = 7;
   const pillW = box.w + padX * 2;
   const pillH = FONT_SIZE + padY * 2;
   const pillX = box.x - padX;
@@ -1258,23 +1269,21 @@ function drawActiveWordHighlight(ctx, theme, box, lineY, slotAge, slotProg, beat
     ctx.lineWidth = 1.3;
     ctx.stroke();
   } else {
-    // neonStamp (Jedag-Jedug): energetic double-bordered amber stamp pill with scale punch
-    const punch = (1.16 - easeOutCubic(slotAge) * 0.16) + beatPunch * 0.06;
+    // amberGlow (Senja Hujan): warm glass pill with soft golden radial halo & clean border
+    const pop = 0.94 + easeOutCubic(slotAge) * 0.06;
     ctx.translate(pillX + pillW * 0.5, pillY + pillH * 0.5);
-    ctx.scale(punch, punch);
-    roundRect(ctx, -pillW * 0.5 - 3, -pillH * 0.5 - 3, pillW + 6, pillH + 6, 8);
-    ctx.strokeStyle = rgba(theme.accent, 0.5 + beatPunch * 0.45);
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-
-    roundRect(ctx, -pillW * 0.5, -pillH * 0.5, pillW, pillH, 6);
-    ctx.fillStyle = rgba(theme.pillBg, 0.36 + beatPunch * 0.28);
-    ctx.shadowColor = rgba(theme.accent, 1);
-    ctx.shadowBlur = 24 + beatPunch * 20;
+    ctx.scale(pop, pop);
+    roundRect(ctx, -pillW * 0.5, -pillH * 0.5, pillW, pillH, 9);
+    const grad = ctx.createLinearGradient(-pillW * 0.5, -pillH * 0.5, pillW * 0.5, pillH * 0.5);
+    grad.addColorStop(0, rgba(theme.pillBg, 0.34));
+    grad.addColorStop(1, rgba(theme.glowB, 0.22));
+    ctx.fillStyle = grad;
+    ctx.shadowColor = rgba(theme.accent, 0.78);
+    ctx.shadowBlur = 20;
     ctx.fill();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = rgba(theme.pillBorder, 0.98);
-    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = rgba(theme.pillBorder, 0.85);
+    ctx.lineWidth = 1.6;
     ctx.stroke();
   }
   ctx.restore();
@@ -1471,9 +1480,6 @@ export async function renderLirikKodeVideo({
   let camY = LINE_HEIGHT * 1.2;
   let camZoom = 1.15;
   let camAngle = 0;
-  let prevBeat = 0;
-  let beatSign = -1;
-  let lastBeatFlipFrame = -20;
 
   const findActiveState = (t) => {
     let activeIdx = 1;
@@ -1547,15 +1553,7 @@ export async function renderLirikKodeVideo({
   const drawScene = (targetCtx, frameIdx) => {
     const t = frameIdx / LK_FPS;
     const rawEnergy = energy ? energy[Math.min(energy.length - 1, frameIdx)] : 0.25 + 0.15 * Math.sin(t * 4);
-    const beatDelta = Math.max(0, rawEnergy - prevBeat);
-    prevBeat = rawEnergy;
-    const beatPunch = theme.beatMode ? clamp(rawEnergy * 0.72 + beatDelta * 2.4) : rawEnergy * 0.25;
-
-    // Flip camera angle on strong Jedag-Jedug beat drops
-    if (theme.beatMode && beatPunch > 0.64 && frameIdx - lastBeatFlipFrame > 14) {
-      beatSign *= -1;
-      lastBeatFlipFrame = frameIdx;
-    }
+    const beatPunch = rawEnergy * 0.25;
 
     drawBackground(targetCtx, theme, t, beatPunch);
     drawParticles(targetCtx, theme, particles, t, beatPunch);
@@ -1591,23 +1589,20 @@ export async function renderLirikKodeVideo({
       targetZoom = 1.11 + easeOutCubic(lineAge) * 0.08;
       offsetY = Math.cos(t * 0.85) * 10;
     } else {
-      // Jedag-Jedug: dynamic alternating camera angles + beat zoom punch
-      const altSign = activeIdx % 2 === 0 ? beatSign : -beatSign;
-      targetAngle = altSign * 0.18 + (beatPunch > 0.45 ? Math.sin(frameIdx * 13.7) * beatPunch * 0.05 : 0);
-      targetZoom = 1.22 + beatPunch * 0.18;
+      // Senja Hujan: clean near-level intimate macro glide with gentle musical breathing (zero shake/flip)
+      targetAngle = Math.sin(t * 0.38) * 0.06;
+      targetZoom = 1.19 + rawEnergy * 0.04 + Math.sin(t * 0.55) * 0.025;
+      offsetY = Math.sin(t * 0.75) * 8;
     }
 
-    const follow = frameIdx === 0 ? 1 : theme.beatMode ? 0.24 : 0.14;
+    const follow = frameIdx === 0 ? 1 : 0.14;
     camX = mix(camX, targetX, follow);
     camY = mix(camY, targetY, follow);
-    camZoom = mix(camZoom, targetZoom, frameIdx === 0 ? 1 : theme.beatMode ? 0.32 : 0.14);
-    camAngle = mix(camAngle, targetAngle, frameIdx === 0 ? 1 : theme.beatMode ? 0.22 : 0.1);
-
-    const shakeX = theme.beatMode && beatPunch > 0.48 ? Math.sin(frameIdx * 17.3) * beatPunch * 13 : 0;
-    const shakeY = theme.beatMode && beatPunch > 0.48 ? Math.cos(frameIdx * 23.1) * beatPunch * 10 : 0;
+    camZoom = mix(camZoom, targetZoom, frameIdx === 0 ? 1 : 0.14);
+    camAngle = mix(camAngle, targetAngle, frameIdx === 0 ? 1 : 0.1);
 
     targetCtx.save();
-    targetCtx.translate(LK_WIDTH * 0.48 + shakeX, LK_HEIGHT * 0.47 + offsetY + shakeY);
+    targetCtx.translate(LK_WIDTH * 0.48, LK_HEIGHT * 0.47 + offsetY);
     targetCtx.rotate(camAngle);
     targetCtx.scale(camZoom, camZoom);
     targetCtx.translate(-camX, -camY);
@@ -1707,17 +1702,6 @@ export async function renderLirikKodeVideo({
     targetCtx.fillStyle = vig;
     targetCtx.fillRect(0, 0, LK_WIDTH, LK_HEIGHT);
 
-    // Beat flash + horizontal glitch bars on Jedag-Jedug drops
-    if (theme.beatMode && beatPunch > 0.56) {
-      const intensity = (beatPunch - 0.56) * 0.35;
-      targetCtx.fillStyle = rgba(theme.accent, intensity);
-      targetCtx.fillRect(0, 0, LK_WIDTH, LK_HEIGHT);
-      targetCtx.fillStyle = rgba(theme.pillBorder, intensity * 0.9);
-      const gy = ((frameIdx * 137) % (LK_HEIGHT - 120)) + 60;
-      targetCtx.fillRect(0, gy, LK_WIDTH, 3);
-      targetCtx.fillRect(0, (gy + 280) % LK_HEIGHT, LK_WIDTH, 2);
-    }
-
     // Sleek live VSCode Status Bar at bottom
     drawVsCodeStatusBar(targetCtx, theme, title, artist, line?.lineNo || 1, typing.col, t, safeDur);
 
@@ -1734,26 +1718,8 @@ export async function renderLirikKodeVideo({
     audioPath,
     outPath,
     renderNextFrame: async (f) => {
-      const beatPunch = drawScene(ctx, f);
-      const data = ctx.getImageData(0, 0, LK_WIDTH, LK_HEIGHT).data;
-
-      if (theme.beatMode && beatPunch > 0.48) {
-        const shift = Math.round(5 + (beatPunch - 0.48) * 20);
-        const src = new Uint8ClampedArray(data);
-        const rowStride = LK_WIDTH * 4;
-        for (let y = 0; y < LK_HEIGHT; y++) {
-          const row = y * rowStride;
-          for (let x = 0; x < LK_WIDTH; x++) {
-            const dst = row + x * 4;
-            const rx = Math.max(0, x - shift);
-            const bx = Math.min(LK_WIDTH - 1, x + shift);
-            data[dst] = src[row + rx * 4];
-            data[dst + 2] = src[row + bx * 4 + 2];
-          }
-        }
-      }
-
-      return Buffer.from(data.buffer);
+      drawScene(ctx, f);
+      return Buffer.from(ctx.getImageData(0, 0, LK_WIDTH, LK_HEIGHT).data.buffer);
     },
   });
 }
