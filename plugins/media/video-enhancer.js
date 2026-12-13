@@ -467,4 +467,5 @@ const stabilize = {
   },
 };
 
-export default [hdvid, stabilize];
+export { hdvid };
+export default stabilize;

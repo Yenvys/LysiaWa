@@ -1,9 +1,9 @@
-import { renderMode1Float } from "../../src/lib/postermusic/mode1-float.js";
-import { renderMode2Widget } from "../../src/lib/postermusic/mode2-widget.js";
-import { renderMode3Typo } from "../../src/lib/postermusic/mode3-typo.js";
-import { renderMode4Orbit } from "../../src/lib/postermusic/mode4-orbit.js";
-import { clamp, downloadMediaSource, resolveMediaSource } from "../../src/lib/postermusic/shared.js";
-import { res } from "../../src/response.js";
+import { renderMode1Float } from "./mode1-float.js";
+import { renderMode2Widget } from "./mode2-widget.js";
+import { renderMode3Typo } from "./mode3-typo.js";
+import { renderMode4Orbit } from "./mode4-orbit.js";
+import { clamp, downloadMediaSource, resolveMediaSource } from "./shared.js";
+import { res } from "../../response.js";
 
 const MODE_ALIASES = {
   1: 1, m1: 1, float: 1, glass: 1,

@@ -15,11 +15,12 @@ const whitelistPlugin = {
   cmd: ["whitelist", "wl"],
   category: "owner",
   desc: "Atur whitelist grup (Support Index)",
-  exec: async (m, { sock, command }) => {
+  exec: async (m, { sock, command, args }) => {
     if (!m.isOwner) return m.reply(res.owner);
 
-    const action = m.args[0]?.toLowerCase();
-    const input = m.args[1];
+    const effArgs = args ?? m.args;
+    const action = effArgs[0]?.toLowerCase();
+    const input = effArgs[1];
     global.whitelistCache = global.whitelistCache || [];
 
     switch (action) {
@@ -61,11 +62,12 @@ const userWhitelistPlugin = {
   cmd: ["userwhitelist", "uwl"],
   category: "owner",
   desc: "Atur whitelist pengguna (User Whitelist)",
-  exec: async (m, { command }) => {
+  exec: async (m, { command, args }) => {
     if (!m.isOwner) return m.reply(res.owner);
 
-    const action = m.args[0]?.toLowerCase();
-    const input = m.args[1];
+    const effArgs = args ?? m.args;
+    const action = effArgs[0]?.toLowerCase();
+    const input = effArgs[1];
     global.userWhitelistCache = global.userWhitelistCache || [];
 
     switch (action) {
@@ -220,4 +222,46 @@ const saBlacklistPlugin = {
   },
 };
 
-export default [whitelistPlugin, userWhitelistPlugin, saBlacklistPlugin];
+const whitelistRouter = {
+  cmd: ["whitelist", "wl", "userwhitelist", "uwl"],
+  category: "owner",
+  desc: "Atur whitelist grup & pengguna (gc / user)",
+  exec: async (m, ctx) => {
+    const cmd = String(ctx.command || "whitelist").toLowerCase();
+    if (cmd === "userwhitelist" || cmd === "uwl") {
+      return userWhitelistPlugin.exec(m, ctx);
+    }
+
+    if (!m.isOwner) return m.reply(res.owner);
+    const args = ctx.args || [];
+    const sub = (args[0] || "").toLowerCase();
+
+    if (["user", "u", "pengguna"].includes(sub)) {
+      const restArgs = args.slice(1);
+      const restText = restArgs.join(" ");
+      return userWhitelistPlugin.exec(m, { ...ctx, args: restArgs, text: restText, query: restText, command: "uwl" });
+    }
+
+    if (["gc", "group", "grup"].includes(sub)) {
+      const restArgs = args.slice(1);
+      const restText = restArgs.join(" ");
+      return whitelistPlugin.exec(m, { ...ctx, args: restArgs, text: restText, query: restText, command: "wl" });
+    }
+
+    if (["add", "del", "remove", "list"].includes(sub)) {
+      return whitelistPlugin.exec(m, ctx);
+    }
+
+    return m.reply(
+      res.format(
+        m.prefix,
+        `${cmd} [gc|user] <add|del|list>`,
+        ["add", "list", "del 1", "user add @tag", "user list"],
+        "Default tanpa 'user' mengatur whitelist grup. Alias lama .wl dan .uwl tetap bisa dipakai langsung.",
+        "Manajemen Whitelist Grup & User (2-in-1)"
+      )
+    );
+  },
+};
+
+export default [whitelistRouter, saBlacklistPlugin];

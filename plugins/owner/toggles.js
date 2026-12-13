@@ -3,6 +3,7 @@ import path from "node:path";
 import { res } from "../../src/response.js";
 import { getDefenseConfig } from "../../src/defender.js";
 import DATA_PATHS from "../../src/paths.js";
+import { setnamebotPlugin, setppPlugin } from "./system.js";
 
 const defenseFile = DATA_PATHS.defenseFile;
 
@@ -108,10 +109,11 @@ const setprefixPlugin = {
   cmd: ["setprefix", "prefix"],
   category: "owner",
   desc: "Mengubah prefix (awalan) perintah bot.",
-  exec: async (m, { handler, args }) => {
+  exec: async (m, { handler, args, query }) => {
     if (!m.isOwner) return m.reply(res.owner);
 
-    if (!args[0]) {
+    const raw = (query ?? m.query ?? "").trim();
+    if (!args[0] || !raw) {
       return m.reply(
         res.format(
           m.prefix,
@@ -124,14 +126,14 @@ const setprefixPlugin = {
     }
 
     let newPrefixes;
-    if (m.query.toLowerCase() === "none") {
+    if (raw.toLowerCase() === "none") {
       newPrefixes = [""];
     } else {
-      newPrefixes = m.query
+      newPrefixes = raw
         .split(",")
         .map((p) => p.trim())
         .filter(Boolean);
-      if (m.query.trim().startsWith(",")) newPrefixes.unshift(",");
+      if (raw.startsWith(",")) newPrefixes.unshift(",");
     }
 
     await handler.changePrefix(newPrefixes);
@@ -235,4 +237,93 @@ const defensePlugin = {
   },
 };
 
-export default [autoreadPlugin, autoreactPlugin, autorejectPlugin, modePlugin, setprefixPlugin, defensePlugin];
+const autosetPlugin = {
+  cmd: ["autoset", ...autoreadPlugin.cmd, ...autoreactPlugin.cmd, ...autorejectPlugin.cmd, ...defensePlugin.cmd],
+  category: "owner",
+  desc: "Pengaturan otomatis bot (autoread, autoreact, autoreject, defense)",
+  exec: async (m, ctx) => {
+    const cmd = String(ctx.command || "autoset").toLowerCase();
+    if (autoreadPlugin.cmd.includes(cmd)) return autoreadPlugin.exec(m, ctx);
+    if (autoreactPlugin.cmd.includes(cmd)) return autoreactPlugin.exec(m, ctx);
+    if (autorejectPlugin.cmd.includes(cmd)) return autorejectPlugin.exec(m, ctx);
+    if (defensePlugin.cmd.includes(cmd)) return defensePlugin.exec(m, ctx);
+
+    if (!m.isOwner) return m.reply(res.owner);
+    const args = ctx.args || [];
+    const sub = (args[0] || "").toLowerCase();
+    const restArgs = args.slice(1);
+    const restText = restArgs.join(" ");
+    const subCtx = (targetCmd) => ({ ...ctx, args: restArgs, text: restText, query: restText, command: targetCmd });
+
+    if (["read", ...autoreadPlugin.cmd].includes(sub)) return autoreadPlugin.exec(m, subCtx("autoread"));
+    if (["react", ...autoreactPlugin.cmd].includes(sub)) return autoreactPlugin.exec(m, subCtx("autoreact"));
+    if (["reject", "call", ...autorejectPlugin.cmd].includes(sub)) return autorejectPlugin.exec(m, subCtx("autoreject"));
+    if (["defense", "def", "skip", "smp"].includes(sub)) {
+      return defensePlugin.exec(m, subCtx(sub === "def" ? "defense" : sub));
+    }
+
+    const defCfg = getDefenseConfig();
+    const status = [
+      `• *Auto Read:* ${ctx.handler?.autoread ? "✅ ON" : "❌ OFF"}`,
+      `• *Auto React:* ${ctx.handler?.autoreact ? "✅ ON" : "❌ OFF"}`,
+      `• *Auto Reject:* ${ctx.handler?.autoreject ? "✅ ON" : "❌ OFF"}`,
+      `• *Defense:* ${defCfg?.active ? "✅ ON" : "❌ OFF"}`,
+      "",
+      "Alias lama .autoread, .autoreact, .autoreject, .defense, .skip, .smp tetap jalan.",
+    ].join("\n");
+
+    return m.reply(
+      res.format(
+        m.prefix,
+        `${cmd} <read|react|reject|defense> <on|off>`,
+        ["read on", "react off", "reject on", "defense on"],
+        status,
+        "Pengaturan Fitur Otomatis Bot (4-in-1)"
+      )
+    );
+  },
+};
+
+const setbotPlugin = {
+  cmd: ["setbot", ...setnamebotPlugin.cmd, ...setppPlugin.cmd, ...setprefixPlugin.cmd, ...modePlugin.cmd],
+  category: "owner",
+  desc: "Konfigurasi bot 4-in-1: nama profil, foto profil, prefix, dan mode",
+  exec: async (m, ctx) => {
+    const cmd = String(ctx.command || "setbot").toLowerCase();
+    if (setnamebotPlugin.cmd.includes(cmd)) return setnamebotPlugin.exec(m, ctx);
+    if (setppPlugin.cmd.includes(cmd)) return setppPlugin.exec(m, ctx);
+    if (setprefixPlugin.cmd.includes(cmd)) return setprefixPlugin.exec(m, ctx);
+    if (modePlugin.cmd.includes(cmd)) return modePlugin.exec(m, ctx);
+
+    if (!m.isOwner) return m.reply(res.owner);
+    const args = ctx.args || [];
+    const sub = (args[0] || "").toLowerCase();
+    const restArgs = args.slice(1);
+    const restText = restArgs.join(" ");
+    const subCtx = (targetCmd) => ({ ...ctx, args: restArgs, text: restText, query: restText, command: targetCmd });
+
+    if (["name", "nama", ...setnamebotPlugin.cmd].includes(sub)) return setnamebotPlugin.exec(m, subCtx("setnamebot"));
+    if (["pp", "foto", ...setppPlugin.cmd].includes(sub)) return setppPlugin.exec(m, subCtx(setppPlugin.cmd.includes(sub) ? sub : "setpp"));
+    if (["prefix", ...setprefixPlugin.cmd].includes(sub)) return setprefixPlugin.exec(m, subCtx("setprefix"));
+    if (["mode", "m"].includes(sub)) return modePlugin.exec(m, subCtx("mode"));
+
+    const info = [
+      `• *Mode:* ${(ctx.handler?.mode || "-").toUpperCase()}`,
+      `• *Prefix:* ${ctx.handler?.prefix?.filter(Boolean).join(", ") || "none"}`,
+      "",
+      "Alias lama .setnamebot, .setpp, .setprefix, .mode tetap jalan.",
+    ].join("\n");
+
+    return m.reply(
+      res.format(
+        m.prefix,
+        `${cmd} <name|pp|prefix|mode> [nilai]`,
+        ["name Lysia AI", "pp full (reply foto)", "prefix !,.", "mode groupwl"],
+        info,
+        "Pengaturan Profil & Sistem Bot (4-in-1)"
+      )
+    );
+  },
+};
+
+export default [autosetPlugin, setbotPlugin];

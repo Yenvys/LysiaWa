@@ -274,4 +274,5 @@ const antiKudetaPlugin = {
   },
 };
 
-export default [promotePlugin, demotePlugin, pinPlugin, antiKudetaPlugin];
+export { antiKudetaPlugin };
+export default [promotePlugin, demotePlugin, pinPlugin];

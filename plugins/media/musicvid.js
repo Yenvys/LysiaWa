@@ -13,6 +13,7 @@ import { removeBackground } from "../../src/scrape/backgroundremover.js";
 import ytMusic from "../../src/scrape/ytmusic.js";
 import { ytDlpDownload } from "../../src/scrape/ytdlp.js";
 import { assertSafePublicUrl } from "../../src/utils.js";
+import postermusic from "../../src/lib/postermusic/plugin.js";
 
 const FFMPEG_BIN = ffmpegInstaller.path || "ffmpeg";
 const omDownloader = new OmDownloader();
@@ -997,4 +998,34 @@ const musicvid = {
   },
 };
 
-export default musicvid;
+const POSTER_CMDS = new Set((postermusic.cmd || []).map((c) => c.toLowerCase()));
+
+const mergedMusicVid = {
+  cmd: ["musicvid", "mvid", "mvcard", "songcard", ...(postermusic.cmd || [])],
+  category: "media",
+  desc: "Buat video/poster animasi kartu musik 3D (orbit/vinyl/card & postermusic 4-in-1) lokal",
+  exec: async (m, ctx) => {
+    const cmd = String(ctx.command || "musicvid").toLowerCase();
+    if (POSTER_CMDS.has(cmd)) {
+      return postermusic.exec(m, ctx);
+    }
+
+    const args = ctx.args || [];
+    const first = (args[0] || "").toLowerCase();
+    if (first === "poster" || POSTER_CMDS.has(first)) {
+      const restArgs = args.slice(1);
+      const restText = restArgs.join(" ");
+      return postermusic.exec(m, {
+        ...ctx,
+        command: first === "poster" ? "postermusic" : first,
+        args: restArgs,
+        text: restText,
+        query: restText,
+      });
+    }
+
+    return musicvid.exec(m, ctx);
+  },
+};
+
+export default mergedMusicVid;

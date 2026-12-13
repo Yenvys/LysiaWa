@@ -78,16 +78,32 @@ const restartPlugin = {
 };
 
 const cleanPlugin = {
-  cmd: ["clear", "cleanup", "c", "resetdb", "wipedata", "clean"],
+  cmd: ["clear", "cleanup", "c", "resetdb", "wipedata", "clean", "clearchat", "clrchat"],
   category: "owner",
-  desc: "Pemeliharaan sistem: sampah sesi, riwayat AI, atau database.",
+  desc: "Pemeliharaan sistem: bersihkan chat, sampah sesi, riwayat AI, atau database.",
   exec: async (m, { sock, args, command }) => {
     if (!m.isOwner) return m.reply(res.owner);
     const cmd = command?.toLowerCase();
+    const opt = args[0]?.toLowerCase();
 
-    if (cmd === "resetdb" || cmd === "wipedata") {
-      if (args[0] !== "confirm") {
-        return m.reply(`*PERINGATAN KERAS!*\n> _Menghapus *SELURUH* data user secara permanen._\n_Ketik: *${m.prefix}${cmd} confirm*_`);
+    if (cmd === "clearchat" || cmd === "clrchat" || opt === "chat" || opt === "--chat") {
+      try {
+        const ts = Number(m.messageTimestamp) || Math.floor(Date.now() / 1000);
+        await sock.chatModify(
+          { delete: true, lastMessages: [{ key: m.key, messageTimestamp: ts }] },
+          m.from
+        );
+        return m.reply(res.success("Riwayat obrolan berhasil dihapus."));
+      } catch (e) {
+        console.error("[CLEARCHAT_ERR]", e);
+        return m.reply(res.error(`Gagal menghapus obrolan: ${e.message || e}`));
+      }
+    }
+
+    if (cmd === "resetdb" || cmd === "wipedata" || opt === "resetdb" || opt === "db") {
+      const confirmArg = cmd === "resetdb" || cmd === "wipedata" ? args[0] : args[1];
+      if (confirmArg !== "confirm") {
+        return m.reply(`*PERINGATAN KERAS!*\n> _Menghapus *SELURUH* data user secara permanen._\n_Ketik: *${m.prefix}${cmd === "resetdb" || cmd === "wipedata" ? cmd : `${cmd} ${opt}`} confirm*_`);
       }
       try {
         await UserRPG.deleteMany({});
@@ -99,8 +115,7 @@ const cleanPlugin = {
       }
     }
 
-    const opt = args[0]?.toLowerCase();
-    if (opt === "--session" || opt === "-s") {
+    if (opt === "--session" || opt === "-s" || opt === "session") {
       const configuredSessId = process.argv[2] || process.env.SESSION_ID || "default";
       const fallbackSessId = sock.user?.id ? sock.user.id.split(":")[0] : "default";
       const sessionDir = fs.existsSync(DATA_PATHS.sessionDir(configuredSessId))
@@ -121,7 +136,7 @@ const cleanPlugin = {
       return m.reply(`_Pembersihan sesi selesai. Berhasil menghapus ${deleted} berkas sampah._`);
     }
 
-    if (opt === "--history" || opt === "-h") {
+    if (opt === "--history" || opt === "-h" || opt === "history" || opt === "ai") {
       const id = m.isGroup ? m.from : m.sender;
       await fsPromises.unlink(path.join(HISTORY_DIR, `${id}.json`)).catch(() => {});
       return m.reply("_Riwayat percakapan AI pada ruang obrolan ini berhasil dibersihkan._");
@@ -130,9 +145,9 @@ const cleanPlugin = {
     return m.reply(
       res.format(
         m.prefix,
-        "c <opsi>",
-        ["--session", "--history", "resetdb"],
-        "Opsi: --session (-s), --history (-h), resetdb (Wipe database)",
+        `${cmd} <opsi>`,
+        ["chat", "session", "history", "resetdb confirm"],
+        "Opsi: chat (.clearchat), session (--session / -s), history (--history / -h / ai), resetdb (Wipe database)",
         "Manajemen pemeliharaan dan pembersihan berkas bot"
       )
     );
@@ -275,4 +290,5 @@ const ownPlugin = {
   },
 };
 
-export default [restartPlugin, cleanPlugin, setnamebotPlugin, setppPlugin, ownPlugin];
+export { setnamebotPlugin, setppPlugin };
+export default [restartPlugin, cleanPlugin, ownPlugin];

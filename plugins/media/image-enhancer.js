@@ -10,6 +10,8 @@ import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { prepareWAMessageMedia, generateWAMessageFromContent, downloadMediaMessage } from "baileys";
 import { removeBackground } from "../../src/scrape/backgroundremover.js";
 import { res } from "../../src/response.js";
+import swhd from "../../src/lib/swhd.js";
+import { hdvid } from "./video-enhancer.js";
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path || "ffmpeg");
 
@@ -367,4 +369,56 @@ const fotolive = {
   },
 };
 
-export default [hdimg, removebg, fotolive];
+const HD_VIDEO_CMDS = new Set(["hdvid", "enhancevid", "hdvideo"]);
+const HD_DOC_CMDS = new Set(["swhd", "uphd", "hddoc"]);
+
+const hd = {
+  cmd: [
+    "hd", "hdimg", "upscale", "remini", "enhance",
+    "hdvid", "enhancevid", "hdvideo",
+    "swhd", "uphd", "hddoc",
+  ],
+  category: "media",
+  desc: "Upscale/HD foto atau video otomatis (v1/v2 Remini, atau tambah -doc untuk kirim dokumen tanpa kompresi)",
+  async exec(m, ctx) {
+    const cmd = String(ctx.command || "hd").toLowerCase();
+    const args = ctx.args || [];
+    const argStr = args.join(" ");
+
+    if (HD_DOC_CMDS.has(cmd) || /(?:^|\s)(?:-doc|--doc|doc)(?:\s|$)/i.test(argStr) || /https?:\/\//i.test(argStr)) {
+      const cleanedArgs = args.filter((a) => !/^(?:-doc|--doc|doc)$/i.test(a));
+      const cleanedText = cleanedArgs.join(" ");
+      return swhd.exec(m, { ...ctx, args: cleanedArgs, text: cleanedText, query: cleanedText });
+    }
+
+    if (HD_VIDEO_CMDS.has(cmd)) {
+      return hdvid.exec(m, ctx);
+    }
+
+    const q = m.quoted || m;
+    const mime = (q.msg || q).mimetype || q.mimetype || "";
+    const mtype = q.type || q.mtype || "";
+    const isVideo = /video/.test(mime) || mtype === "videoMessage";
+    const isImage = /image/.test(mime) || mtype === "imageMessage";
+
+    if (isVideo) {
+      return hdvid.exec(m, ctx);
+    }
+
+    if (!isImage) {
+      return m.reply(
+        res.format(
+          m.prefix,
+          `${cmd} [v1|v2|-doc]`,
+          ["(reply foto)", "v2 (Remini foto)", "v1 (reply video)", "-doc (kirim dokumen anti pecah)"],
+          "Auto-deteksi foto atau video. Alias lama .remini, .hdvid, dan .swhd tetap bisa dipakai langsung.",
+          "HD Upscaler Foto & Video (3-in-1)"
+        )
+      );
+    }
+
+    return hdimg.exec(m, ctx);
+  },
+};
+
+export default [hd, removebg, fotolive];

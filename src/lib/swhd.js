@@ -8,9 +8,9 @@ import path from "node:path";
 import sharp from "sharp";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { downloadContentFromMessage } from "baileys";
-import DATA_PATHS from "../../src/paths.js";
-import { res } from "../../src/response.js";
-import { assertSafePublicUrl } from "../../src/utils.js";
+import DATA_PATHS from "../paths.js";
+import { res } from "../response.js";
+import { assertSafePublicUrl } from "../utils.js";
 
 const FFMPEG_BIN = ffmpegInstaller.path || "ffmpeg";
 const DEFAULT_UA =
