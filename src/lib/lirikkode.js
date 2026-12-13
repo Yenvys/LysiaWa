@@ -524,49 +524,86 @@ export async function alignLyricsWithGemini({ audioPath, plainLines, duration, t
 }
 
 /**
- * Fallback musical rhythm estimator via active text AI Router (Dahl / Gemini / Claude)
- * when audio-level alignment is unavailable (e.g. only Dahl key configured).
+ * Summarizes local FFmpeg audioEnergy into compact 0.5s buckets so text LLMs
+ * (Dahl / DeepSeek / Claude / Gemini) can see real silences, intros, and vocal peaks.
  */
-export async function estimateMusicalTimingsWithAi(plainLines, duration) {
-  if (!plainLines.length) return null;
+export function summarizeAudioEnergyTimeline(energy, fps = LK_FPS) {
+  if (!energy || !energy.length) return "";
+  const stepFrames = Math.max(1, Math.round(fps * 0.5));
+  const buckets = [];
+  for (let f = 0; f < energy.length; f += stepFrames) {
+    let sum = 0;
+    let n = 0;
+    for (let j = f; j < Math.min(energy.length, f + stepFrames); j++) {
+      sum += energy[j];
+      n++;
+    }
+    const avg = n ? sum / n : 0;
+    const sec = (f / fps).toFixed(1);
+    const tag = avg < 0.14 ? "quiet" : avg > 0.62 ? "peak" : "mid";
+    buckets.push(`${sec}s:${avg.toFixed(2)}(${tag})`);
+  }
+  return buckets.join(" ");
+}
+
+/**
+ * Strips non-sung section labels like [Chorus], [Verse 1], (Instrumental).
+ */
+export function filterSingableLines(lines) {
+  return (lines || [])
+    .map((l) => String(l || "").trim())
+    .filter((l) => l && !/^(?:\[[^\]]{1,30}\]|\((?:intro|outro|chorus|verse|bridge|instrumental|music)\))$/i.test(l));
+}
+
+/**
+ * Fallback musical rhythm estimator via active text AI Router (Dahl / Gemini / DeepSeek / Claude)
+ * guided by real 0.5s FFmpeg audio energy peaks when audio-level AI is unavailable or rate-limited.
+ */
+export async function estimateMusicalTimingsWithAi(plainLines, duration, energy = null) {
+  const cleanLines = filterSingableLines(plainLines);
+  if (!cleanLines.length) return null;
   try {
-    const numbered = plainLines.map((l, i) => `${i}: ${l}`).join("\n");
+    const numbered = cleanLines.map((l, i) => `${i}: ${l}`).join("\n");
+    const energyMap = summarizeAudioEnergyTimeline(energy, LK_FPS);
     const prompt = [
-      `Estimate natural sung musical timings for these ${plainLines.length} lyric lines fitting inside a ${duration.toFixed(1)}-second clip (accounting for syllable cadence, emotional holds, and short breaths between phrases).`,
-      `Return ONLY JSON: {"lines":[{"i":0,"start":0.4,"end":3.1}]}`,
-      `Rules: 0 <= start < end <= ${(duration - 0.2).toFixed(2)}, strictly increasing starts, no commentary.`,
+      `Align these ${cleanLines.length} sung lyric lines neatly inside a ${duration.toFixed(1)}-second music clip.`,
+      energyMap
+        ? `Real audio energy envelope every 0.5s (0.00=silence, 1.00=loud vocal/beat): ${energyMap}\nSkip 'quiet' intro/outro regions and place vocal lines cleanly on 'mid'/'peak' active windows.`
+        : `Estimate natural sung phrasing with syllable cadence and short breaths between lines.`,
+      `Return ONLY valid JSON: {"lines":[{"i":0,"start":0.4,"end":3.1}]}`,
+      `Rules: 0 <= start < end <= ${(duration - 0.15).toFixed(2)}, strictly increasing starts, no commentary.`,
       numbered,
     ].join("\n");
 
-    const { text, provider } = await routeText({ prompt, json: true, temperature: 0.2, timeoutMs: 15000 });
+    const { text, provider, model } = await routeText({ prompt, json: true, temperature: 0.15, timeoutMs: 20000 });
     const match = text.match(/\{[\s\S]*\}/);
     if (!match) return null;
     const parsed = JSON.parse(match[0]);
     const list = Array.isArray(parsed?.lines) ? parsed.lines : [];
-    if (list.length < Math.ceil(plainLines.length * 0.7)) return null;
+    if (list.length < Math.ceil(cleanLines.length * 0.7)) return null;
 
     const byIdx = new Map();
     for (const item of list) {
       const i = Number(item?.i);
       const s = Number(item?.start);
       const e = Number(item?.end);
-      if (Number.isInteger(i) && i >= 0 && i < plainLines.length && Number.isFinite(s) && Number.isFinite(e)) {
+      if (Number.isInteger(i) && i >= 0 && i < cleanLines.length && Number.isFinite(s) && Number.isFinite(e)) {
         byIdx.set(i, { s, e });
       }
     }
 
     const out = [];
-    let cur = 0.25;
-    for (let i = 0; i < plainLines.length; i++) {
+    let cur = 0.15;
+    for (let i = 0; i < cleanLines.length; i++) {
       const hit = byIdx.get(i);
-      const rem = plainLines.length - i;
-      const slot = Math.max(0.5, (duration - 0.35 - cur) / rem);
+      const rem = cleanLines.length - i;
+      const slot = Math.max(0.5, (duration - 0.3 - cur) / rem);
       const start = hit ? clamp(hit.s, cur, Math.max(cur, duration - 0.55)) : cur;
-      const end = hit ? clamp(hit.e, start + 0.4, duration - 0.15) : clamp(start + slot * 0.9, start + 0.4, duration - 0.15);
-      out.push({ text: plainLines[i], start, end });
-      cur = Math.min(duration - 0.4, end + 0.04);
+      const end = hit ? clamp(hit.e, start + 0.4, duration - 0.12) : clamp(start + slot * 0.9, start + 0.4, duration - 0.12);
+      out.push({ text: cleanLines[i], start, end });
+      cur = Math.min(duration - 0.4, end + 0.03);
     }
-    return { lines: out, provider };
+    return { lines: out, provider, model };
   } catch {
     return null;
   }
@@ -1563,14 +1600,15 @@ export async function renderLirikKodeVideo({
   themeKey = "sinematik",
   duration = 20,
   audioPath = null,
+  precomputedEnergy = null,
   tmpDir,
 }) {
   await loadMonoFonts();
 
   const theme = resolveTheme(themeKey);
   const safeDur = clamp(Number(duration) || 20, LK_MIN_DURATION, LK_MAX_DURATION);
-  let energy = null;
-  if (audioPath) {
+  let energy = precomputedEnergy || null;
+  if (!energy && audioPath) {
     try {
       energy = await audioEnergy(audioPath, safeDur, LK_FPS);
     } catch { }

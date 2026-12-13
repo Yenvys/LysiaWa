@@ -236,8 +236,30 @@ async function callClaudeApi({ baseUrl, apiKey, model, prompt, system, temperatu
   return text;
 }
 
+const COOLDOWN_MS = 90_000;
+const cooldownUntil = new Map();
+
+export function isRateLimitError(err) {
+  const msg = String(err?.message || err || "");
+  return /\b(429|402|503)\b|rate\s*limit|quota|resource_exhausted|too\s*many\s*requests|overloaded|limit\s*exceeded/i.test(msg);
+}
+
+export function markProviderCooldown(key, ms = COOLDOWN_MS) {
+  cooldownUntil.set(key, Date.now() + ms);
+}
+
+function isCoolingDown(key) {
+  const until = cooldownUntil.get(key) || 0;
+  if (until <= Date.now()) {
+    cooldownUntil.delete(key);
+    return false;
+  }
+  return true;
+}
+
 /**
- * Routes a text/JSON generation request across configured AI providers with automatic fallback.
+ * Routes a text/JSON generation request across configured AI providers with automatic
+ * rate-limit cooldown and seamless failover.
  */
 export async function routeText({
   prompt,
@@ -249,7 +271,11 @@ export async function routeText({
   timeoutMs = 45000,
 }) {
   const cfg = loadRouterConfig();
-  const order = resolveProviderOrder(cfg, provider);
+  const baseOrder = resolveProviderOrder(cfg, provider);
+  // Put healthy providers first; rate-limited ones stay at the tail as last resort
+  const order = provider
+    ? baseOrder
+    : [...baseOrder.filter((p) => !isCoolingDown(`text:${p}`)), ...baseOrder.filter((p) => isCoolingDown(`text:${p}`))];
   const errors = [];
 
   for (const p of order) {
@@ -353,6 +379,7 @@ export async function routeText({
         return { text, provider: "openai", model: chosenModel };
       }
     } catch (err) {
+      if (isRateLimitError(err)) markProviderCooldown(`text:${p}`);
       errors.push(`${p}: ${err?.message || err}`);
     }
   }
@@ -364,7 +391,8 @@ export async function routeText({
 }
 
 /**
- * Routes multimodal audio understanding (lyric transcription & vocal alignment) to Gemini.
+ * Routes multimodal audio understanding (lyric transcription & vocal alignment)
+ * across Gemini audio models (with 429 cooldown failover) and OpenAI-compat audio if configured.
  */
 export async function routeAudio({
   audioBuffer,
@@ -375,46 +403,92 @@ export async function routeAudio({
   model = null,
 }) {
   const cfg = loadRouterConfig();
-  const ai = getGeminiClient(cfg.gemini.apiKey);
-  if (!ai) {
-    throw new Error("GEMINI_API_KEY belum diset (diperlukan untuk mendengar & menyelaraskan audio).");
-  }
-
-  const models = [
-    ...new Set([
-      model,
-      cfg.gemini.audioModel,
-      cfg.gemini.model,
-      "gemini-2.5-flash",
-      "gemini-flash-lite-latest",
-    ].filter(Boolean)),
-  ];
-
-  let lastErr = null;
+  const errors = [];
   const b64 = audioBuffer.toString("base64");
-  for (const m of models) {
-    try {
-      const resp = await ai.models.generateContent({
-        model: m,
-        contents: [
-          {
-            role: "user",
-            parts: [
-              { inlineData: { mimeType, data: b64 } },
-              { text: prompt },
-            ],
+
+  const ai = getGeminiClient(cfg.gemini.apiKey);
+  if (ai) {
+    const rawModels = [
+      ...new Set([
+        model,
+        cfg.gemini.audioModel,
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+        cfg.gemini.model,
+        "gemini-flash-lite-latest",
+      ].filter(Boolean)),
+    ];
+    const models = [
+      ...rawModels.filter((m) => !isCoolingDown(`audio:${m}`)),
+      ...rawModels.filter((m) => isCoolingDown(`audio:${m}`)),
+    ];
+
+    for (const m of models) {
+      try {
+        const resp = await ai.models.generateContent({
+          model: m,
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { inlineData: { mimeType, data: b64 } },
+                { text: prompt },
+              ],
+            },
+          ],
+          config: {
+            temperature,
+            ...(json ? { responseMimeType: "application/json" } : {}),
           },
-        ],
-        config: {
-          temperature,
-          ...(json ? { responseMimeType: "application/json" } : {}),
-        },
-      });
-      const text = String(resp.text || "").trim();
-      if (text) return { text, provider: "gemini", model: m };
-    } catch (err) {
-      lastErr = err;
+        });
+        const text = String(resp.text || "").trim();
+        if (text) return { text, provider: "gemini", model: m };
+      } catch (err) {
+        if (isRateLimitError(err)) markProviderCooldown(`audio:${m}`);
+        errors.push(`gemini/${m}: ${err?.message || err}`);
+      }
     }
   }
-  throw lastErr || new Error("Gagal menganalisis audio lewat Gemini.");
+
+  // Secondary audio-capable backup: OpenAI-compatible multimodal endpoint (e.g. OpenRouter)
+  if (cfg.openai.apiKey && cfg.openai.baseUrl) {
+    try {
+      const chosenModel = cfg.openai.model || "google/gemini-2.5-flash";
+      const fmt = mimeType.includes("wav") ? "wav" : "mp3";
+      const resp = await fetch(cfg.openai.baseUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${cfg.openai.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: chosenModel,
+          temperature,
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: prompt },
+                { type: "input_audio", input_audio: { data: b64, format: fmt } },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(45000),
+      });
+      const rawText = await resp.text();
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${rawText.slice(0, 180)}`);
+      const data = JSON.parse(rawText);
+      const text = String(data?.choices?.[0]?.message?.content || "").trim();
+      if (text) return { text, provider: "openai", model: chosenModel };
+    } catch (err) {
+      errors.push(`openai-audio: ${err?.message || err}`);
+    }
+  }
+
+  if (!errors.length) {
+    throw new Error("GEMINI_API_KEY belum diset (diperlukan untuk mendengar & menyelaraskan audio).");
+  }
+  throw new Error(`Audio AI gagal (${errors.join(" | ").slice(0, 260)})`);
 }

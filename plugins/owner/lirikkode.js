@@ -8,6 +8,8 @@ import {
   buildProportionalTimings,
   estimateMusicalTimingsWithAi,
   fetchLrclibLyrics,
+  filterSingableLines,
+  LK_FPS,
   LK_MAX_DURATION,
   LK_MIN_DURATION,
   parseLrc,
@@ -19,7 +21,7 @@ import {
   transcribeTimedLyricsFromAudio,
 } from "../../src/lib/lirikkode.js";
 import { loadRouterConfig } from "../../src/lib/aiRouter.js";
-import { clamp, grab, lookupTrack, runFfmpeg, splitSongQuery, videoInfo } from "../../src/lib/postermusic/shared.js";
+import { audioEnergy, clamp, grab, lookupTrack, runFfmpeg, splitSongQuery, videoInfo } from "../../src/lib/postermusic/shared.js";
 import { OmDownloader } from "../../src/omdown.js";
 import DATA_PATHS from "../../src/paths.js";
 import { res } from "../../src/response.js";
@@ -361,20 +363,25 @@ export default {
         clipAudioPath,
       ]);
 
+      // Extract real audio energy envelope once (reused for AI Router alignment + video render)
+      const clipEnergy = await audioEnergy(clipAudioPath, duration, LK_FPS).catch(() => null);
+      const cleanPlain = filterSingableLines(userPlain);
+
       // If still no timedLines:
-      // - If user replied audio with NO lyrics -> transcribe & timestamp directly from audio (Gemini)
-      // - If user gave plain lyrics -> align to audio vocals (Gemini) -> rhythm AI Router (Dahl/Claude) -> proportional
+      // - Reply audio with NO lyrics -> AI Audio transcribe + timestamp (Gemini multi-model / OpenRouter failover)
+      // - Plain lyrics -> AI Audio vocal-sync -> failover to AI Router (Dahl/DeepSeek/Claude/OpenAI) guided by real 0.5s audio energy -> proportional
       if (!timedLines.length) {
         const routerCfg = loadRouterConfig();
+        const hasAudioAi = Boolean(routerCfg.gemini.apiKey || (routerCfg.openai.apiKey && routerCfg.openai.baseUrl));
 
-        if (!userPlain.length) {
+        if (!cleanPlain.length) {
           if (audioSource) {
-            if (!routerCfg.gemini.apiKey) {
+            if (!hasAudioAi) {
               throw new Error(
                 "Reply audio tanpa teks lirik membutuhkan GEMINI_API_KEY (set di .env atau `.airoute setkey gemini <key>`), atau tulis lirik di baris baru."
               );
             }
-            await editStatus(sock, m.from, statusMsg, res.wait("Mendengarkan audio & menyusun lirik otomatis (AI)..."));
+            await editStatus(sock, m.from, statusMsg, res.wait("Mendengarkan audio & menyusun lirik otomatis (AI Router)..."));
             const auto = await transcribeTimedLyricsFromAudio({
               audioPath: clipAudioPath,
               duration,
@@ -382,7 +389,7 @@ export default {
             });
             if (!auto?.lines?.length) {
               throw new Error(
-                "Vokal/lirik tidak terdeteksi jelas dari audio ini. Coba tulis lirik manual di baris baru setelah command."
+                "Vokal/lirik tidak terdeteksi jelas (atau AI audio sedang limit). Coba tulis lirik manual di baris baru setelah command."
               );
             }
             timedLines = auto.lines;
@@ -396,30 +403,31 @@ export default {
             );
           }
         } else {
-          if (opts.sync !== "rata" && routerCfg.gemini.apiKey) {
-            await editStatus(sock, m.from, statusMsg, res.wait("Menyelaraskan lirik ke vokal & nada (Gemini)..."));
+          if (opts.sync !== "rata" && hasAudioAi) {
+            await editStatus(sock, m.from, statusMsg, res.wait("Menyelaraskan lirik ke vokal & nada (AI Router)..."));
             const aligned = await alignLyricsWithGemini({
               audioPath: clipAudioPath,
-              plainLines: userPlain,
+              plainLines: cleanPlain,
               duration,
               tmpDir,
             });
             if (aligned?.length) {
               timedLines = aligned;
-              syncLabel = "Gemini vocal-sync";
+              syncLabel = "AI vocal-sync";
             }
           }
 
           if (!timedLines.length && opts.sync !== "rata") {
-            const aiRhythm = await estimateMusicalTimingsWithAi(userPlain, duration);
+            await editStatus(sock, m.from, statusMsg, res.wait("Menyelaraskan lirik ke kontur energi audio (AI Router)..."));
+            const aiRhythm = await estimateMusicalTimingsWithAi(cleanPlain, duration, clipEnergy);
             if (aiRhythm?.lines?.length) {
               timedLines = aiRhythm.lines;
-              syncLabel = `AI rhythm (${aiRhythm.provider})`;
+              syncLabel = `AI energy-sync (${aiRhythm.provider})`;
             }
           }
 
           if (!timedLines.length) {
-            timedLines = buildProportionalTimings(userPlain, duration);
+            timedLines = buildProportionalTimings(cleanPlain, duration);
             syncLabel = "proporsional";
           }
         }
@@ -440,6 +448,7 @@ export default {
         themeKey: theme.id,
         duration,
         audioPath: clipAudioPath,
+        precomputedEnergy: clipEnergy,
         tmpDir,
       });
 
