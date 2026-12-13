@@ -3,6 +3,7 @@ import * as cheerio from "cheerio";
 import crypto from "node:crypto";
 import fetch from "node-fetch";
 import FormData from "form-data";
+import sharp from "sharp";
 import {
   generateWAMessage,
   generateWAMessageFromContent,
@@ -112,18 +113,57 @@ async function googleImageSearch(query) {
   }
 }
 
-async function uploadMediaCatbox(buffer) {
+async function uploadMediaForLens(buffer) {
+  let jpgBuf = buffer;
   try {
-    const form = new FormData();
-    form.append("reqtype", "fileupload");
-    form.append("fileToUpload", buffer, { filename: "upload.jpg", contentType: "image/jpeg" });
-    const { data } = await axios.post("https://catbox.moe/user/api.php", form, {
-      headers: form.getHeaders(),
-      maxBodyLength: Infinity,
-    });
-    return data?.startsWith("http") ? data : null;
+    jpgBuf = await sharp(buffer)
+      .rotate()
+      .resize(1600, 1600, { fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 88 })
+      .toBuffer();
+  } catch {}
+
+  const uploaders = [
+    async () => {
+      const f = new globalThis.FormData();
+      f.append("files[]", new Blob([jpgBuf], { type: "image/jpeg" }), "lens.jpg");
+      const r = await globalThis.fetch("https://pone.rs/upload", { method: "POST", body: f, signal: AbortSignal.timeout(10000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      const u = j?.files?.[0]?.url || j?.url;
+      if (!/^https?:\/\//i.test(u || "")) throw new Error("no url");
+      return u;
+    },
+    async () => {
+      const f = new globalThis.FormData();
+      f.append("files[]", new Blob([jpgBuf], { type: "image/jpeg" }), "lens.jpg");
+      const r = await globalThis.fetch("https://qu.ax/upload.php", { method: "POST", body: f, signal: AbortSignal.timeout(10000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      const u = j?.files?.[0]?.url;
+      if (!/^https?:\/\//i.test(u || "")) throw new Error("no url");
+      return u;
+    },
+    async () => {
+      const form = new FormData();
+      form.append("reqtype", "fileupload");
+      form.append("time", "24h");
+      form.append("fileToUpload", jpgBuf, { filename: "lens.jpg", contentType: "image/jpeg" });
+      const { data } = await axios.post("https://litterbox.catbox.moe/resources/internals/api.php", form, {
+        headers: form.getHeaders(),
+        maxBodyLength: Infinity,
+        timeout: 10000,
+      });
+      const out = String(data || "").trim();
+      if (!/^https?:\/\//i.test(out)) throw new Error("no url");
+      return out;
+    },
+  ];
+
+  try {
+    return await Promise.any(uploaders.map((fn) => fn()));
   } catch (err) {
-    console.error("[UPLOAD_LENS_ERROR]", err.message);
+    console.warn("[UPLOAD_LENS_ERR]", err?.errors?.map((e) => e.message).join(" | ") || err.message);
     return null;
   }
 }
@@ -575,18 +615,21 @@ const wikipedia = {
 const lens = {
   cmd: ["lens", "googlelens"],
   category: "search",
-  desc: "Pencarian gambar melalui Google Lens.",
+  desc: "Buat tautan pencarian langsung Google Lens (Kecocokan Visual & Persis) tanpa API key.",
   exec: async (m, { sock, command }) => {
     const q = m.quoted || m;
     const mime = (q.msg || q).mimetype || "";
-    if (!/image/.test(mime)) {
+    const mtype = q.type || q.mtype || "";
+    const isVisual = /image/.test(mime) || mtype === "imageMessage" || mtype === "stickerMessage";
+
+    if (!isVisual) {
       return m.reply(
         res.format(
           m.prefix,
           command,
-          "",
-          "Kirim gambar dengan caption perintah ini atau reply gambar yang sudah ada",
-          "Pencarian informasi objek visual melalui Google Lens"
+          "(kirim / reply gambar atau stiker)",
+          "Bot otomatis unggah gambar lalu memberikan tautan Google Lens (Kecocokan Visual & Persis) yang siap diklik.",
+          "Pencarian Gambar Langsung via Google Lens"
         )
       );
     }
@@ -594,52 +637,37 @@ const lens = {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const buffer = await q.download();
-      const imageUrl = await uploadMediaCatbox(buffer);
+      const buffer = await q.download?.();
+      if (!buffer?.length) throw new Error("Gagal mengunduh gambar.");
+
+      const imageUrl = await uploadMediaForLens(buffer);
       if (!imageUrl) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error);
+        return m.reply(res.error("Gagal mengunggah gambar sementara untuk Google Lens."));
       }
 
-      const serpUrl = `https://serpapi.com/search.json?engine=google_lens&url=${encodeURIComponent(imageUrl)}&api_key=${process.env.SERPAPI_KEY}&hl=id&gl=id`;
-      const { data } = await axios.get(serpUrl);
+      const encoded = encodeURIComponent(imageUrl);
+      const visualUrl = `https://lens.google.com/uploadbyurl?url=${encoded}&hl=id&udm=44`;
+      const exactUrl = `https://lens.google.com/uploadbyurl?url=${encoded}&hl=id&udm=48`;
 
-      let capt = `『 *GOOGLE LENS RESULTS* 』\n\n`;
-      let hasResults = false;
+      const text = [
+        "*GOOGLE LENS*",
+        "",
+        `> *Kecocokan Visual:*`,
+        visualUrl,
+        "",
+        `> *Kecocokan Persis:*`,
+        exactUrl,
+        "",
+        `_Klik salah satu link di atas untuk langsung melihat semua gambar yang cocok (tautan aktif 24 jam)._`,
+      ].join("\n");
 
-      if (data.knowledge_graph?.length) {
-        hasResults = true;
-        const kg = data.knowledge_graph[0];
-        capt += `*🧠 Knowledge Graph*\n   ◦ *Title:* ${kg.title || "-"}\n${kg.subtitle ? `   ◦ *Subtitle:* ${kg.subtitle}\n` : ""}\n`;
-      }
-
-      if (data.exact_matches?.length) {
-        hasResults = true;
-        capt += `*🎯 Exact Matches*\n`;
-        data.exact_matches.slice(0, 3).forEach((v, i) => {
-          capt += `*${i + 1}. ${v.title || "Tanpa Judul"}*\n   ◦ *Sumber:* ${v.source || "Tidak diketahui"}\n   ◦ *Tautan:* ${v.link}\n\n`;
-        });
-      }
-
-      if (data.visual_matches?.length) {
-        hasResults = true;
-        capt += `*🔍 Visual Matches*\n`;
-        data.visual_matches.slice(0, 5).forEach((v, i) => {
-          capt += `*${i + 1}. ${v.title || "Tanpa Judul"}*\n   ◦ *Sumber:* ${v.source || "Tidak diketahui"}\n   ◦ *Tautan:* ${v.link}\n\n`;
-        });
-      }
-
-      if (!hasResults) {
-        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply("_Pencarian selesai! Tidak ditemukan hasil yang cocok._");
-      }
-
-      await sock.sendMessage(m.from, { react: { text: "", key: m.key } });
-      return await m.reply(capt.trim());
+      await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+      return await m.reply(text);
     } catch (e) {
       console.error("[GOOGLE_LENS_ERR]", e);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(`Terjadi kesalahan sistem internal: ${e.message}`);
+      return m.reply(res.error(`Gagal memproses Google Lens: ${e.message}`));
     }
   },
 };
