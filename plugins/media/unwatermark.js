@@ -37,7 +37,7 @@ async function downloadBuffer(sock, target) {
 
 export default {
   cmd: ["unwatermark", "unwm", "nowm", "hapuswm", "rmwm"],
-  category: "tools",
+  category: "media",
   desc: "Hapus watermark dari gambar secara otomatis (AI Unwatermark V3)",
   exec: async (m, { sock, args, command }) => {
     const found = getImageTarget(m);

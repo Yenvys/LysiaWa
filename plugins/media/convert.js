@@ -38,7 +38,7 @@ async function uploadToTmpfiles(buffer, filename) {
 
 export default {
   cmd: ["convert", "conv", "topdf", "tomp3", "toimg", "tovideo", "togif", "totxt", "towav", "toogg", "tovn"],
-  category: "tools",
+  category: "media",
   desc: "Konversi berkas dokumen (Word, Excel, PPT ke PDF) dan aneka media",
 
   exec: async (m, { sock, args, command }) => {

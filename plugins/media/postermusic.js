@@ -139,7 +139,7 @@ const postermusic = {
     "pm3",
     "pm4",
   ],
-  category: "tools",
+  category: "media",
   desc: "Membuat poster & video kartu musik 3D 4-in-1 (float, widget, typo, orbit) dengan cutout subjek otomatis",
   exec: async (m, { sock, text, query, command }) => {
     const pfx = m.prefix ?? ".";

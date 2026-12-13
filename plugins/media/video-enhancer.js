@@ -242,7 +242,7 @@ async function enhanceVideoFast(videoBuffer) {
 
 const hdvid = {
   cmd: ["hdvid", "enhancevid", "hdvideo"],
-  category: "tools",
+  category: "media",
   desc: "Meningkatkan resolusi serta kejernihan video (v1 / v2)",
   exec: async (m, { sock, args, command }) => {
     const q = m.quoted || m;
@@ -344,7 +344,7 @@ const hdvid = {
 
 const stabilize = {
   cmd: ["stabilize", "stabilvid", "stabilin", "stabil", "stabi", "vidstab"],
-  category: "tools",
+  category: "media",
   desc: "Menstabilkan video yang goyang/shaky menggunakan analisis pergerakan frame FFmpeg",
   exec: async (m, { sock, args, command }) => {
     const q = m.quoted || m;

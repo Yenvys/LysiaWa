@@ -155,7 +155,7 @@ async function upscaleImage(buffer, scale = 2) {
 
 const hdimg = {
   cmd: ["hd", "hdimg", "upscale", "remini", "enhance"],
-  category: "tools",
+  category: "media",
   desc: "Meningkatkan resolusi serta ketajaman foto (v1 / v2 Remini)",
   async exec(m, { sock, args, handler, command }) {
     const log = handler?.log || console;
@@ -229,7 +229,7 @@ const hdimg = {
 
 const removebg = {
   cmd: ["removebg", "nobg", "hapusbg"],
-  category: "tools",
+  category: "media",
   desc: "Menghapus background (latar belakang) foto secara otomatis (nadermx/backgroundremover)",
   exec: async (m, { sock, args, command }) => {
     const q = m.quoted || m;
@@ -285,7 +285,7 @@ const removebg = {
 
 const fotolive = {
   cmd: ["fotolive", "livephoto", "livepic"],
-  category: "tools",
+  category: "media",
   desc: "Mengubah video pendek menjadi foto hidup (Live Photo) di WhatsApp",
   exec: async (m, { sock, command }) => {
     const q = m.quoted || m;

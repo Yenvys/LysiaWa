@@ -787,7 +787,7 @@ async function renderLocalMusicVideo({
 
 const musicvid = {
   cmd: ["musicvid", "mvid", "mvcard", "songcard"],
-  category: "tools",
+  category: "media",
   desc: "Membuat video animasi musik (orbit/vinyl/card) 100% lokal dari foto & judul lagu",
   exec: async (m, { sock, args, command }) => {
     const pfx = m.prefix ?? ".";

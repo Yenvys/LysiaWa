@@ -83,7 +83,7 @@ async function pixelateImage(buffer, level, eightBit) {
 
 const pixelate = {
   cmd: ["pixelate", "pixel", "pixelar", "burik", "pecah", "lowres", "8bit", "pixel8"],
-  category: "tools",
+  category: "media",
   desc: "Membuat efek mosaik kotak halus (soft-tile pixelate) atau gaya 8-bit 16 warna",
   exec: async (m, { sock, args, command }) => {
     const q = m.quoted || m;

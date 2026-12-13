@@ -307,7 +307,7 @@ export function parseCropArgs(args = []) {
 
 const crop = {
   cmd: ["crop", "square", "kotak", "cropcenter", "crop11", "cut", "trim", "potong"],
-  category: "tools",
+  category: "media",
   desc: "Crop foto/video jadi kotak 1:1 dan potong durasi video atau audio",
   exec: async (m, { sock, args, command }) => {
     const q = m.quoted || m;

@@ -477,7 +477,7 @@ async function downloadMediaBuffer(target, kind, isDoc = false) {
 
 const swhd = {
   cmd: ["swhd", "uphd", "hddoc"],
-  category: "tools",
+  category: "media",
   desc: "HD-kan foto atau video (2x/4x) lalu kirim balik dalam format dokumen agar tidak pecah",
   exec: async (m, { sock, args, text, query, command }) => {
     const pfx = m.prefix ?? ".";

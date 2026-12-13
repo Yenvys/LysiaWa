@@ -325,7 +325,7 @@ function makeZipBuffer(fileName, fileBuffer) {
 
 export default {
   cmd: ["compress", "kompres", "compressor", "kecilkan"],
-  category: "tools",
+  category: "media",
   desc: "Kompres dan perkecil ukuran berkas gambar, video, audio, stiker, atau dokumen",
 
   exec: async (m, { sock, args, command }) => {

@@ -97,7 +97,7 @@ async function bikinSketsaWarna(buf) {
 
 const tosketsa = {
   cmd: ["tosketsa", "sketsa", "sketch"],
-  category: "tools",
+  category: "media",
   desc: "Mengubah foto menjadi sketsa pensil atau sketsa warna",
   exec: async (m, { sock, text, command }) => {
     const raw = (text || "").trim().toLowerCase();

@@ -21,7 +21,7 @@ async function getMediaBuffer(sock, q) {
 
 export default {
   cmd: ["blur", "blurimg", "buram"],
-  category: "tools",
+  category: "media",
   desc: "Memberi efek blur (buram) pada foto dengan tingkat ketebalan yang bisa diatur",
   exec: async (m, { sock, args, command }) => {
     const q = m.quoted || m;
