@@ -72,121 +72,173 @@ const uiCss = (size, bold = false) =>
 export const THEMES = {
   sinematik: {
     id: "sinematik",
-    label: "Sinematik (Magenta Glow)",
-    bgTop: [12, 6, 18],
-    bgBot: [30, 10, 38],
+    label: "Sinematik",
+    lang: "ts",
+    langName: "TypeScript",
+    langBadge: "TS",
+    langBadgeColor: "#3178c6",
+    ext: "ts",
+    bgTop: [11, 5, 19],
+    bgBot: [28, 9, 36],
+    editorBg: "rgba(15, 8, 25, 0.86)",
+    sidebarBg: "rgba(10, 5, 18, 0.92)",
+    tabActiveBg: "rgba(26, 13, 42, 0.96)",
+    tabIdleBg: "rgba(13, 6, 22, 0.72)",
+    borderLine: "rgba(255, 118, 190, 0.18)",
+    indentGuide: "rgba(244, 114, 182, 0.14)",
     glowA: [255, 79, 163],
     glowB: [139, 92, 246],
     accent: [255, 92, 178],
     pillBg: [255, 68, 159],
-    pillBorder: [255, 164, 212],
+    pillBorder: [255, 176, 220],
     cursor: [255, 128, 196],
-    gutter: "rgba(216,180,254,0.32)",
-    panelBg: "rgba(18, 9, 28, 0.72)",
-    panelBorder: "rgba(255, 118, 190, 0.24)",
-    baseAngle: -0.15,
-    baseZoom: 1.18,
-    showPopup: false,
+    gutter: "rgba(216,180,254,0.34)",
+    gutterActive: "#ff9ed2",
+    statusBarBg: "rgba(24, 10, 36, 0.9)",
+    highlightStyle: "cinemaPill",
+    cameraStyle: "dollySweep",
+    popupStyle: "none",
     showHud: false,
+    letterbox: true,
     particles: "bokeh",
     beatMode: false,
     syntax: {
       keyword: "#f472b6",
       fn: "#c084fc",
-      ident: "#f5d0fe",
+      type: "#a78bfa",
+      ident: "#fae8ff",
       string: "#fda4af",
-      punct: "#9d7bb0",
-      comment: "#8b6fa3",
+      punct: "#9e7db5",
+      comment: "#86689e",
       operator: "#ff79c6",
     },
   },
   bawahair: {
     id: "bawahair",
-    label: "Bawah Air (Cyan + Popup & HUD)",
-    bgTop: [3, 14, 29],
-    bgBot: [7, 42, 70],
+    label: "Bawah Air",
+    lang: "py",
+    langName: "Python",
+    langBadge: "PY",
+    langBadgeColor: "#38bdf8",
+    ext: "py",
+    bgTop: [3, 13, 28],
+    bgBot: [6, 38, 66],
+    editorBg: "rgba(4, 18, 35, 0.84)",
+    sidebarBg: "rgba(2, 12, 24, 0.92)",
+    tabActiveBg: "rgba(8, 30, 56, 0.95)",
+    tabIdleBg: "rgba(4, 15, 29, 0.72)",
+    borderLine: "rgba(56, 232, 255, 0.22)",
+    indentGuide: "rgba(56, 189, 248, 0.15)",
     glowA: [56, 232, 255],
     glowB: [37, 99, 235],
     accent: [56, 232, 255],
     pillBg: [14, 165, 233],
     pillBorder: [165, 243, 252],
     cursor: [103, 232, 249],
-    gutter: "rgba(125,211,252,0.34)",
-    panelBg: "rgba(4, 20, 38, 0.72)",
-    panelBorder: "rgba(56, 232, 255, 0.28)",
-    baseAngle: -0.14,
-    baseZoom: 1.16,
-    showPopup: true,
+    gutter: "rgba(125,211,252,0.35)",
+    gutterActive: "#67e8f9",
+    statusBarBg: "rgba(4, 24, 46, 0.9)",
+    highlightStyle: "bracketsBox",
+    cameraStyle: "underwaterFloat",
+    popupStyle: "intellisense",
     showHud: true,
+    letterbox: false,
     particles: "bubbles",
     beatMode: false,
     syntax: {
       keyword: "#38bdf8",
       fn: "#67e8f9",
+      type: "#7dd3fc",
       ident: "#e0f2fe",
-      string: "#7dd3fc",
-      punct: "#6096ba",
-      comment: "#5c8aa8",
+      string: "#a5f3fc",
+      punct: "#5a90b5",
+      comment: "#5683a3",
       operator: "#22d3ee",
     },
   },
   daun: {
     id: "daun",
-    label: "Daun + Popup (Matcha Glow)",
-    bgTop: [6, 18, 12],
-    bgBot: [15, 39, 24],
+    label: "Daun",
+    lang: "js",
+    langName: "JavaScript",
+    langBadge: "JS",
+    langBadgeColor: "#eab308",
+    ext: "js",
+    bgTop: [5, 16, 11],
+    bgBot: [14, 38, 23],
+    editorBg: "rgba(8, 22, 14, 0.85)",
+    sidebarBg: "rgba(5, 15, 9, 0.92)",
+    tabActiveBg: "rgba(15, 39, 24, 0.95)",
+    tabIdleBg: "rgba(7, 19, 12, 0.72)",
+    borderLine: "rgba(74, 222, 128, 0.2)",
+    indentGuide: "rgba(74, 222, 128, 0.14)",
     glowA: [74, 222, 128],
     glowB: [163, 230, 53],
     accent: [74, 222, 128],
     pillBg: [34, 197, 94],
     pillBorder: [187, 247, 208],
     cursor: [134, 239, 172],
-    gutter: "rgba(134,239,172,0.32)",
-    panelBg: "rgba(9, 24, 15, 0.74)",
-    panelBorder: "rgba(74, 222, 128, 0.26)",
-    baseAngle: -0.13,
-    baseZoom: 1.17,
-    showPopup: true,
+    gutter: "rgba(134,239,172,0.34)",
+    gutterActive: "#86efac",
+    statusBarBg: "rgba(9, 28, 17, 0.9)",
+    highlightStyle: "matchaTape",
+    cameraStyle: "breezeTiltRight",
+    popupStyle: "hoverHint",
     showHud: false,
+    letterbox: false,
     particles: "leaves",
     beatMode: false,
     syntax: {
       keyword: "#4ade80",
       fn: "#bef264",
+      type: "#86efac",
       ident: "#ecfdf5",
       string: "#fde68a",
-      punct: "#6b9e7e",
-      comment: "#5e8f70",
+      punct: "#68997b",
+      comment: "#5b8c6d",
       operator: "#86efac",
     },
   },
   jedag: {
     id: "jedag",
-    label: "Jedag-Jedug (Amber Beat + RGB Split)",
-    bgTop: [5, 4, 7],
-    bgBot: [16, 8, 5],
+    label: "Jedag-Jedug",
+    lang: "rs",
+    langName: "Rust",
+    langBadge: "RS",
+    langBadgeColor: "#f97316",
+    ext: "rs",
+    bgTop: [4, 3, 6],
+    bgBot: [18, 8, 4],
+    editorBg: "rgba(9, 6, 7, 0.88)",
+    sidebarBg: "rgba(5, 4, 5, 0.94)",
+    tabActiveBg: "rgba(24, 12, 7, 0.96)",
+    tabIdleBg: "rgba(9, 6, 6, 0.76)",
+    borderLine: "rgba(255, 140, 36, 0.28)",
+    indentGuide: "rgba(251, 146, 60, 0.16)",
     glowA: [255, 140, 36],
-    glowB: [255, 62, 62],
+    glowB: [255, 58, 58],
     accent: [255, 154, 46],
     pillBg: [249, 115, 22],
-    pillBorder: [255, 208, 138],
-    cursor: [255, 178, 72],
-    gutter: "rgba(253,186,116,0.34)",
-    panelBg: "rgba(10, 7, 8, 0.78)",
-    panelBorder: "rgba(255, 140, 36, 0.34)",
-    baseAngle: -0.11,
-    baseZoom: 1.24,
-    showPopup: false,
+    pillBorder: [255, 214, 153],
+    cursor: [255, 184, 76],
+    gutter: "rgba(253,186,116,0.36)",
+    gutterActive: "#fdba74",
+    statusBarBg: "rgba(22, 10, 5, 0.92)",
+    highlightStyle: "neonStamp",
+    cameraStyle: "beatSwitch",
+    popupStyle: "none",
     showHud: false,
+    letterbox: false,
     particles: "sparks",
     beatMode: true,
     syntax: {
       keyword: "#fb923c",
       fn: "#fbbf24",
+      type: "#fdba74",
       ident: "#fff7ed",
-      string: "#fdba74",
-      punct: "#a16207",
-      comment: "#92400e",
+      string: "#fed7aa",
+      punct: "#b45309",
+      comment: "#9a3412",
       operator: "#f97316",
     },
   },
@@ -283,16 +335,11 @@ export async function fetchLrclibLyrics(query, artist = "") {
   return null;
 }
 
-/**
- * Picks the best [windowStart, windowStart + duration] slice of synced LRC lines
- * and converts timestamps to relative seconds in [0, duration].
- */
 export function sliceLrcWindow(lrcLines, requestedStart, duration) {
   if (!lrcLines.length) return { lines: [], windowStart: requestedStart || 0 };
   let windowStart = Number.isFinite(requestedStart) && requestedStart >= 0 ? requestedStart : null;
 
   if (windowStart === null) {
-    // Pick the lyric-dense window starting at a line timestamp (skipping long intro)
     let bestStart = Math.max(0, lrcLines[0].start - 0.4);
     let bestScore = -1;
     for (let i = 0; i < lrcLines.length; i++) {
@@ -304,7 +351,6 @@ export function sliceLrcWindow(lrcLines, requestedStart, duration) {
         count++;
         chars += lrcLines[j].text.length;
       }
-      // Prefer chorus-like windows past 20% of the song when scores tie
       const bonus = lrcLines[i].start >= 18 ? 1.15 : 1.0;
       const score = (count * 16 + Math.min(chars, 260)) * bonus;
       if (score > bestScore) {
@@ -455,9 +501,9 @@ export function buildProportionalTimings(plainLines, duration) {
   });
 }
 
-/* ----------------------------------------------------- Local Code Formatter */
+/* ------------------------------------------- Multi-Language Code Formatter */
 
-function toCamel(str, fallback = "laguKita") {
+function toIdent(str, style = "camel", fallback = "laguKita") {
   const words = String(str || "")
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -467,21 +513,43 @@ function toCamel(str, fallback = "laguKita") {
     .filter(Boolean)
     .slice(0, 3);
   if (!words.length) return fallback;
-  const joined = words
-    .map((w, i) => (i === 0 ? w.toLowerCase() : w[0].toUpperCase() + w.slice(1).toLowerCase()))
-    .join("");
+  const joined =
+    style === "snake"
+      ? words.map((w) => w.toLowerCase()).join("_")
+      : words.map((w, i) => (i === 0 ? w.toLowerCase() : w[0].toUpperCase() + w.slice(1).toLowerCase())).join("");
   return /^[a-zA-Z_]/.test(joined) ? joined : `_${joined}`;
 }
 
 function tokenizeWords(text) {
-  return String(text || "")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
+  return String(text || "").trim().split(/\s+/).filter(Boolean);
 }
 
-const CODE_VERBS = ["sing", "feel", "whisper", "echo", "hold", "remember", "dream", "fade"];
-const CODE_OBJS = ["heart", "mind", "night", "memory", "soul", "time", "sky", "rain"];
+/**
+ * Splits overly long lyric lines (> 34 chars) into two balanced timed chunks
+ * so every code line fits comfortably inside the tilted editor viewport.
+ */
+function splitLongTimedLines(timedLines) {
+  const out = [];
+  for (const item of timedLines) {
+    const words = tokenizeWords(item.text);
+    if (!words.length) continue;
+    if (item.text.length <= 34 || words.length <= 4) {
+      out.push(item);
+      continue;
+    }
+    const mid = Math.ceil(words.length / 2);
+    const left = words.slice(0, mid).join(" ");
+    const right = words.slice(mid).join(" ");
+    const ratio = clamp(left.length / Math.max(1, left.length + right.length), 0.35, 0.65);
+    const splitT = item.start + (item.end - item.start) * ratio;
+    out.push({ text: left, start: item.start, end: splitT - 0.02 });
+    out.push({ text: right, start: splitT, end: item.end });
+  }
+  return out;
+}
+
+const CODE_VERBS = ["sing", "feel", "whisper", "echo", "hold", "drift", "pulse", "fade"];
+const CODE_OBJS = ["heart", "mind", "ocean", "breeze", "memory", "night", "soul", "rain"];
 const POPUP_BANK = [
   "whisper", "wander", "wave", "wait", "warmth", "wonder", "without", "wish",
   "remember", "return", "rain", "reach", "rest", "release", "replay",
@@ -502,48 +570,103 @@ function makeAutocompleteItems(word) {
   for (const w of POPUP_BANK) {
     if (picks.length >= 4) break;
     if (w !== clean && (!prefix || w.startsWith(prefix[0]))) {
-      picks.push({ kind: picks.length === 1 ? "x" : "m", label: w, detail: "string" });
+      picks.push({ kind: picks.length === 1 ? "v" : "m", label: w, detail: "str" });
     }
   }
   for (const w of POPUP_BANK) {
     if (picks.length >= 4) break;
     if (!picks.some((p) => p.label === w)) {
-      picks.push({ kind: "x", label: w, detail: "var" });
+      picks.push({ kind: "v", label: w, detail: "var" });
     }
   }
   return picks.slice(0, 4);
 }
 
 /**
- * Turns timed lyric lines into structured JS/TS syntax tokens while keeping
- * exact word-level timing ranges so highlights & typing track each lyric line.
+ * Generates language-specific VSCode syntax lines per theme (`ts`, `py`, `js`, `rs`)
+ * so each theme genuinely looks like a different codebase & editor style.
  */
-export function buildCodeDocument(timedLines, title = "LirikKode") {
-  const fnName = toCamel(title, "lirikKode");
+export function buildCodeDocument(timedLines, title = "LirikKode", lang = "ts") {
+  const snake = lang === "py" || lang === "rs";
+  const fnName = toIdent(title, snake ? "snake" : "camel", snake ? "lirik_kode" : "lirikKode");
+  const normalized = splitLongTimedLines(timedLines);
   const docLines = [];
 
-  // Header line
-  docLines.push({
-    lineNo: 1,
-    isLyric: false,
-    start: 0,
-    end: 0.4,
-    tokens: [
-      { text: "async ", kind: "keyword" },
-      { text: "function ", kind: "keyword" },
-      { text: fnName, kind: "fn" },
-      { text: "() {", kind: "punct" },
-    ],
-    wordSlots: [],
-  });
+  // Language-authentic header
+  if (lang === "py") {
+    docLines.push({
+      lineNo: 1,
+      indent: 0,
+      isLyric: false,
+      start: 0,
+      end: 0.3,
+      tokens: [
+        { text: "async ", kind: "keyword" },
+        { text: "def ", kind: "keyword" },
+        { text: fnName, kind: "fn" },
+        { text: "() -> ", kind: "punct" },
+        { text: "None", kind: "type" },
+        { text: ":", kind: "punct" },
+      ],
+      wordSlots: [],
+    });
+  } else if (lang === "js") {
+    docLines.push({
+      lineNo: 1,
+      indent: 0,
+      isLyric: false,
+      start: 0,
+      end: 0.3,
+      tokens: [
+        { text: "export const ", kind: "keyword" },
+        { text: fnName, kind: "fn" },
+        { text: " = ", kind: "operator" },
+        { text: "async ", kind: "keyword" },
+        { text: "() => {", kind: "punct" },
+      ],
+      wordSlots: [],
+    });
+  } else if (lang === "rs") {
+    docLines.push({
+      lineNo: 1,
+      indent: 0,
+      isLyric: false,
+      start: 0,
+      end: 0.3,
+      tokens: [
+        { text: "pub fn ", kind: "keyword" },
+        { text: fnName, kind: "fn" },
+        { text: "() -> ", kind: "punct" },
+        { text: "Pulse", kind: "type" },
+        { text: " {", kind: "punct" },
+      ],
+      wordSlots: [],
+    });
+  } else {
+    docLines.push({
+      lineNo: 1,
+      indent: 0,
+      isLyric: false,
+      start: 0,
+      end: 0.3,
+      tokens: [
+        { text: "async function ", kind: "keyword" },
+        { text: fnName, kind: "fn" },
+        { text: "(): ", kind: "punct" },
+        { text: "Promise", kind: "type" },
+        { text: "<void> {", kind: "punct" },
+      ],
+      wordSlots: [],
+    });
+  }
 
-  timedLines.forEach((item, idx) => {
+  normalized.forEach((item, idx) => {
     const words = tokenizeWords(item.text);
     if (!words.length) return;
 
     const firstWord = words[0];
     const restWords = words.slice(1);
-    const varIdent = toCamel(firstWord, `line${idx + 1}`);
+    const varIdent = toIdent(firstWord, snake ? "snake" : "camel", `line_${idx + 1}`);
     const verb = CODE_VERBS[idx % CODE_VERBS.length];
     const obj = CODE_OBJS[idx % CODE_OBJS.length];
     const pattern = idx % 5;
@@ -551,78 +674,161 @@ export function buildCodeDocument(timedLines, title = "LirikKode") {
     const tokens = [];
     const wordTokenIndices = [];
 
-    const pushLyricWords = (wordList, kind = "string", quoted = true) => {
-      if (quoted) tokens.push({ text: '"', kind: "string" });
+    const pushWords = (wordList, kind = "string", quoteChar = '"') => {
+      if (quoteChar) tokens.push({ text: quoteChar, kind: "string" });
       wordList.forEach((w, wi) => {
         const tokIdx = tokens.length;
         tokens.push({ text: w, kind, isWord: true, wordText: w });
         wordTokenIndices.push(tokIdx);
         if (wi < wordList.length - 1) tokens.push({ text: " ", kind });
       });
-      if (quoted) tokens.push({ text: '"', kind: "string" });
+      if (quoteChar) tokens.push({ text: quoteChar, kind: "string" });
     };
 
-    tokens.push({ text: "  ", kind: "punct" });
+    const indentSpaces = pattern === 2 ? "    " : "  ";
+    tokens.push({ text: indentSpaces, kind: "punct" });
 
-    if (pattern === 0 && restWords.length >= 1) {
-      tokens.push({ text: "const ", kind: "keyword" });
-      const idIdx = tokens.length;
-      tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
-      wordTokenIndices.push(idIdx);
-      tokens.push({ text: " = ", kind: "operator" });
-      pushLyricWords(restWords, "string", true);
-      tokens.push({ text: ";", kind: "punct" });
-    } else if (pattern === 1) {
-      tokens.push({ text: "await ", kind: "keyword" });
-      tokens.push({ text: obj, kind: "ident" });
-      tokens.push({ text: ".", kind: "punct" });
-      tokens.push({ text: verb, kind: "fn" });
-      tokens.push({ text: "(", kind: "punct" });
-      pushLyricWords(words, "string", true);
-      tokens.push({ text: ");", kind: "punct" });
-    } else if (pattern === 2 && restWords.length >= 2) {
-      tokens.push({ text: "if ", kind: "keyword" });
-      tokens.push({ text: "(", kind: "punct" });
-      const idIdx = tokens.length;
-      tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
-      wordTokenIndices.push(idIdx);
-      tokens.push({ text: ") ", kind: "punct" });
-      tokens.push({ text: "return ", kind: "keyword" });
-      pushLyricWords(restWords, "string", true);
-      tokens.push({ text: ";", kind: "punct" });
-    } else if (pattern === 3) {
-      tokens.push({ text: "I", kind: "ident" });
-      tokens.push({ text: ".", kind: "punct" });
-      tokens.push({ text: verb, kind: "fn" });
-      tokens.push({ text: "(", kind: "punct" });
-      pushLyricWords(words, "string", true);
-      tokens.push({ text: ");", kind: "punct" });
-    } else if (words.length <= 4) {
-      tokens.push({ text: "// ", kind: "comment" });
-      pushLyricWords(words, "comment", false);
+    if (lang === "py") {
+      if (pattern === 0 && restWords.length >= 1) {
+        const idIdx = tokens.length;
+        tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
+        wordTokenIndices.push(idIdx);
+        tokens.push({ text: " = f", kind: "operator" });
+        pushWords(restWords, "string", '"');
+      } else if (pattern === 1) {
+        tokens.push({ text: "await ", kind: "keyword" });
+        tokens.push({ text: `${obj}.${verb}`, kind: "fn" });
+        tokens.push({ text: "(", kind: "punct" });
+        pushWords(words, "string", '"');
+        tokens.push({ text: ")", kind: "punct" });
+      } else if (pattern === 2) {
+        tokens.push({ text: "yield ", kind: "keyword" });
+        pushWords(words, "string", '"');
+      } else if (pattern === 3 && restWords.length >= 1) {
+        tokens.push({ text: "if ", kind: "keyword" });
+        const idIdx = tokens.length;
+        tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
+        wordTokenIndices.push(idIdx);
+        tokens.push({ text: ": ", kind: "punct" });
+        tokens.push({ text: "echo(", kind: "fn" });
+        pushWords(restWords, "string", '"');
+        tokens.push({ text: ")", kind: "punct" });
+      } else {
+        tokens.push({ text: "# ", kind: "comment" });
+        pushWords(words, "comment", "");
+      }
+    } else if (lang === "rs") {
+      if (pattern === 0 && restWords.length >= 1) {
+        tokens.push({ text: "let mut ", kind: "keyword" });
+        const idIdx = tokens.length;
+        tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
+        wordTokenIndices.push(idIdx);
+        tokens.push({ text: " = ", kind: "operator" });
+        pushWords(restWords, "string", '"');
+        tokens.push({ text: ";", kind: "punct" });
+      } else if (pattern === 1) {
+        tokens.push({ text: "pulse!", kind: "fn" });
+        tokens.push({ text: "(", kind: "punct" });
+        pushWords(words, "string", '"');
+        tokens.push({ text: ");", kind: "punct" });
+      } else if (pattern === 2 && restWords.length >= 1) {
+        tokens.push({ text: "match ", kind: "keyword" });
+        const idIdx = tokens.length;
+        tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
+        wordTokenIndices.push(idIdx);
+        tokens.push({ text: " => ", kind: "operator" });
+        pushWords(restWords, "string", '"');
+        tokens.push({ text: ",", kind: "punct" });
+      } else if (pattern === 3) {
+        tokens.push({ text: "beat::", kind: "type" });
+        tokens.push({ text: verb, kind: "fn" });
+        tokens.push({ text: "(", kind: "punct" });
+        pushWords(words, "string", '"');
+        tokens.push({ text: ");", kind: "punct" });
+      } else {
+        tokens.push({ text: "//! ", kind: "comment" });
+        pushWords(words, "comment", "");
+      }
+    } else if (lang === "js") {
+      if (pattern === 0 && restWords.length >= 1) {
+        tokens.push({ text: "let ", kind: "keyword" });
+        const idIdx = tokens.length;
+        tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
+        wordTokenIndices.push(idIdx);
+        tokens.push({ text: " = ", kind: "operator" });
+        pushWords(restWords, "string", "`");
+        tokens.push({ text: ";", kind: "punct" });
+      } else if (pattern === 1) {
+        tokens.push({ text: "breeze.", kind: "ident" });
+        tokens.push({ text: verb, kind: "fn" });
+        tokens.push({ text: "(", kind: "punct" });
+        pushWords(words, "string", "`");
+        tokens.push({ text: ");", kind: "punct" });
+      } else if (pattern === 2) {
+        tokens.push({ text: "return ", kind: "keyword" });
+        pushWords(words, "string", '"');
+        tokens.push({ text: ";", kind: "punct" });
+      } else if (pattern === 3 && restWords.length >= 1) {
+        tokens.push({ text: "const ", kind: "keyword" });
+        const idIdx = tokens.length;
+        tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
+        wordTokenIndices.push(idIdx);
+        tokens.push({ text: " = () => ", kind: "operator" });
+        pushWords(restWords, "string", '"');
+        tokens.push({ text: ";", kind: "punct" });
+      } else {
+        tokens.push({ text: "/* ", kind: "comment" });
+        pushWords(words, "comment", "");
+        tokens.push({ text: " */", kind: "comment" });
+      }
     } else {
-      tokens.push({ text: "let ", kind: "keyword" });
-      const idIdx = tokens.length;
-      tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
-      wordTokenIndices.push(idIdx);
-      tokens.push({ text: " = ", kind: "operator" });
-      pushLyricWords(restWords, "string", true);
-      tokens.push({ text: ";", kind: "punct" });
+      // TypeScript (sinematik)
+      if (pattern === 0 && restWords.length >= 1) {
+        tokens.push({ text: "const ", kind: "keyword" });
+        const idIdx = tokens.length;
+        tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
+        wordTokenIndices.push(idIdx);
+        tokens.push({ text: ": ", kind: "punct" }, { text: "string", kind: "type" }, { text: " = ", kind: "operator" });
+        pushWords(restWords, "string", '"');
+        tokens.push({ text: ";", kind: "punct" });
+      } else if (pattern === 1) {
+        tokens.push({ text: "await ", kind: "keyword" }, { text: obj, kind: "ident" }, { text: ".", kind: "punct" }, { text: verb, kind: "fn" }, { text: "(", kind: "punct" });
+        pushWords(words, "string", '"');
+        tokens.push({ text: ");", kind: "punct" });
+      } else if (pattern === 2 && restWords.length >= 1) {
+        tokens.push({ text: "if ", kind: "keyword" }, { text: "(", kind: "punct" });
+        const idIdx = tokens.length;
+        tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
+        wordTokenIndices.push(idIdx);
+        tokens.push({ text: ") ", kind: "punct" }, { text: "return ", kind: "keyword" });
+        pushWords(restWords, "string", '"');
+        tokens.push({ text: ";", kind: "punct" });
+      } else if (pattern === 3) {
+        tokens.push({ text: "I", kind: "ident" }, { text: ".", kind: "punct" }, { text: verb, kind: "fn" }, { text: "(", kind: "punct" });
+        pushWords(words, "string", '"');
+        tokens.push({ text: ");", kind: "punct" });
+      } else {
+        tokens.push({ text: "// ", kind: "comment" });
+        pushWords(words, "comment", "");
+      }
     }
 
-    // Subdivide [item.start, item.end] across spoken words proportional to word length
+    // Reserve first 12% of line duration for fast prefix code typing, then map spoken words cleanly
     const lineSpan = Math.max(0.35, item.end - item.start);
-    const wWeights = wordTokenIndices.map((ti) => Math.max(2, tokens[ti].text.length + 1.5));
+    const prefixDur = Math.min(0.18, lineSpan * 0.12);
+    const wordsSpan = Math.max(0.25, lineSpan - prefixDur);
+    const wWeights = wordTokenIndices.map((ti) => Math.max(2, tokens[ti].text.length + 1.4));
     const sumW = wWeights.reduce((a, b) => a + b, 0);
-    let tCur = item.start;
+    let tCur = item.start + prefixDur;
     const wordSlots = wordTokenIndices.map((tokIdx, wi) => {
-      const dt = (wWeights[wi] / sumW) * lineSpan;
+      const dt = (wWeights[wi] / sumW) * wordsSpan;
+      const wText = tokens[tokIdx].wordText || tokens[tokIdx].text;
       const slot = {
         tokIdx,
         start: tCur,
         end: tCur + dt,
-        word: tokens[tokIdx].wordText || tokens[tokIdx].text,
-        popup: makeAutocompleteItems(tokens[tokIdx].wordText || tokens[tokIdx].text),
+        word: wText,
+        popup: makeAutocompleteItems(wText),
       };
       tCur += dt;
       return slot;
@@ -630,24 +836,28 @@ export function buildCodeDocument(timedLines, title = "LirikKode") {
 
     docLines.push({
       lineNo: docLines.length + 1,
+      indent: indentSpaces.length,
       isLyric: true,
       start: item.start,
       end: item.end,
+      prefixEnd: item.start + prefixDur,
       tokens,
       wordSlots,
     });
   });
 
-  // Closing brace
-  const lastEnd = docLines[docLines.length - 1]?.end || 5;
-  docLines.push({
-    lineNo: docLines.length + 1,
-    isLyric: false,
-    start: lastEnd + 0.05,
-    end: lastEnd + 1,
-    tokens: [{ text: "}", kind: "punct" }],
-    wordSlots: [],
-  });
+  if (lang !== "py") {
+    const lastEnd = docLines[docLines.length - 1]?.end || 5;
+    docLines.push({
+      lineNo: docLines.length + 1,
+      indent: 0,
+      isLyric: false,
+      start: lastEnd + 0.05,
+      end: lastEnd + 1,
+      tokens: [{ text: "}", kind: "punct" }],
+      wordSlots: [],
+    });
+  }
 
   return { fnName, lines: docLines };
 }
@@ -656,8 +866,9 @@ export function buildCodeDocument(timedLines, title = "LirikKode") {
 
 const FONT_SIZE = 28;
 const LINE_HEIGHT = 64;
-const GUTTER_W = 58;
-const LINE_PAD_X = 20;
+const ACTIVITY_W = 54;
+const GUTTER_W = 122; // includes activity bar + line number gutter
+const CODE_START_X = GUTTER_W + 18;
 const LINE_PAD_Y = 14;
 
 function buildLineSprites(doc, theme) {
@@ -665,39 +876,36 @@ function buildLineSprites(doc, theme) {
   probeCtx.font = monoCss(FONT_SIZE, false);
   const boldProbeCtx = createCanvas(16, 16).getContext("2d");
   boldProbeCtx.font = monoCss(FONT_SIZE, true);
+  const charW = probeCtx.measureText("M").width || 16.8;
 
-  let maxLineW = 540;
+  let maxLineW = 900;
 
   const measured = doc.lines.map((line) => {
-    let x = GUTTER_W;
+    let x = CODE_START_X;
+    let col = 1;
     const boxes = line.tokens.map((tok) => {
       const bold = tok.kind === "keyword" || tok.kind === "fn";
       const m = (bold ? boldProbeCtx : probeCtx).measureText(tok.text);
       const w = Math.max(1, m.width);
-      const box = { ...tok, x, w, bold };
+      const box = { ...tok, x, w, bold, colStart: col, charCount: tok.text.length };
       x += w;
+      col += tok.text.length;
       return box;
     });
-    const totalW = Math.ceil(x + LINE_PAD_X * 2);
+    const totalW = Math.ceil(x + 80);
     if (totalW > maxLineW) maxLineW = totalW;
-    return { ...line, boxes, totalW };
+    return { ...line, boxes, totalW, totalChars: col - 1 };
   });
 
-  // Pre-render each line once (sharp + depth-of-field blurred) so 720-frame loop is pure fast blitting
   const sprites = measured.map((line) => {
-    const cw = Math.min(1800, Math.max(600, line.totalW + 24));
+    const cw = Math.min(2600, Math.max(960, line.totalW + 40));
     const ch = LINE_HEIGHT + LINE_PAD_Y * 2;
     const baseY = LINE_PAD_Y + LINE_HEIGHT * 0.66;
 
+    // Pre-render code text only (gutter number drawn live so active number glows!)
     const sharpCanvas = createCanvas(cw, ch);
     const sctx = sharpCanvas.getContext("2d");
     sctx.textBaseline = "alphabetic";
-
-    // Line number
-    sctx.font = monoCss(20, false);
-    sctx.fillStyle = theme.gutter;
-    sctx.textAlign = "right";
-    sctx.fillText(String(line.lineNo).padStart(2, "0"), GUTTER_W - 18, baseY - 2);
     sctx.textAlign = "left";
 
     for (const box of line.boxes) {
@@ -706,7 +914,6 @@ function buildLineSprites(doc, theme) {
       sctx.fillText(box.text, box.x, baseY);
     }
 
-    // Pre-blurred version for cinematic depth of field on inactive lines
     const blurCanvas = createCanvas(cw, ch);
     const bctx = blurCanvas.getContext("2d");
     bctx.drawImage(sharpCanvas, 0, 0);
@@ -719,12 +926,13 @@ function buildLineSprites(doc, theme) {
       cw,
       ch,
       baseY,
+      charW,
       sharpCanvas,
       blurCanvas,
     };
   });
 
-  return { sprites, maxLineW };
+  return { sprites, maxLineW, charW };
 }
 
 /* --------------------------------------------------- Particles & Decorators */
@@ -736,61 +944,69 @@ function createParticles(mode, count) {
     list.push({
       x: ((i * 197.3) % 1) * LK_WIDTH,
       y: ((i * 311.7) % 1) * LK_HEIGHT,
-      r: mode === "bokeh" ? 28 + seed * 70 : mode === "leaves" ? 9 + seed * 14 : mode === "sparks" ? 2 + seed * 4 : 4 + seed * 12,
-      speed: mode === "bokeh" ? 10 + seed * 18 : mode === "sparks" ? 65 + seed * 120 : 28 + seed * 48,
-      drift: (seed - 0.5) * 44,
+      r: mode === "bokeh" ? 32 + seed * 76 : mode === "leaves" ? 10 + seed * 16 : mode === "sparks" ? 2 + seed * 4.5 : 4 + seed * 13,
+      speed: mode === "bokeh" ? 12 + seed * 18 : mode === "sparks" ? 80 + seed * 140 : 28 + seed * 50,
       phase: seed * Math.PI * 2,
-      alpha: mode === "bokeh" ? 0.08 + seed * 0.12 : 0.22 + seed * 0.45,
+      alpha: mode === "bokeh" ? 0.08 + seed * 0.13 : 0.24 + seed * 0.48,
       rot: seed * Math.PI * 2,
-      rotSpeed: (seed - 0.5) * 1.8,
+      rotSpeed: (seed - 0.5) * 2.1,
     });
   }
   return list;
 }
 
 function drawBackground(ctx, theme, t, beat) {
-  const grad = ctx.createLinearGradient(0, 0, LK_WIDTH * 0.35, LK_HEIGHT);
+  const grad = ctx.createLinearGradient(0, 0, LK_WIDTH * 0.4, LK_HEIGHT);
   grad.addColorStop(0, rgba(theme.bgTop, 1));
   grad.addColorStop(1, rgba(theme.bgBot, 1));
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, LK_WIDTH, LK_HEIGHT);
 
-  // Ambient dual glow blobs
-  const pulse = theme.beatMode ? 0.16 + beat * 0.34 : 0.18 + Math.sin(t * 0.9) * 0.04;
-  const g1x = LK_WIDTH * (0.28 + Math.sin(t * 0.35) * 0.1);
-  const g1y = LK_HEIGHT * (0.26 + Math.cos(t * 0.28) * 0.08);
-  const g1 = ctx.createRadialGradient(g1x, g1y, 10, g1x, g1y, 440);
+  const pulse = theme.beatMode ? 0.14 + beat * 0.38 : 0.2 + Math.sin(t * 0.85) * 0.04;
+  const g1x = LK_WIDTH * (0.25 + Math.sin(t * 0.35) * 0.12);
+  const g1y = LK_HEIGHT * (0.24 + Math.cos(t * 0.28) * 0.09);
+  const g1 = ctx.createRadialGradient(g1x, g1y, 10, g1x, g1y, 480);
   g1.addColorStop(0, rgba(theme.glowA, pulse));
   g1.addColorStop(1, rgba(theme.glowA, 0));
   ctx.fillStyle = g1;
   ctx.fillRect(0, 0, LK_WIDTH, LK_HEIGHT);
 
-  const g2x = LK_WIDTH * (0.76 + Math.cos(t * 0.31) * 0.09);
-  const g2y = LK_HEIGHT * (0.72 + Math.sin(t * 0.27) * 0.08);
-  const g2 = ctx.createRadialGradient(g2x, g2y, 10, g2x, g2y, 460);
+  const g2x = LK_WIDTH * (0.78 + Math.cos(t * 0.31) * 0.1);
+  const g2y = LK_HEIGHT * (0.74 + Math.sin(t * 0.27) * 0.09);
+  const g2 = ctx.createRadialGradient(g2x, g2y, 10, g2x, g2y, 500);
   g2.addColorStop(0, rgba(theme.glowB, pulse * 0.85));
   g2.addColorStop(1, rgba(theme.glowB, 0));
   ctx.fillStyle = g2;
   ctx.fillRect(0, 0, LK_WIDTH, LK_HEIGHT);
 
-  // Underwater diagonal light rays
   if (theme.id === "bawahair") {
     ctx.save();
     for (let i = 0; i < 4; i++) {
-      const rx = 90 + i * 190 + Math.sin(t * 0.6 + i * 1.4) * 35;
-      const rw = 64 + (i % 2) * 34;
-      const rg = ctx.createLinearGradient(rx, 0, rx - 140, LK_HEIGHT * 0.85);
-      rg.addColorStop(0, "rgba(125, 211, 252, 0.13)");
+      const rx = 80 + i * 195 + Math.sin(t * 0.65 + i * 1.4) * 38;
+      const rw = 60 + (i % 2) * 38;
+      const rg = ctx.createLinearGradient(rx, 0, rx - 150, LK_HEIGHT * 0.86);
+      rg.addColorStop(0, "rgba(125, 211, 252, 0.14)");
       rg.addColorStop(1, "rgba(125, 211, 252, 0)");
       ctx.fillStyle = rg;
       ctx.beginPath();
       ctx.moveTo(rx, 0);
       ctx.lineTo(rx + rw, 0);
-      ctx.lineTo(rx + rw - 170, LK_HEIGHT * 0.88);
-      ctx.lineTo(rx - 170, LK_HEIGHT * 0.88);
+      ctx.lineTo(rx + rw - 175, LK_HEIGHT * 0.9);
+      ctx.lineTo(rx - 175, LK_HEIGHT * 0.9);
       ctx.closePath();
       ctx.fill();
     }
+    ctx.restore();
+  } else if (theme.id === "sinematik") {
+    // Subtle top cinema anamorphic lens flare streak
+    ctx.save();
+    const fx = LK_WIDTH * (0.5 + Math.sin(t * 0.45) * 0.25);
+    const fg = ctx.createLinearGradient(fx - 260, 120, fx + 260, 120);
+    fg.addColorStop(0, rgba(theme.glowA, 0));
+    fg.addColorStop(0.5, rgba(theme.glowA, 0.16));
+    fg.addColorStop(1, rgba(theme.glowA, 0));
+    ctx.fillStyle = fg;
+    ctx.fillRect(0, 114, LK_WIDTH, 12);
     ctx.restore();
   }
 }
@@ -799,7 +1015,7 @@ function drawParticles(ctx, theme, particles, t, beat) {
   ctx.save();
   for (const p of particles) {
     if (theme.particles === "bokeh") {
-      const x = (p.x + Math.sin(t * 0.4 + p.phase) * 32 + LK_WIDTH) % LK_WIDTH;
+      const x = (p.x + Math.sin(t * 0.42 + p.phase) * 36 + LK_WIDTH) % LK_WIDTH;
       const y = (p.y - t * p.speed + LK_HEIGHT * 4) % LK_HEIGHT;
       const g = ctx.createRadialGradient(x, y, 0, x, y, p.r);
       g.addColorStop(0, rgba(theme.glowA, p.alpha));
@@ -809,23 +1025,23 @@ function drawParticles(ctx, theme, particles, t, beat) {
       ctx.arc(x, y, p.r, 0, Math.PI * 2);
       ctx.fill();
     } else if (theme.particles === "bubbles") {
-      const y = (p.y - t * p.speed + LK_HEIGHT * 10) % (LK_HEIGHT + 40) - 20;
-      const x = p.x + Math.sin(t * 1.5 + p.phase) * 20;
+      const y = ((p.y - t * p.speed + LK_HEIGHT * 10) % (LK_HEIGHT + 40)) - 20;
+      const x = p.x + Math.sin(t * 1.5 + p.phase) * 22;
       ctx.strokeStyle = rgba(theme.accent, p.alpha * 0.85);
-      ctx.fillStyle = rgba(theme.accent, p.alpha * 0.16);
+      ctx.fillStyle = rgba(theme.accent, p.alpha * 0.15);
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.arc(x, y, p.r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      // Specular dot
       ctx.fillStyle = white(p.alpha * 0.9);
       ctx.beginPath();
       ctx.arc(x - p.r * 0.3, y - p.r * 0.3, Math.max(1.2, p.r * 0.22), 0, Math.PI * 2);
       ctx.fill();
     } else if (theme.particles === "leaves") {
-      const y = (p.y + t * p.speed) % (LK_HEIGHT + 60) - 30;
-      const x = (p.x + Math.sin(t * 1.1 + p.phase) * 48 + t * 14) % (LK_WIDTH + 60) - 30;
+      const wind = Math.sin(t * 0.9 + p.phase) * 58;
+      const y = ((p.y + t * p.speed) % (LK_HEIGHT + 70)) - 35;
+      const x = ((p.x + wind + t * 24) % (LK_WIDTH + 70)) - 35;
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(p.rot + t * p.rotSpeed);
@@ -837,101 +1053,385 @@ function drawParticles(ctx, theme, particles, t, beat) {
       ctx.quadraticCurveTo(p.r * 0.85, 0, 0, p.r);
       ctx.quadraticCurveTo(-p.r * 0.85, 0, 0, -p.r);
       ctx.fill();
+      // Center leaf vein
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = rgba([220, 252, 231], p.alpha * 0.55);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, -p.r * 0.75);
+      ctx.lineTo(0, p.r * 0.75);
+      ctx.stroke();
       ctx.restore();
     } else if (theme.particles === "sparks") {
-      const boost = 1 + beat * 2.4;
-      const y = (p.y - t * p.speed * boost + LK_HEIGHT * 20) % (LK_HEIGHT + 40) - 20;
-      const x = (p.x + Math.sin(t * 2.4 + p.phase) * 28 + LK_WIDTH) % LK_WIDTH;
-      ctx.fillStyle = rgba(theme.accent, clamp(p.alpha + beat * 0.4));
+      const boost = 1 + beat * 3.0;
+      const y = ((p.y - t * p.speed * boost + LK_HEIGHT * 20) % (LK_HEIGHT + 40)) - 20;
+      const x = (p.x + Math.sin(t * 2.6 + p.phase) * 32 + LK_WIDTH) % LK_WIDTH;
+      ctx.fillStyle = rgba(theme.accent, clamp(p.alpha + beat * 0.45));
       ctx.beginPath();
-      ctx.arc(x, y, p.r * (1 + beat * 0.8), 0, Math.PI * 2);
+      ctx.arc(x, y, p.r * (1 + beat * 0.9), 0, Math.PI * 2);
       ctx.fill();
     }
   }
   ctx.restore();
 }
 
-function drawUnderwaterHud(ctx, theme, t) {
+function drawUnderwaterHud(ctx, theme, t, beat) {
   const now = new Date();
   const mm = now.getMonth() + 1;
   const dd = now.getDate();
   const days = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
-  const dayStr = days[now.getDay()];
 
   ctx.save();
-  ctx.translate(34, 44);
+  ctx.translate(30, 38);
   ctx.transform(1, 0, -0.12, 1, 0, 0);
 
-  // Top date badge
-  roundRect(ctx, 0, 0, 178, 56, 8);
-  ctx.fillStyle = "rgba(4, 18, 36, 0.72)";
+  roundRect(ctx, 0, 0, 186, 56, 8);
+  ctx.fillStyle = "rgba(4, 18, 36, 0.76)";
   ctx.fill();
-  ctx.strokeStyle = rgba(theme.accent, 0.55);
+  ctx.strokeStyle = rgba(theme.accent, 0.58);
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
   ctx.fillStyle = "#e0f2fe";
-  ctx.font = uiCss(26, true);
+  ctx.font = uiCss(25, true);
   ctx.fillText(`${mm}/${dd}`, 14, 36);
   ctx.fillStyle = rgba(theme.accent, 0.95);
-  ctx.font = uiCss(17, true);
-  ctx.fillText(dayStr, 96, 35);
+  ctx.font = uiCss(16, true);
+  ctx.fillText(days[now.getDay()], 96, 35);
 
-  // Dark Hour sub-pill
-  roundRect(ctx, 10, 62, 152, 26, 6);
+  // Mini live equalizer bars inside HUD
+  for (let i = 0; i < 4; i++) {
+    const h = 6 + Math.abs(Math.sin(t * 7 + i * 1.3)) * (10 + beat * 12);
+    ctx.fillStyle = rgba(theme.accent, 0.85);
+    ctx.fillRect(146 + i * 7, 38 - h, 4, h);
+  }
+
+  roundRect(ctx, 10, 62, 156, 26, 6);
   ctx.fillStyle = rgba(theme.accent, 0.2);
   ctx.fill();
   ctx.fillStyle = "#bae6fd";
   ctx.font = monoCss(13, true);
   const pulseDot = Math.sin(t * 5) > 0 ? "●" : "○";
-  ctx.fillText(`${pulseDot} DARK HOUR`, 22, 79);
+  ctx.fillText(`${pulseDot} DARK HOUR`, 20, 79);
   ctx.restore();
 }
 
-function drawAutocompletePopup(ctx, theme, x, y, items, appearT) {
+function drawIntellisensePopup(ctx, theme, x, y, items, appearT) {
   if (!items || !items.length || appearT <= 0.02) return;
   const anim = easeOutCubic(appearT);
-  const w = 224;
-  const rowH = 30;
+  const w = 236;
+  const rowH = 31;
   const h = items.length * rowH + 14;
 
   ctx.save();
   ctx.globalAlpha = anim;
-  ctx.translate(x, y + (1 - anim) * 8);
+  ctx.translate(x, y + (1 - anim) * 10);
 
-  roundRect(ctx, 0, 0, w, h, 10);
-  ctx.fillStyle = "rgba(9, 18, 30, 0.92)";
-  ctx.shadowColor = rgba(theme.accent, 0.35);
+  roundRect(ctx, 0, 0, w, h, 8);
+  ctx.fillStyle = "rgba(7, 18, 32, 0.94)";
+  ctx.shadowColor = rgba(theme.accent, 0.38);
   ctx.shadowBlur = 18;
   ctx.fill();
   ctx.shadowBlur = 0;
-  ctx.strokeStyle = rgba(theme.accent, 0.45);
+  ctx.strokeStyle = rgba(theme.accent, 0.5);
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
   items.forEach((it, idx) => {
     const ry = 7 + idx * rowH;
     if (idx === 0) {
-      roundRect(ctx, 6, ry, w - 12, rowH - 2, 6);
-      ctx.fillStyle = rgba(theme.pillBg, 0.32);
+      roundRect(ctx, 6, ry, w - 12, rowH - 2, 5);
+      ctx.fillStyle = rgba(theme.pillBg, 0.34);
       ctx.fill();
     }
-    // Kind badge
     ctx.fillStyle = idx === 0 ? rgba(theme.accent, 1) : "rgba(180,210,235,0.65)";
     ctx.font = monoCss(14, true);
-    ctx.fillText(it.kind, 16, ry + 19);
+    ctx.fillText(it.kind, 14, ry + 20);
 
     ctx.fillStyle = idx === 0 ? "#ffffff" : "rgba(220,235,248,0.72)";
     ctx.font = monoCss(15, idx === 0);
-    ctx.fillText(it.label.slice(0, 14), 38, ry + 19);
+    ctx.fillText(it.label.slice(0, 15), 36, ry + 20);
 
     ctx.textAlign = "right";
-    ctx.fillStyle = "rgba(160,190,215,0.48)";
+    ctx.fillStyle = "rgba(160,190,215,0.5)";
     ctx.font = monoCss(12, false);
-    ctx.fillText(it.detail, w - 14, ry + 19);
+    ctx.fillText(it.detail, w - 12, ry + 20);
     ctx.textAlign = "left";
   });
 
+  ctx.restore();
+}
+
+function drawHoverTypeHint(ctx, theme, x, y, word, appearT) {
+  if (!word || appearT <= 0.02) return;
+  const anim = easeOutCubic(appearT);
+  const label = `(lyric) ${word.slice(0, 16)}: string`;
+  ctx.save();
+  ctx.font = monoCss(14, false);
+  const tw = ctx.measureText(label).width;
+  const w = Math.max(150, tw + 26);
+  const h = 34;
+
+  ctx.globalAlpha = anim;
+  // Place cleanly below the active line (empty workspace area, never covers previous lyric line)
+  ctx.translate(x, y + (1 - anim) * 8);
+
+  roundRect(ctx, 0, 0, w, h, 8);
+  ctx.fillStyle = "rgba(9, 26, 16, 0.93)";
+  ctx.shadowColor = rgba(theme.accent, 0.35);
+  ctx.shadowBlur = 14;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = rgba(theme.accent, 0.52);
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.fillStyle = "#bbf7d0";
+  ctx.fillText(label, 13, 22);
+  ctx.restore();
+}
+
+function drawActiveWordHighlight(ctx, theme, box, lineY, slotAge, slotProg, beatPunch) {
+  const padX = theme.highlightStyle === "neonStamp" ? 13 : 9;
+  const padY = theme.highlightStyle === "neonStamp" ? 10 : 7;
+  const pillW = box.w + padX * 2;
+  const pillH = FONT_SIZE + padY * 2;
+  const pillX = box.x - padX;
+  const pillY = lineY + LINE_HEIGHT * 0.66 - FONT_SIZE - padY + 4;
+
+  ctx.save();
+  if (theme.highlightStyle === "cinemaPill") {
+    // Soft glowing rose pill + animated underline sweep
+    const pop = 0.92 + easeOutCubic(slotAge) * 0.08;
+    ctx.translate(pillX + pillW * 0.5, pillY + pillH * 0.5);
+    ctx.scale(pop, pop);
+    roundRect(ctx, -pillW * 0.5, -pillH * 0.5, pillW, pillH, 10);
+    ctx.fillStyle = rgba(theme.pillBg, 0.28);
+    ctx.shadowColor = rgba(theme.accent, 0.85);
+    ctx.shadowBlur = 22;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = rgba(theme.pillBorder, 0.72);
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    // Underline sweep
+    const sweepW = box.w * easeOutCubic(slotProg);
+    ctx.fillStyle = rgba(theme.pillBorder, 0.95);
+    roundRect(ctx, -box.w * 0.5, pillH * 0.5 - 4, Math.max(4, sweepW), 3, 2);
+    ctx.fill();
+  } else if (theme.highlightStyle === "bracketsBox") {
+    // Crisp VSCode selection box with glowing cyan corner brackets
+    roundRect(ctx, pillX, pillY, pillW, pillH, 4);
+    ctx.fillStyle = rgba(theme.pillBg, 0.3);
+    ctx.shadowColor = rgba(theme.accent, 0.8);
+    ctx.shadowBlur = 18;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = rgba(theme.pillBorder, 0.65);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Corner brackets
+    const b = 8;
+    ctx.strokeStyle = rgba(theme.pillBorder, 1);
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(pillX, pillY + b); ctx.lineTo(pillX, pillY); ctx.lineTo(pillX + b, pillY);
+    ctx.moveTo(pillX + pillW - b, pillY); ctx.lineTo(pillX + pillW, pillY); ctx.lineTo(pillX + pillW, pillY + b);
+    ctx.moveTo(pillX, pillY + pillH - b); ctx.lineTo(pillX, pillY + pillH); ctx.lineTo(pillX + b, pillY + pillH);
+    ctx.moveTo(pillX + pillW - b, pillY + pillH); ctx.lineTo(pillX + pillW, pillY + pillH); ctx.lineTo(pillX + pillW, pillY + pillH - b);
+    ctx.stroke();
+  } else if (theme.highlightStyle === "matchaTape") {
+    // Organic glowing highlighter tape that sweeps left-to-right across the word
+    const sweepW = Math.max(18, pillW * easeOutCubic(Math.min(1, slotAge * 1.4)));
+    roundRect(ctx, pillX, pillY + 3, sweepW, pillH - 4, 12);
+    const grad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY + pillH);
+    grad.addColorStop(0, rgba(theme.pillBg, 0.42));
+    grad.addColorStop(1, rgba(theme.glowB, 0.22));
+    ctx.fillStyle = grad;
+    ctx.shadowColor = rgba(theme.accent, 0.72);
+    ctx.shadowBlur = 18;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = rgba(theme.pillBorder, 0.65);
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+  } else {
+    // neonStamp (Jedag-Jedug): energetic double-bordered amber stamp pill with scale punch
+    const punch = (1.16 - easeOutCubic(slotAge) * 0.16) + beatPunch * 0.06;
+    ctx.translate(pillX + pillW * 0.5, pillY + pillH * 0.5);
+    ctx.scale(punch, punch);
+    roundRect(ctx, -pillW * 0.5 - 3, -pillH * 0.5 - 3, pillW + 6, pillH + 6, 8);
+    ctx.strokeStyle = rgba(theme.accent, 0.5 + beatPunch * 0.45);
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    roundRect(ctx, -pillW * 0.5, -pillH * 0.5, pillW, pillH, 6);
+    ctx.fillStyle = rgba(theme.pillBg, 0.36 + beatPunch * 0.28);
+    ctx.shadowColor = rgba(theme.accent, 1);
+    ctx.shadowBlur = 24 + beatPunch * 20;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = rgba(theme.pillBorder, 0.98);
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawVsCodeChrome(ctx, theme, doc, sprites, activeIdx, panelW, panelH) {
+  const panelX = 0;
+  const topChromeY = -104;
+  const fullH = panelH + 220;
+
+  // Seamless full-bleed dark VSCode workspace (extends far right — never clips!)
+  ctx.fillStyle = theme.editorBg;
+  roundRect(ctx, panelX, topChromeY, panelW, fullH, 16);
+  ctx.fill();
+
+  // Left VSCode Activity Bar
+  ctx.save();
+  ctx.beginPath();
+  roundRect(ctx, panelX, topChromeY, ACTIVITY_W, fullH, 16);
+  ctx.clip();
+  ctx.fillStyle = theme.sidebarBg;
+  ctx.fillRect(panelX, topChromeY, ACTIVITY_W, fullH);
+  ctx.restore();
+
+  // Subtle top border + sidebar divider + gutter divider
+  ctx.strokeStyle = theme.borderLine;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(panelX + ACTIVITY_W, topChromeY);
+  ctx.lineTo(panelX + ACTIVITY_W, topChromeY + fullH);
+  ctx.moveTo(panelX + GUTTER_W, topChromeY + 46);
+  ctx.lineTo(panelX + GUTTER_W, topChromeY + fullH);
+  ctx.stroke();
+
+  // Minimalist Activity Bar icons (Explorer, Search, Git)
+  const iconX = panelX + 18;
+  ctx.strokeStyle = "rgba(255,255,255,0.42)";
+  ctx.lineWidth = 1.6;
+  // Active explorer bar indicator
+  ctx.fillStyle = rgba(theme.accent, 0.95);
+  ctx.fillRect(panelX + 1, topChromeY + 60, 3, 26);
+  // File icon
+  ctx.strokeRect(iconX, topChromeY + 63, 16, 20);
+  // Search circle
+  ctx.beginPath();
+  ctx.arc(iconX + 8, topChromeY + 114, 7, 0, Math.PI * 2);
+  ctx.moveTo(iconX + 13, topChromeY + 119);
+  ctx.lineTo(iconX + 18, topChromeY + 124);
+  ctx.stroke();
+  // Branch icon
+  ctx.beginPath();
+  ctx.arc(iconX + 5, topChromeY + 154, 3, 0, Math.PI * 2);
+  ctx.arc(iconX + 14, topChromeY + 168, 3, 0, Math.PI * 2);
+  ctx.moveTo(iconX + 5, topChromeY + 157);
+  ctx.lineTo(iconX + 5, topChromeY + 170);
+  ctx.stroke();
+
+  // Top Tab Bar
+  ctx.fillStyle = theme.tabIdleBg;
+  ctx.fillRect(panelX + ACTIVITY_W, topChromeY, panelW - ACTIVITY_W, 46);
+
+  // macOS traffic lights in top-left corner of Activity Bar
+  const dots = ["#ff5f57", "#febc2e", "#28c840"];
+  dots.forEach((c, i) => {
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.arc(panelX + 14 + i * 13, topChromeY + 23, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Active VSCode File Tab
+  const tabX = panelX + ACTIVITY_W;
+  const tabW = Math.max(220, doc.fnName.length * 10 + 110);
+  ctx.fillStyle = theme.tabActiveBg;
+  ctx.fillRect(tabX, topChromeY, tabW, 46);
+  // Colored top accent bar on active tab
+  ctx.fillStyle = rgba(theme.accent, 0.92);
+  ctx.fillRect(tabX, topChromeY, tabW, 2.5);
+
+  // Language badge inside tab
+  ctx.fillStyle = theme.langBadgeColor;
+  ctx.font = monoCss(12, true);
+  ctx.fillText(theme.langBadge, tabX + 14, topChromeY + 28);
+  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  ctx.font = monoCss(14, false);
+  ctx.fillText(`${doc.fnName}.${theme.ext}`, tabX + 40, topChromeY + 28);
+  // Modified unsaved dot
+  ctx.fillStyle = rgba(theme.accent, 0.9);
+  ctx.beginPath();
+  ctx.arc(tabX + tabW - 18, topChromeY + 23, 3.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Inactive neighbor tab
+  const tab2X = tabX + tabW + 2;
+  ctx.fillStyle = "rgba(255,255,255,0.34)";
+  ctx.font = monoCss(13, false);
+  ctx.fillText(`theme.config.${theme.ext}`, tab2X + 18, topChromeY + 28);
+
+  // Breadcrumb bar beneath tabs
+  ctx.fillStyle = "rgba(255,255,255,0.34)";
+  ctx.font = monoCss(13, false);
+  ctx.fillText(`src  ›  lyrics  ›  ${doc.fnName}.${theme.ext}  ›  ${doc.fnName}()`, CODE_START_X, topChromeY + 72);
+
+  // Subtle horizontal separator below breadcrumb
+  ctx.strokeStyle = theme.borderLine;
+  ctx.beginPath();
+  ctx.moveTo(panelX + ACTIVITY_W, topChromeY + 46);
+  ctx.lineTo(panelX + panelW, topChromeY + 46);
+  ctx.stroke();
+
+  // Subtle VSCode vertical indent guides (2-space and 4-space guides)
+  const sp2 = 33.6;
+  ctx.strokeStyle = theme.indentGuide;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(CODE_START_X + sp2, 0);
+  ctx.lineTo(CODE_START_X + sp2, sprites.length * LINE_HEIGHT);
+  ctx.moveTo(CODE_START_X + sp2 * 2, 0);
+  ctx.lineTo(CODE_START_X + sp2 * 2, sprites.length * LINE_HEIGHT);
+  ctx.stroke();
+
+  // Active line band extending seamlessly across the infinite workspace
+  ctx.fillStyle = rgba(theme.accent, theme.beatMode ? 0.11 : 0.085);
+  ctx.fillRect(panelX + ACTIVITY_W, activeIdx * LINE_HEIGHT - 3, panelW - ACTIVITY_W, LINE_HEIGHT);
+  // Left active-line indicator strip
+  ctx.fillStyle = rgba(theme.accent, 0.92);
+  ctx.fillRect(panelX + ACTIVITY_W, activeIdx * LINE_HEIGHT - 3, 3.5, LINE_HEIGHT);
+}
+
+function drawVsCodeStatusBar(ctx, theme, title, artist, activeLineNo, activeCol, t, safeDur) {
+  const barH = 40;
+  const barY = LK_HEIGHT - barH;
+
+  ctx.save();
+  ctx.fillStyle = theme.statusBarBg;
+  ctx.fillRect(0, barY, LK_WIDTH, barH);
+
+  // Top playback progress line
+  ctx.fillStyle = "rgba(255,255,255,0.12)";
+  ctx.fillRect(0, barY, LK_WIDTH, 2.5);
+  ctx.fillStyle = rgba(theme.accent, 0.95);
+  ctx.fillRect(0, barY, LK_WIDTH * clamp(t / safeDur), 2.5);
+
+  // Left: git branch + track name
+  ctx.fillStyle = rgba(theme.accent, 0.95);
+  ctx.font = monoCss(13, true);
+  ctx.fillText("main*", 18, barY + 25);
+
+  ctx.fillStyle = "rgba(255,255,255,0.72)";
+  ctx.font = uiCss(13, false);
+  const foot = artist ? `${title} — ${artist}` : title;
+  ctx.fillText(foot.slice(0, 34), 76, barY + 25);
+
+  // Right: live Ln/Col + language
+  ctx.textAlign = "right";
+  ctx.fillStyle = "rgba(255,255,255,0.78)";
+  ctx.font = monoCss(13, false);
+  ctx.fillText(`Ln ${activeLineNo}, Col ${activeCol}   ${theme.langName}`, LK_WIDTH - 18, barY + 25);
   ctx.restore();
 }
 
@@ -950,11 +1450,12 @@ export async function renderLirikKodeVideo({
 
   const theme = resolveTheme(themeKey);
   const safeDur = clamp(Number(duration) || 20, LK_MIN_DURATION, LK_MAX_DURATION);
-  const doc = buildCodeDocument(timedLines, title);
-  const { sprites } = buildLineSprites(doc, theme);
-  const particles = createParticles(theme.particles, theme.particles === "bokeh" ? 16 : 30);
+  const doc = buildCodeDocument(timedLines, title, theme.lang);
+  const { sprites, maxLineW } = buildLineSprites(doc, theme);
+  const panelW = Math.max(2800, maxLineW + 1400);
+  const panelH = sprites.length * LINE_HEIGHT + 120;
+  const particles = createParticles(theme.particles, theme.particles === "bokeh" ? 16 : 32);
 
-  // Beat energy array for beat-reactive themes (especially Jedag-Jedug)
   let energy = null;
   if (audioPath) {
     try {
@@ -962,25 +1463,25 @@ export async function renderLirikKodeVideo({
     } catch {}
   }
 
-  // Reusable canvas (zero per-frame allocation)
   const mainCanvas = createCanvas(LK_WIDTH, LK_HEIGHT);
   const ctx = mainCanvas.getContext("2d");
 
-  // Camera state (smoothly tracks active word)
-  let camX = 240;
-  let camY = LINE_HEIGHT * 1.4;
-  let camZoom = theme.baseZoom;
+  let camX = CODE_START_X + 180;
+  let camY = LINE_HEIGHT * 1.2;
+  let camZoom = 1.15;
+  let camAngle = 0;
   let prevBeat = 0;
+  let beatSign = -1;
+  let lastBeatFlipFrame = -20;
 
   const findActiveState = (t) => {
     let activeIdx = 1;
-    for (let i = 1; i < sprites.length - 1; i++) {
-      if (t >= sprites[i].start - 0.12) activeIdx = i;
+    for (let i = 1; i < sprites.length; i++) {
+      if (t >= sprites[i].start - 0.08) activeIdx = i;
     }
     const line = sprites[activeIdx] || sprites[0];
     let activeSlot = null;
     if (line?.wordSlots?.length) {
-      activeSlot = line.wordSlots[0];
       for (const slot of line.wordSlots) {
         if (t >= slot.start) activeSlot = slot;
       }
@@ -988,206 +1489,236 @@ export async function renderLirikKodeVideo({
     return { activeIdx, line, activeSlot };
   };
 
+  /**
+   * Computes authentic live-coding caret X & column so every character types in smoothly:
+   * prefix code syntax types in rapidly, then each spoken lyric word types character-by-character.
+   */
+  const computeTypingState = (sp, activeSlot, t) => {
+    if (!sp.isLyric || !sp.wordSlots.length) {
+      const last = sp.boxes[sp.boxes.length - 1];
+      return {
+        revealX: sp.cw,
+        cursorX: last ? last.x + last.w + 3 : CODE_START_X,
+        col: sp.totalChars + 1,
+      };
+    }
+
+    const firstSlot = sp.wordSlots[0];
+    const firstWordBox = sp.boxes[firstSlot.tokIdx];
+
+    // Phase 1: fast typing of leading code syntax before first lyric word
+    if (t < firstSlot.start && firstWordBox) {
+      const p = clamp((t - sp.start) / Math.max(0.05, firstSlot.start - sp.start));
+      const x = mix(CODE_START_X, firstWordBox.x, easeOutCubic(p));
+      const col = Math.max(1, Math.round((x - CODE_START_X) / sp.charW) + 1);
+      return { revealX: x, cursorX: x, col };
+    }
+
+    // Phase 2: typing spoken words synced cleanly to active word slot
+    if (activeSlot && sp.boxes[activeSlot.tokIdx]) {
+      const box = sp.boxes[activeSlot.tokIdx];
+      const slotProg = clamp((t - activeSlot.start) / Math.max(0.06, activeSlot.end - activeSlot.start));
+      const lineProg = clamp((t - sp.start) / Math.max(0.2, sp.end - sp.start));
+
+      // Character-stepped feel blended smoothly for crisp IDE typing look
+      const chars = Math.max(1, box.charCount);
+      const typedChars = Math.min(chars, Math.max(1, Math.ceil(easeInOutSine(slotProg) * chars)));
+      const frac = typedChars / chars;
+      let cursorX = box.x + box.w * frac;
+      let col = box.colStart + typedChars;
+
+      // Once final word completes, type trailing punctuation (`";`, `);`)
+      const isLastSlot = activeSlot === sp.wordSlots[sp.wordSlots.length - 1];
+      if (isLastSlot && lineProg > 0.9) {
+        const tailP = clamp((lineProg - 0.9) / 0.1);
+        const lastBox = sp.boxes[sp.boxes.length - 1];
+        const endX = lastBox ? lastBox.x + lastBox.w + 2 : cursorX;
+        cursorX = mix(box.x + box.w, endX, easeOutCubic(tailP));
+        col = sp.totalChars + 1;
+      }
+
+      return { revealX: Math.min(sp.cw, cursorX + 1), cursorX: cursorX + 2, col };
+    }
+
+    return { revealX: CODE_START_X, cursorX: CODE_START_X, col: 1 };
+  };
+
   const drawScene = (targetCtx, frameIdx) => {
     const t = frameIdx / LK_FPS;
     const rawEnergy = energy ? energy[Math.min(energy.length - 1, frameIdx)] : 0.25 + 0.15 * Math.sin(t * 4);
     const beatDelta = Math.max(0, rawEnergy - prevBeat);
     prevBeat = rawEnergy;
-    const beatPunch = theme.beatMode ? clamp(rawEnergy * 0.75 + beatDelta * 2.2) : rawEnergy * 0.25;
+    const beatPunch = theme.beatMode ? clamp(rawEnergy * 0.72 + beatDelta * 2.4) : rawEnergy * 0.25;
+
+    // Flip camera angle on strong Jedag-Jedug beat drops
+    if (theme.beatMode && beatPunch > 0.64 && frameIdx - lastBeatFlipFrame > 14) {
+      beatSign *= -1;
+      lastBeatFlipFrame = frameIdx;
+    }
 
     drawBackground(targetCtx, theme, t, beatPunch);
     drawParticles(targetCtx, theme, particles, t, beatPunch);
 
     const { activeIdx, line, activeSlot } = findActiveState(t);
+    const typing = computeTypingState(line, activeSlot, t);
 
-    // Target camera coordinates (centered on active word)
-    let targetX = 220;
-    let targetY = activeIdx * LINE_HEIGHT + LINE_HEIGHT * 0.5;
+    // Per-theme distinct camera framing & angles
+    let targetX = typing.cursorX - 40;
+    let targetY = activeIdx * LINE_HEIGHT + LINE_HEIGHT * 0.45;
     if (activeSlot && line?.boxes?.[activeSlot.tokIdx]) {
       const box = line.boxes[activeSlot.tokIdx];
-      targetX = box.x + box.w * 0.5;
+      targetX = mix(box.x + box.w * 0.5, typing.cursorX, 0.35);
     }
 
-    const follow = frameIdx === 0 ? 1 : 0.14;
+    let targetAngle = -0.14;
+    let targetZoom = 1.15;
+    let offsetY = 0;
+
+    if (theme.cameraStyle === "dollySweep") {
+      // Sinematik: wide sweeping dolly arc from right (+7°) to left (-9°)
+      targetAngle = Math.sin(t * 0.28 + 0.4) * 0.14 - 0.02;
+      targetZoom = 1.09 + Math.sin(t * 0.45) * 0.07;
+    } else if (theme.cameraStyle === "underwaterFloat") {
+      // Bawah Air: steep diagonal underwater angle with buoyant bobbing
+      targetAngle = -0.24 + Math.sin(t * 0.7) * 0.04;
+      targetZoom = 1.2 + Math.cos(t * 0.5) * 0.04;
+      offsetY = Math.sin(t * 1.1) * 14;
+    } else if (theme.cameraStyle === "breezeTiltRight") {
+      // Daun: opposite right-leaning angle (+9.5°) with airy float
+      targetAngle = 0.165 + Math.cos(t * 0.6) * 0.035;
+      const lineAge = clamp((t - line.start) / 0.45);
+      targetZoom = 1.11 + easeOutCubic(lineAge) * 0.08;
+      offsetY = Math.cos(t * 0.85) * 10;
+    } else {
+      // Jedag-Jedug: dynamic alternating camera angles + beat zoom punch
+      const altSign = activeIdx % 2 === 0 ? beatSign : -beatSign;
+      targetAngle = altSign * 0.18 + (beatPunch > 0.45 ? Math.sin(frameIdx * 13.7) * beatPunch * 0.05 : 0);
+      targetZoom = 1.22 + beatPunch * 0.18;
+    }
+
+    const follow = frameIdx === 0 ? 1 : theme.beatMode ? 0.24 : 0.14;
     camX = mix(camX, targetX, follow);
     camY = mix(camY, targetY, follow);
+    camZoom = mix(camZoom, targetZoom, frameIdx === 0 ? 1 : theme.beatMode ? 0.32 : 0.14);
+    camAngle = mix(camAngle, targetAngle, frameIdx === 0 ? 1 : theme.beatMode ? 0.22 : 0.1);
 
-    const beatZoom = theme.beatMode ? beatPunch * 0.14 : Math.sin(t * 0.7) * 0.02;
-    const targetZoom = theme.baseZoom + beatZoom;
-    camZoom = mix(camZoom, targetZoom, frameIdx === 0 ? 1 : 0.22);
+    const shakeX = theme.beatMode && beatPunch > 0.48 ? Math.sin(frameIdx * 17.3) * beatPunch * 13 : 0;
+    const shakeY = theme.beatMode && beatPunch > 0.48 ? Math.cos(frameIdx * 23.1) * beatPunch * 10 : 0;
 
-    const shakeX = theme.beatMode && beatPunch > 0.45 ? Math.sin(frameIdx * 17.3) * beatPunch * 11 : 0;
-    const shakeY = theme.beatMode && beatPunch > 0.45 ? Math.cos(frameIdx * 23.1) * beatPunch * 9 : 0;
-    const angle =
-      theme.baseAngle +
-      Math.sin(t * 0.55) * 0.025 +
-      (theme.beatMode && beatPunch > 0.45 ? Math.sin(frameIdx * 11.7) * beatPunch * 0.045 : 0);
-
-    // Editor container transform
     targetCtx.save();
-    targetCtx.translate(LK_WIDTH * 0.5 + shakeX, LK_HEIGHT * 0.48 + shakeY);
-    targetCtx.rotate(angle);
+    targetCtx.translate(LK_WIDTH * 0.48 + shakeX, LK_HEIGHT * 0.47 + offsetY + shakeY);
+    targetCtx.rotate(camAngle);
     targetCtx.scale(camZoom, camZoom);
     targetCtx.translate(-camX, -camY);
 
-    // Subtle glass IDE backdrop panel behind code lines
-    const panelX = -18;
-    const panelY = -62;
-    const panelW = 1180;
-    const panelH = sprites.length * LINE_HEIGHT + 110;
-    roundRect(targetCtx, panelX, panelY, panelW, panelH, 20);
-    targetCtx.fillStyle = theme.panelBg;
-    targetCtx.fill();
-    targetCtx.strokeStyle = theme.panelBorder;
-    targetCtx.lineWidth = 1.5;
-    targetCtx.stroke();
+    // Seamless VSCode Workspace Chrome (no right edge clipping!)
+    drawVsCodeChrome(targetCtx, theme, doc, sprites, activeIdx, panelW, panelH);
 
-    // IDE titlebar dots & filename
-    const dotColors = ["#ff5f57", "#febc2e", "#28c840"];
-    dotColors.forEach((c, i) => {
-      targetCtx.fillStyle = c;
-      targetCtx.beginPath();
-      targetCtx.arc(panelX + 26 + i * 20, panelY + 26, 5.5, 0, Math.PI * 2);
-      targetCtx.fill();
-    });
-    targetCtx.fillStyle = "rgba(255,255,255,0.45)";
-    targetCtx.font = monoCss(15, false);
-    targetCtx.fillText(`${doc.fnName}.ts`, panelX + 94, panelY + 31);
-
-    // Active line subtle highlight band
-    targetCtx.fillStyle = rgba(theme.accent, theme.beatMode ? 0.1 + beatPunch * 0.1 : 0.08);
-    roundRect(targetCtx, panelX + 10, activeIdx * LINE_HEIGHT - 4, panelW - 20, LINE_HEIGHT, 10);
-    targetCtx.fill();
-
-    // Draw lines with cinematic depth-of-field
-    for (let i = 0; i < sprites.length; i++) {
+    // Render lines: past lines already typed (soft depth blur), active line live-typed, future lines hidden!
+    for (let i = 0; i <= activeIdx && i < sprites.length; i++) {
       const sp = sprites[i];
-      const dist = Math.abs(i - activeIdx);
+      const dist = activeIdx - i;
       if (dist > 8) continue;
 
-      const drawY = i * LINE_HEIGHT - LINE_PAD_Y;
+      const lineY = i * LINE_HEIGHT;
+      const drawY = lineY - LINE_PAD_Y;
+
+      // Live VSCode gutter line number
+      targetCtx.save();
+      targetCtx.font = monoCss(19, i === activeIdx);
+      targetCtx.fillStyle = i === activeIdx ? theme.gutterActive : theme.gutter;
+      targetCtx.globalAlpha = i === activeIdx ? 1 : clamp(0.72 - dist * 0.11, 0.14, 0.72);
+      targetCtx.textAlign = "right";
+      targetCtx.fillText(String(sp.lineNo).padStart(2, "0"), GUTTER_W - 16, lineY + LINE_HEIGHT * 0.64);
+      targetCtx.restore();
 
       if (i === activeIdx) {
-        // Compute typing reveal width up to active word's progress
-        let revealW = sp.cw;
-        let cursorX = GUTTER_W;
-        if (sp.isLyric && sp.wordSlots.length) {
-          const lineProg = clamp((t - sp.start) / Math.max(0.25, sp.end - sp.start));
-          if (activeSlot && sp.boxes[activeSlot.tokIdx]) {
-            const box = sp.boxes[activeSlot.tokIdx];
-            const slotProg = clamp((t - activeSlot.start) / Math.max(0.08, activeSlot.end - activeSlot.start));
-            const easedSlot = easeInOutSine(slotProg);
-            cursorX = box.x + box.w * easedSlot + 2;
-            revealW = Math.min(sp.cw, cursorX);
-            // Once final word completes, reveal trailing punctuation (`";`, `);`)
-            if (lineProg > 0.92) {
-              revealW = sp.cw;
-              const lastBox = sp.boxes[sp.boxes.length - 1];
-              if (lastBox) cursorX = lastBox.x + lastBox.w + 4;
-            }
-          }
-        }
-
-        // Active word glowing pill / selection box behind sharp text
+        // Active word highlight shape (unique per theme!)
         if (activeSlot && sp.boxes[activeSlot.tokIdx]) {
           const box = sp.boxes[activeSlot.tokIdx];
-          const slotAge = clamp((t - activeSlot.start) / 0.14);
-          const pop = 0.85 + easeOutCubic(slotAge) * 0.15;
-          const padX = theme.beatMode ? 12 : 9;
-          const padY = theme.beatMode ? 10 : 7;
-          const pillW = box.w + padX * 2;
-          const pillH = FONT_SIZE + padY * 2;
-          const pillX = box.x - padX;
-          const pillY = i * LINE_HEIGHT + LINE_HEIGHT * 0.66 - FONT_SIZE - padY + 4;
-
-          targetCtx.save();
-          targetCtx.translate(pillX + pillW * 0.5, pillY + pillH * 0.5);
-          targetCtx.scale(pop, pop);
-          roundRect(targetCtx, -pillW * 0.5, -pillH * 0.5, pillW, pillH, theme.beatMode ? 11 : 8);
-          targetCtx.fillStyle = rgba(theme.pillBg, theme.beatMode ? 0.34 + beatPunch * 0.25 : 0.32);
-          targetCtx.shadowColor = rgba(theme.accent, theme.beatMode ? 0.95 : 0.78);
-          targetCtx.shadowBlur = theme.beatMode ? 24 + beatPunch * 18 : 20;
-          targetCtx.fill();
-          targetCtx.shadowBlur = 0;
-          targetCtx.strokeStyle = rgba(theme.pillBorder, theme.beatMode ? 0.95 : 0.78);
-          targetCtx.lineWidth = theme.beatMode ? 2.4 : 1.6;
-          targetCtx.stroke();
-          targetCtx.restore();
+          const slotAge = clamp((t - activeSlot.start) / 0.16);
+          const slotProg = clamp((t - activeSlot.start) / Math.max(0.08, activeSlot.end - activeSlot.start));
+          drawActiveWordHighlight(targetCtx, theme, box, lineY, slotAge, slotProg, beatPunch);
         }
 
-        // Clipped sharp typing reveal
+        // Character-accurate live typing clip
         targetCtx.save();
         targetCtx.beginPath();
-        targetCtx.rect(0, drawY, revealW, sp.ch);
+        targetCtx.rect(CODE_START_X - 4, drawY, Math.max(0, typing.revealX - (CODE_START_X - 4)), sp.ch);
         targetCtx.clip();
         targetCtx.drawImage(sp.sharpCanvas, 0, drawY);
         targetCtx.restore();
 
-        // Blinking glowing typing caret
-        const caretAlpha = 0.45 + 0.55 * Math.abs(Math.sin(t * 7));
+        // Crisp glowing IDE typing caret
+        const caretAlpha = 0.5 + 0.5 * Math.abs(Math.sin(t * 7.5));
         targetCtx.save();
         targetCtx.fillStyle = rgba(theme.cursor, caretAlpha);
-        targetCtx.shadowColor = rgba(theme.cursor, 0.9);
+        targetCtx.shadowColor = rgba(theme.cursor, 0.95);
         targetCtx.shadowBlur = 12;
-        roundRect(targetCtx, cursorX, i * LINE_HEIGHT + 13, 3.2, 34, 2);
+        roundRect(targetCtx, typing.cursorX, lineY + 12, 3.2, 36, 2);
         targetCtx.fill();
         targetCtx.restore();
 
-        // Autocomplete popup under active word (Bawah Air & Daun)
-        if (theme.showPopup && activeSlot && sp.boxes[activeSlot.tokIdx]) {
+        // Theme-specific IDE popup (Bawah Air = IntelliSense dropdown below; Daun = Hover type-hint above)
+        if (activeSlot && sp.boxes[activeSlot.tokIdx]) {
           const box = sp.boxes[activeSlot.tokIdx];
           const appearT = clamp((t - activeSlot.start) / 0.16);
-          drawAutocompletePopup(targetCtx, theme, box.x - 6, (i + 1) * LINE_HEIGHT - 6, activeSlot.popup, appearT);
+          if (theme.popupStyle === "intellisense") {
+            drawIntellisensePopup(targetCtx, theme, box.x - 4, lineY + LINE_HEIGHT - 4, activeSlot.popup, appearT);
+          } else if (theme.popupStyle === "hoverHint") {
+            drawHoverTypeHint(targetCtx, theme, box.x - 4, lineY + LINE_HEIGHT + 2, activeSlot.word, appearT);
+          }
         }
       } else {
-        // Depth-of-field blur for past & upcoming lines
-        const isPast = i < activeIdx;
-        const alpha = dist === 1 ? (isPast ? 0.68 : 0.44) : clamp((isPast ? 0.48 : 0.26) - (dist - 2) * 0.08, 0.08, 0.6);
+        // Past lines recede with smooth depth-of-field blur
+        const alpha = dist === 1 ? 0.66 : clamp(0.46 - (dist - 2) * 0.08, 0.1, 0.46);
         targetCtx.save();
         targetCtx.globalAlpha = alpha;
-        targetCtx.drawImage(dist === 1 && isPast ? sp.sharpCanvas : sp.blurCanvas, 0, drawY);
+        targetCtx.drawImage(dist === 1 ? sp.sharpCanvas : sp.blurCanvas, 0, drawY);
         targetCtx.restore();
       }
     }
 
     targetCtx.restore();
 
-    // Foreground overlays (un-tilted)
+    // Theme-specific foreground overlays
     if (theme.showHud) {
-      drawUnderwaterHud(targetCtx, theme, t);
+      drawUnderwaterHud(targetCtx, theme, t, beatPunch);
     }
 
-    // Subtle track footer badge
-    targetCtx.save();
-    targetCtx.fillStyle = "rgba(255,255,255,0.42)";
-    targetCtx.font = uiCss(16, true);
-    const footText = artist ? `${title} — ${artist}` : title;
-    targetCtx.fillText(footText.slice(0, 44), 34, LK_HEIGHT - 42);
-    targetCtx.fillStyle = "rgba(255,255,255,0.14)";
-    targetCtx.fillRect(34, LK_HEIGHT - 28, LK_WIDTH - 68, 3);
-    targetCtx.fillStyle = rgba(theme.accent, 0.85);
-    targetCtx.fillRect(34, LK_HEIGHT - 28, (LK_WIDTH - 68) * clamp(t / safeDur), 3);
-    targetCtx.restore();
+    // Subtle cinema letterbox top bar on Sinematik
+    if (theme.letterbox) {
+      targetCtx.fillStyle = "rgba(5, 2, 10, 0.86)";
+      targetCtx.fillRect(0, 0, LK_WIDTH, 42);
+    }
 
-    // Soft cinema vignette
+    // Soft vignette
     const vig = targetCtx.createRadialGradient(
       LK_WIDTH * 0.5,
       LK_HEIGHT * 0.5,
-      LK_WIDTH * 0.32,
+      LK_WIDTH * 0.34,
       LK_WIDTH * 0.5,
       LK_HEIGHT * 0.5,
-      LK_HEIGHT * 0.68
+      LK_HEIGHT * 0.7
     );
     vig.addColorStop(0, "rgba(0,0,0,0)");
-    vig.addColorStop(1, "rgba(0,0,0,0.52)");
+    vig.addColorStop(1, "rgba(0,0,0,0.48)");
     targetCtx.fillStyle = vig;
     targetCtx.fillRect(0, 0, LK_WIDTH, LK_HEIGHT);
 
-    // Beat flash on Jedag-Jedug
-    if (theme.beatMode && beatPunch > 0.58) {
-      targetCtx.fillStyle = rgba(theme.accent, (beatPunch - 0.58) * 0.32);
+    // Beat flash + horizontal glitch bars on Jedag-Jedug drops
+    if (theme.beatMode && beatPunch > 0.56) {
+      const intensity = (beatPunch - 0.56) * 0.35;
+      targetCtx.fillStyle = rgba(theme.accent, intensity);
       targetCtx.fillRect(0, 0, LK_WIDTH, LK_HEIGHT);
+      targetCtx.fillStyle = rgba(theme.pillBorder, intensity * 0.9);
+      const gy = ((frameIdx * 137) % (LK_HEIGHT - 120)) + 60;
+      targetCtx.fillRect(0, gy, LK_WIDTH, 3);
+      targetCtx.fillRect(0, (gy + 280) % LK_HEIGHT, LK_WIDTH, 2);
     }
+
+    // Sleek live VSCode Status Bar at bottom
+    drawVsCodeStatusBar(targetCtx, theme, title, artist, line?.lineNo || 1, typing.col, t, safeDur);
 
     return beatPunch;
   };
@@ -1205,9 +1736,8 @@ export async function renderLirikKodeVideo({
       const beatPunch = drawScene(ctx, f);
       const data = ctx.getImageData(0, 0, LK_WIDTH, LK_HEIGHT).data;
 
-      // Genuine RGB chromatic aberration split on strong Jedag-Jedug beat hits
       if (theme.beatMode && beatPunch > 0.48) {
-        const shift = Math.round(4 + (beatPunch - 0.48) * 18);
+        const shift = Math.round(5 + (beatPunch - 0.48) * 20);
         const src = new Uint8ClampedArray(data);
         const rowStride = LK_WIDTH * 4;
         for (let y = 0; y < LK_HEIGHT; y++) {

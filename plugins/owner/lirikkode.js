@@ -13,6 +13,7 @@ import {
   renderLirikKodeVideo,
   resolveTheme,
   sliceLrcWindow,
+  THEME_ALIASES,
   THEMES,
 } from "../../src/lib/lirikkode.js";
 import { clamp, grab, lookupTrack, runFfmpeg, splitSongQuery, videoInfo } from "../../src/lib/postermusic/shared.js";
@@ -61,13 +62,34 @@ export function parseLirikKodeInput(rawText) {
     return " ";
   });
 
-  // Also strip pipe separators left over in header
-  const headerClean = header
-    .split("|")
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .join(" ")
-    .trim();
+  // Also support shorthand segments separated by `|` (e.g. `.lk Evaluasi | daun | 25s`)
+  // and leading theme keyword/number (e.g. `.lk daun Evaluasi` or `.lk 2` when replying audio)
+  const keptParts = [];
+  for (const seg of header.split("|").map((s) => s.trim()).filter(Boolean)) {
+    const norm = seg.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (THEMES[norm] || THEME_ALIASES[norm]) {
+      opts.theme = norm;
+      continue;
+    }
+    const durShort = seg.match(/^(\d{1,2})\s*(?:s|sec|dtk|detik)$/i);
+    if (durShort) {
+      opts.duration = Number(durShort[1]);
+      continue;
+    }
+    keptParts.push(seg);
+  }
+
+  let headerClean = keptParts.join(" ").trim();
+  const leadMatch = headerClean.match(/^([^\s]+)(?:\s+([\s\S]*))?$/);
+  if (leadMatch) {
+    const firstNorm = leadMatch[1].toLowerCase().replace(/[^a-z0-9]/g, "");
+    const hasRest = Boolean((leadMatch[2] || "").trim());
+    // When followed by song text, only strip explicit theme IDs or 1-4 (avoid eating song titles like "Green Day" / "Pink Floyd")
+    if (THEMES[firstNorm] || /^[1-4]$/.test(firstNorm) || (!hasRest && THEME_ALIASES[firstNorm])) {
+      opts.theme = firstNorm;
+      headerClean = (leadMatch[2] || "").trim();
+    }
+  }
 
   // If header itself contains an LRC tag, treat entire input as lyrics
   const headerIsLrc = /\[\d{1,2}:\d{2}/.test(headerClean);
@@ -204,20 +226,17 @@ export default {
     const audioSource = getRepliedAudioSource(m);
 
     if (!rawQuery && !audioSource) {
-      const themeList = Object.values(THEMES)
-        .map((t, i) => `• ${i + 1} / ${t.id} — ${t.label}`)
-        .join("\n");
       return m.reply(
         res.format(
           m.prefix,
-          "lirikkode <judul lagu / opsi>",
+          "lk <judul lagu> [| tema]",
           [
-            "Hindia - Evaluasi tema=daun durasi=25",
-            "tema=bawahair durasi=20 judul=Cinderella (reply audio + lirik di baris baru)",
-            "tema=jedag (reply audio + lirik LRC [00:01.0] ...)",
+            "Hindia - Evaluasi",
+            "Hindia - Evaluasi | daun",
+            "jedag (reply audio + lirik di baris baru)",
           ],
-          `Reply audio/VN/video + tulis lirik di baris baru, ATAU tulis judul lagu saja (lirik otomatis dicari di LRCLIB). Opsi: tema=, durasi=5..30, start=detik/mm:ss, judul=, sync=auto|rata.\n${themeList}`,
-          "Video Animasi Lirik Kode (Maks. 30 Detik, Khusus Owner)"
+          "Tema: sinematik (1), bawahair (2), daun (3), jedag (4). Opsi opsional: durasi=20, start=45.",
+          "Video Lirik Kode (Maks. 30 Detik, Khusus Owner)"
         )
       );
     }
