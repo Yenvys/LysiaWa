@@ -205,18 +205,19 @@ export default {
 
     if (!rawQuery && !audioSource) {
       const themeList = Object.values(THEMES)
-        .map((t, i) => `  • \`${i + 1}\` / \`${t.id}\` — ${t.label}`)
+        .map((t, i) => `• ${i + 1} / ${t.id} — ${t.label}`)
         .join("\n");
       return m.reply(
-        res.usage(
-          "Video Animasi Lirik Kode (Maks. 30 Detik)",
-          `${m.prefix}lirikkode <judul lagu / opsi>\\n<baris lirik...>`,
+        res.format(
+          m.prefix,
+          "lirikkode <judul lagu / opsi>",
           [
-            `${m.prefix}lirikkode Hindia - Evaluasi tema=daun durasi=25`,
-            `${m.prefix}lirikkode tema=bawahair durasi=20 judul=Cinderella\\nI yell your name Cinderella\\nRunning through the night`,
-            `${m.prefix}lirikkode tema=jedag\\n[00:01.0] badai datang mendekatiku\\n[00:04.2] takkan ku mundur`,
+            "Hindia - Evaluasi tema=daun durasi=25",
+            "tema=bawahair durasi=20 judul=Cinderella (reply audio + lirik di baris baru)",
+            "tema=jedag (reply audio + lirik LRC [00:01.0] ...)",
           ],
-          `Reply audio/VN/video + tulis lirik, ATAU tulis judul lagu saja (lirik otomatis dicari di LRCLIB).\n\n*Pilihan Tema:*\n${themeList}\n\n*Opsi:* \`tema=\`, \`durasi=5..30\`, \`start=detik/mm:ss\`, \`judul=\`, \`sync=auto|rata\``
+          `Reply audio/VN/video + tulis lirik di baris baru, ATAU tulis judul lagu saja (lirik otomatis dicari di LRCLIB). Opsi: tema=, durasi=5..30, start=detik/mm:ss, judul=, sync=auto|rata.\n${themeList}`,
+          "Video Animasi Lirik Kode (Maks. 30 Detik, Khusus Owner)"
         )
       );
     }
