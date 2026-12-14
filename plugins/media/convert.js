@@ -7,8 +7,11 @@ import axios from "axios";
 import FormData from "form-data";
 import ffmpeg from "fluent-ffmpeg";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
+import mimeTypes from "mime-types";
 import sharp from "sharp";
+import { convertWithConvertio, getConvertioQuota } from "../../src/lib/convertio.js";
 import { res } from "../../src/response.js";
+import { Tools } from "../../src/utils.js";
 import efek from "../../src/lib/mediaFilter.js";
 import { fotolive } from "./image-enhancer.js";
 
@@ -41,14 +44,75 @@ async function uploadToTmpfiles(buffer, filename) {
 const EFEK_CMDS = new Set((efek.cmd || []).map((c) => c.toLowerCase()));
 const FOTOLIVE_CMDS = new Set((fotolive.cmd || []).map((c) => c.toLowerCase()));
 
+function inferInputFilename(q, mime = "") {
+  const rawName = String(q?.msg?.fileName || q?.fileName || "").trim();
+  if (rawName && rawName.includes(".")) return rawName;
+  const cleanMime = String(mime || "").split(";")[0].trim().toLowerCase();
+  const ext =
+    mimeTypes.extension(cleanMime) ||
+    (cleanMime.includes("wordprocessingml") ? "docx" : "") ||
+    (cleanMime.includes("spreadsheetml") ? "xlsx" : "") ||
+    (cleanMime.includes("presentationml") ? "pptx" : "") ||
+    (cleanMime.includes("pdf") ? "pdf" : "") ||
+    (cleanMime.includes("webp") ? "webp" : "") ||
+    "bin";
+  return `${rawName || `file_${Date.now()}`}.${ext}`;
+}
+
+async function runConvertioReply(m, sock, { q, mime, targetFormat, url = "" }) {
+  await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+  try {
+    let buffer = null;
+    let filename = "";
+
+    if (!url) {
+      buffer = await q.download?.();
+      if (!buffer || !buffer.length) throw new Error("Gagal mengunduh berkas media.");
+      filename = inferInputFilename(q, mime);
+    }
+
+    const result = await convertWithConvertio({
+      buffer,
+      url,
+      filename,
+      mimeType: mime || "application/octet-stream",
+      outputFormat: targetFormat,
+    });
+
+    const outMime = mimeTypes.lookup(result.targetFormat) || "application/octet-stream";
+    const caption =
+      `*♯ KONVERSI BERHASIL*\n` +
+      `> Berkas : \`${result.fileName}\`\n` +
+      `> Format : ${result.targetFormat.toUpperCase()}\n` +
+      `> Ukuran : ${Tools.formatSize(result.outSize)}\n` +
+      `> Engine : Convertio`;
+
+    await sock.sendMessage(
+      m.from,
+      {
+        document: result.buffer,
+        mimetype: outMime,
+        fileName: result.fileName,
+        caption,
+      },
+      { quoted: m }
+    );
+    await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+  } catch (err) {
+    console.error("[CONVERTIO_ERR]", err.message);
+    await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+    return m.reply(res.error(`Gagal konversi ke *${targetFormat.toUpperCase()}*: ${err.message}`));
+  }
+}
+
 export default {
   cmd: [
-    "convert", "conv", "topdf", "tomp3", "toimg", "tovideo", "togif", "totxt", "towav", "toogg", "tovn",
+    "convert", "conv", "convertio", "topdf", "tomp3", "toimg", "tovideo", "togif", "totxt", "towav", "toogg", "tovn",
     ...(efek.cmd || []),
     ...(fotolive.cmd || []),
   ],
   category: "media",
-  desc: "Konversi berkas/media, efek foto (blur/pixel/8bit/sketsa), dan Live Photo",
+  desc: "Konversi berkas/media (lokal & Convertio 300+ format), efek foto, dan Live Photo",
 
   exec: async (m, ctx) => {
     const { sock, args = [], command } = ctx;
@@ -102,8 +166,9 @@ export default {
 
     // Support direct command shortcuts like .topdf, .tomp3, .toimg, etc.
     let flag = (args[0] || "").toLowerCase();
-    if (command && !["convert", "conv"].includes(command.toLowerCase())) {
-      flag = `-${command.toLowerCase()}`;
+    const isDirectConvertio = usedCmd === "convertio";
+    if (command && !["convert", "conv", "convertio"].includes(usedCmd)) {
+      flag = `-${usedCmd}`;
     }
 
     if (flag && !flag.startsWith("-")) {
@@ -111,10 +176,27 @@ export default {
     }
 
     if (!flag) {
+      if (isDirectConvertio) {
+        return m.reply(
+          res.format(
+            m.prefix,
+            `${command} <format> [url]`,
+            [
+              "docx (reply PDF / berkas lain ke Word)",
+              "pptx (reply PDF ke PowerPoint)",
+              "png (reply SVG / HEIC / PSD ke PNG)",
+              "pdf https://example.com/file.md (konversi dari URL)",
+              "quota (cek sisa kuota harian Convertio)",
+            ],
+            "Mendukung 300+ format via Convertio (dokumen, gambar, audio, arsip, ebook). Kuota gratis dihitung per IP server.",
+            "Konversi Universal (Convertio)"
+          )
+        );
+      }
       return m.reply(
         res.format(
           m.prefix,
-          `${command} <opsi>`,
+          `${command} <opsi / format>`,
           [
             "-topdf (Word/Excel/PPT/Gambar ke PDF)",
             "-toimg (Stiker WebP ke Gambar PNG)",
@@ -127,24 +209,47 @@ export default {
             "-tovn (Audio ke Voice Note PTT)",
             "-totxt (Ekstrak isi teks dokumen)",
             "-tourl (Upload media ke tautan URL)",
+            "docx (atau format lain: pptx/xlsx/svg/epub/flac via Convertio)",
+            "quota (cek sisa kuota harian Convertio)",
             "-fotolive (Video pendek ke Live Photo)",
             "-blur 20 (Efek blur foto 1-100)",
             "-pixel 20 (Efek pixelate / -8bit)",
             "-sketsa warna (Sketsa pensil / warna)",
           ],
-          `Reply berkas/media target sebelum menjalankan perintah. Shortcut lama seperti \`.topdf\`, \`.tomp3\`, \`.blur\`, \`.pixel\`, \`.sketsa\`, dan \`.fotolive\` tetap jalan.`,
-          "Konversi Media, Efek Foto & Live Photo"
+          `Reply berkas/media target sebelum menjalankan perintah. Shortcut lama seperti \`.topdf\`, \`.tomp3\`, \`.convertio\`, \`.blur\`, \`.pixel\`, \`.sketsa\`, dan \`.fotolive\` tetap jalan.`,
+          "Konversi Media, Universal Convertio, Efek Foto & Live Photo"
         )
       );
     }
 
+    // Cek kuota harian Convertio (.conv quota / .convertio quota)
+    if (["-quota", "-kuota", "-convertioquota"].includes(flag)) {
+      await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+      try {
+        const quota = await getConvertioQuota();
+        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+        return m.reply(
+          `*♯ KUOTA CONVERTIO*\n` +
+            `> Paket : ${quota.plan}\n` +
+            `> Sisa Menit/Hari : ${quota.dayMinutesLeft ?? "-"}\n` +
+            `> Maks. Berkas : ${quota.maxFileSizeMB} MB (batas bot: 100 MB)\n` +
+            `> Concurrency : ${quota.concurrency ?? "-"}`
+        );
+      } catch (err) {
+        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        return m.reply(res.error(`Gagal mengecek kuota Convertio: ${err.message}`));
+      }
+    }
+
     // Khusus konversi URL Web ke PDF (.topdf https://example.com)
+    const inlineUrl = args.find((a) => /^https?:\/\/\S+$/i.test(a)) || "";
     const urlMatch = (m.query || args[0] || "").trim().match(/^https?:\/\/\S+$/i);
-    if (["-topdf", "-pdf"].includes(flag) && urlMatch) {
+    if (!isDirectConvertio && ["-topdf", "-pdf"].includes(flag) && (urlMatch || inlineUrl)) {
+      const targetUrl = urlMatch ? urlMatch[0] : inlineUrl;
       await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
       try {
         const form = new FormData();
-        form.append("url", urlMatch[0]);
+        form.append("url", targetUrl);
         const resData = await axios.post(GOTENBERG_URL_TO_PDF, form, {
           headers: form.getHeaders(),
           responseType: "arraybuffer",
@@ -170,7 +275,20 @@ export default {
       }
     }
 
-    if (!mime) {
+    // Direct .convertio <format> [url] (atau .conv -to <format> [url])
+    if (isDirectConvertio || flag === "-to") {
+      const fmtToken = isDirectConvertio ? args[0] : args[1];
+      const targetExt = String(fmtToken || "").toLowerCase().replace(/^[-.]+/, "").replace(/^to(?=[a-z0-9]{2,6}$)/, "");
+      if (!/^[a-z0-9]{2,6}$/.test(targetExt)) {
+        return m.reply(res.warn(`Format tujuan "${fmtToken || ""}" tidak valid. Contoh: \`${m.prefix ?? "."}${command} docx\``));
+      }
+      if (!mime && !inlineUrl) {
+        return m.reply(res.noMedia("berkas dokumen/media atau sertakan URL berkas untuk dikonversi"));
+      }
+      return runConvertioReply(m, sock, { q, mime, targetFormat: targetExt, url: mime ? "" : inlineUrl });
+    }
+
+    if (!mime && !inlineUrl) {
       return m.reply(res.noMedia("berkas dokumen atau media target konversi"));
     }
 
@@ -202,14 +320,28 @@ export default {
             originalName = `${originalName}.${ext}`;
           }
 
-          const form = new FormData();
-          form.append("files", buffer, { filename: originalName });
-
-          const resData = await axios.post(GOTENBERG_CONVERT_URL, form, {
-            headers: form.getHeaders(),
-            responseType: "arraybuffer",
-            timeout: 60000,
-          });
+          let pdfBuffer;
+          let engineLabel = "";
+          try {
+            const form = new FormData();
+            form.append("files", buffer, { filename: originalName });
+            const resData = await axios.post(GOTENBERG_CONVERT_URL, form, {
+              headers: form.getHeaders(),
+              responseType: "arraybuffer",
+              timeout: 60000,
+            });
+            pdfBuffer = Buffer.from(resData.data);
+          } catch (gotErr) {
+            console.warn("[CONV_PDF_GOTENBERG_FALLBACK]", gotErr.message);
+            const fallback = await convertWithConvertio({
+              buffer,
+              filename: originalName,
+              mimeType: mime,
+              outputFormat: "pdf",
+            });
+            pdfBuffer = fallback.buffer;
+            engineLabel = " via Convertio";
+          }
 
           const baseName = originalName.replace(/\.[^/.]+$/, "");
           const pdfName = `${baseName}.pdf`;
@@ -217,10 +349,10 @@ export default {
           await sock.sendMessage(
             m.from,
             {
-              document: Buffer.from(resData.data),
+              document: pdfBuffer,
               mimetype: "application/pdf",
               fileName: pdfName,
-              caption: `_Konversi ke PDF berhasil (${pdfName})_`,
+              caption: `_Konversi ke PDF berhasil (${pdfName})${engineLabel}_`,
             },
             { quoted: m }
           );
@@ -651,12 +783,18 @@ export default {
         break;
       }
 
-      default:
+      default: {
+        // Universal fallback via Convertio untuk 300+ format (misal .conv docx, .conv pptx, .conv svg, .conv flac, .conv epub)
+        const targetExt = flag.replace(/^-+/, "").replace(/^to(?=[a-z0-9]{2,6}$)/, "");
+        if (/^[a-z0-9]{2,6}$/.test(targetExt)) {
+          return runConvertioReply(m, sock, { q, mime, targetFormat: targetExt, url: mime ? "" : inlineUrl });
+        }
         return m.reply(
           res.warn(
             `Opsi flag "${flag}" tidak valid! Ketik *${m.prefix ?? "."}${command}* untuk melihat panduan opsi konversi.`
           )
         );
+      }
     }
   },
 };
