@@ -241,6 +241,50 @@ export const THEMES = {
       operator: "#f97316",
     },
   },
+  malam: {
+    id: "malam",
+    label: "Malam Berbintang",
+    lang: "kt",
+    langName: "Kotlin",
+    langBadge: "KT",
+    langBadgeColor: "#a78bfa",
+    ext: "kt",
+    bgTop: [2, 4, 13],
+    bgBot: [9, 15, 36],
+    editorBg: "rgba(5, 8, 20, 0.80)",
+    sidebarBg: "rgba(3, 5, 14, 0.90)",
+    tabActiveBg: "rgba(12, 18, 42, 0.94)",
+    tabIdleBg: "rgba(4, 7, 18, 0.72)",
+    borderLine: "rgba(147, 197, 253, 0.22)",
+    indentGuide: "rgba(129, 140, 248, 0.14)",
+    glowA: [129, 140, 248],
+    glowB: [56, 189, 248],
+    glowC: [253, 224, 71],
+    accent: [147, 197, 253],
+    pillBg: [79, 70, 229],
+    pillBorder: [191, 219, 254],
+    cursor: [191, 219, 254],
+    gutter: "rgba(148,163,184,0.34)",
+    gutterActive: "#bfdbfe",
+    statusBarBg: "rgba(6, 10, 24, 0.92)",
+    highlightStyle: "starlightCaret",
+    cameraStyle: "starlightCinema",
+    popupStyle: "none",
+    showHud: false,
+    letterbox: true,
+    particles: "stars",
+    beatMode: false,
+    syntax: {
+      keyword: "#818cf8",
+      fn: "#93c5fd",
+      type: "#c4b5fd",
+      ident: "#f1f5f9",
+      string: "#fde68a",
+      punct: "#64748b",
+      comment: "#64748b",
+      operator: "#38bdf8",
+    },
+  },
 };
 
 export const THEME_ALIASES = {
@@ -275,6 +319,18 @@ export const THEME_ALIASES = {
   jedagjedug: "senja",
   jj: "senja",
   beat: "senja",
+  5: "malam",
+  malam: "malam",
+  malamberbintang: "malam",
+  night: "malam",
+  midnight: "malam",
+  gelap: "malam",
+  dark: "malam",
+  bintang: "malam",
+  star: "malam",
+  stars: "malam",
+  starry: "malam",
+  moon: "malam",
 };
 
 export function resolveTheme(raw) {
@@ -524,13 +580,36 @@ export async function alignLyricsWithGemini({ audioPath, plainLines, duration, t
 }
 
 /**
- * Summarizes local FFmpeg audioEnergy into compact 0.5s buckets so text LLMs
- * (Dahl / DeepSeek / Claude / Gemini) can see real silences, intros, and vocal peaks.
+ * Formats seconds into standard LRC timestamp `[mm:ss.xx]`.
+ */
+export function formatLrcTimestamp(sec) {
+  const safe = Math.max(0, Number(sec) || 0);
+  const mins = Math.floor(safe / 60);
+  const rem = safe - mins * 60;
+  const whole = Math.floor(rem);
+  const cs = Math.min(99, Math.round((rem - whole) * 100));
+  return `[${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${String(cs).padStart(2, "0")}]`;
+}
+
+export function formatTimedLinesAsLrc(timedLines = []) {
+  return (timedLines || [])
+    .filter((l) => l && l.text)
+    .map((l) => `${formatLrcTimestamp(l.start)} ${String(l.text).trim()}`)
+    .join("\n");
+}
+
+/**
+ * Summarizes local FFmpeg audioEnergy into 0.25s buckets + detected onset peaks
+ * so any text LLM in aiRouter (Dahl / DeepSeek / Claude / Gemini / OpenAI) sees
+ * real silences, intros, vocal entrances, and beat peaks.
  */
 export function summarizeAudioEnergyTimeline(energy, fps = LK_FPS) {
   if (!energy || !energy.length) return "";
-  const stepFrames = Math.max(1, Math.round(fps * 0.5));
+  const stepFrames = Math.max(1, Math.round(fps * 0.25));
   const buckets = [];
+  const onsets = [];
+  let prevAvg = 0;
+
   for (let f = 0; f < energy.length; f += stepFrames) {
     let sum = 0;
     let n = 0;
@@ -539,11 +618,20 @@ export function summarizeAudioEnergyTimeline(energy, fps = LK_FPS) {
       n++;
     }
     const avg = n ? sum / n : 0;
-    const sec = (f / fps).toFixed(1);
-    const tag = avg < 0.14 ? "quiet" : avg > 0.62 ? "peak" : "mid";
-    buckets.push(`${sec}s:${avg.toFixed(2)}(${tag})`);
+    const sec = (f / fps).toFixed(2);
+    if (avg - prevAvg >= 0.16 && avg >= 0.24) {
+      onsets.push(`${sec}s`);
+    }
+    prevAvg = avg;
+    const tag = avg < 0.14 ? "Q" : avg > 0.62 ? "P" : "M";
+    // Emit 0.5s readable steps to keep prompt compact while onsets retain 0.25s precision
+    if (Math.round(f / stepFrames) % 2 === 0) {
+      buckets.push(`${Number(sec).toFixed(1)}s:${avg.toFixed(2)}(${tag})`);
+    }
   }
-  return buckets.join(" ");
+
+  const onsetLine = onsets.length ? `\nDetected vocal/beat onsets: ${onsets.slice(0, 32).join(", ")}` : "";
+  return `0.5s energy (Q=quiet, M=mid, P=peak): ${buckets.join(" ")}${onsetLine}`;
 }
 
 /**
@@ -557,7 +645,7 @@ export function filterSingableLines(lines) {
 
 /**
  * Fallback musical rhythm estimator via active text AI Router (Dahl / Gemini / DeepSeek / Claude)
- * guided by real 0.5s FFmpeg audio energy peaks when audio-level AI is unavailable or rate-limited.
+ * guided by real FFmpeg audio energy + onset peaks when audio-level AI is unavailable or rate-limited.
  */
 export async function estimateMusicalTimingsWithAi(plainLines, duration, energy = null) {
   const cleanLines = filterSingableLines(plainLines);
@@ -566,16 +654,16 @@ export async function estimateMusicalTimingsWithAi(plainLines, duration, energy 
     const numbered = cleanLines.map((l, i) => `${i}: ${l}`).join("\n");
     const energyMap = summarizeAudioEnergyTimeline(energy, LK_FPS);
     const prompt = [
-      `Align these ${cleanLines.length} sung lyric lines neatly inside a ${duration.toFixed(1)}-second music clip.`,
+      `You are a precision music lyric synchronizer. Align these ${cleanLines.length} sung lyric lines to the melody and rhythm inside a ${duration.toFixed(1)}-second audio clip.`,
       energyMap
-        ? `Real audio energy envelope every 0.5s (0.00=silence, 1.00=loud vocal/beat): ${energyMap}\nSkip 'quiet' intro/outro regions and place vocal lines cleanly on 'mid'/'peak' active windows.`
-        : `Estimate natural sung phrasing with syllable cadence and short breaths between lines.`,
+        ? `Acoustic profile extracted from the actual audio:\n${energyMap}\nSkip quiet (Q) intro/outro gaps and anchor lyric entrances onto detected vocal/beat onsets and mid/peak (M/P) windows.`
+        : `Estimate natural sung phrasing with syllable cadence, melody holds, and short breaths between lines.`,
       `Return ONLY valid JSON: {"lines":[{"i":0,"start":0.4,"end":3.1}]}`,
-      `Rules: 0 <= start < end <= ${(duration - 0.15).toFixed(2)}, strictly increasing starts, no commentary.`,
+      `Rules: 0 <= start < end <= ${(duration - 0.15).toFixed(2)}, strictly increasing starts, no markdown fences, no commentary.`,
       numbered,
     ].join("\n");
 
-    const { text, provider, model } = await routeText({ prompt, json: true, temperature: 0.15, timeoutMs: 20000 });
+    const { text, provider, model } = await routeText({ prompt, json: true, temperature: 0.15, timeoutMs: 25000 });
     const match = text.match(/\{[\s\S]*\}/);
     if (!match) return null;
     const parsed = JSON.parse(match[0]);
@@ -604,6 +692,123 @@ export async function estimateMusicalTimingsWithAi(plainLines, duration, energy 
       cur = Math.min(duration - 0.4, end + 0.03);
     }
     return { lines: out, provider, model };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Unified AI Router synced-lyrics generator & aligner (similar to .summarize, powered by aiRouter):
+ * 1. Tries multimodal audio listening (`routeAudio`) to align or transcribe directly from the vocals/melody.
+ * 2. Fails over cleanly to text `routeText` (Dahl / Gemini / DeepSeek / Claude / OpenAI) guided by the
+ *    real FFmpeg 0.25s audio-energy & onset map to align plain lyrics OR compose synced LRC for the song clip.
+ */
+export async function generateSyncedLyricsWithAi({
+  audioPath = null,
+  title = "",
+  artist = "",
+  plainLines = [],
+  duration = 20,
+  energy = null,
+  tmpDir = null,
+  allowAudioAi = true,
+}) {
+  const cleanPlain = filterSingableLines(plainLines);
+
+  // 1. Direct multimodal audio sync/transcription when audio AI is available
+  if (allowAudioAi && audioPath && tmpDir) {
+    if (cleanPlain.length) {
+      const aligned = await alignLyricsWithGemini({ audioPath, plainLines: cleanPlain, duration, tmpDir });
+      if (aligned?.length) {
+        const snapped = snapTimingsToAudioEnergy(aligned, energy, LK_FPS, duration);
+        return {
+          lines: snapped,
+          title,
+          lrc: formatTimedLinesAsLrc(snapped),
+          provider: "audio-ai",
+          model: "routeAudio",
+          label: "AI vocal-sync",
+        };
+      }
+    } else {
+      const transcribed = await transcribeTimedLyricsFromAudio({ audioPath, duration, tmpDir });
+      if (transcribed?.lines?.length) {
+        const snapped = snapTimingsToAudioEnergy(transcribed.lines, energy, LK_FPS, duration);
+        return {
+          lines: snapped,
+          title: transcribed.title || title,
+          lrc: formatTimedLinesAsLrc(snapped),
+          provider: "audio-ai",
+          model: transcribed.model || "routeAudio",
+          label: `AI audio (${transcribed.model || "audio"})`,
+        };
+      }
+    }
+  }
+
+  // 2. Text AI Router alignment when plain lyrics are available
+  if (cleanPlain.length) {
+    const rhythm = await estimateMusicalTimingsWithAi(cleanPlain, duration, energy);
+    if (rhythm?.lines?.length) {
+      const snapped = snapTimingsToAudioEnergy(rhythm.lines, energy, LK_FPS, duration);
+      return {
+        lines: snapped,
+        title,
+        lrc: formatTimedLinesAsLrc(snapped),
+        provider: rhythm.provider,
+        model: rhythm.model,
+        label: `AI sync (${rhythm.provider})`,
+      };
+    }
+    return null;
+  }
+
+  // 3. Text AI Router synced LRC generation for a known song title + real acoustic rhythm profile
+  const songLabel = [title, artist].filter(Boolean).join(" - ").trim();
+  if (!songLabel) return null;
+
+  try {
+    const energyMap = summarizeAudioEnergyTimeline(energy, LK_FPS);
+    const prompt = [
+      `You are a music lyric synchronizer. Create accurate synced lyrics for the song "${songLabel}" fitting a ${duration.toFixed(1)}-second highlight/chorus clip.`,
+      energyMap
+        ? `Real acoustic profile of the clip:\n${energyMap}\nPlace vocal entrances on mid/peak (M/P) windows and detected onsets, skipping quiet (Q) intro/outro gaps.`
+        : `Use realistic musical phrasing (6 to 12 short singable lines, 3 to 8 words each) matching the song's natural tempo.`,
+      `Write the lyrics in the song's original language (do not translate).`,
+      `Return ONLY valid JSON: {"title":"${title || songLabel}","lines":[{"text":"...","start":0.8,"end":3.4}]}`,
+      `Rules: 0 <= start < end <= ${(duration - 0.15).toFixed(2)}, strictly non-decreasing starts, no markdown fences, no commentary.`,
+    ].join("\n");
+
+    const { text, provider, model } = await routeText({ prompt, json: true, temperature: 0.2, timeoutMs: 28000 });
+    const match = text.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    const parsed = JSON.parse(match[0]);
+    const rawLines = Array.isArray(parsed?.lines) ? parsed.lines : [];
+    if (!rawLines.length) return null;
+
+    const result = [];
+    let cursor = 0.1;
+    for (const item of rawLines.slice(0, 22)) {
+      const lineText = String(item?.text || "").trim();
+      const sRaw = Number(item?.start);
+      const eRaw = Number(item?.end);
+      if (!lineText || !Number.isFinite(sRaw) || !Number.isFinite(eRaw)) continue;
+      const start = clamp(sRaw, cursor, Math.max(cursor, duration - 0.5));
+      const end = clamp(Math.max(eRaw, start + 0.45), start + 0.45, duration - 0.12);
+      result.push({ text: lineText, start, end });
+      cursor = Math.min(duration - 0.4, end + 0.03);
+    }
+    if (!result.length) return null;
+
+    const snapped = snapTimingsToAudioEnergy(result, energy, LK_FPS, duration);
+    return {
+      lines: snapped,
+      title: String(parsed?.title || title || songLabel).trim(),
+      lrc: formatTimedLinesAsLrc(snapped),
+      provider,
+      model,
+      label: `AI lrc-sync (${provider})`,
+    };
   } catch {
     return null;
   }
@@ -792,6 +997,22 @@ export function buildCodeDocument(timedLines, title = "LirikKode", lang = "ts") 
       ],
       wordSlots: [],
     });
+  } else if (lang === "kt") {
+    docLines.push({
+      lineNo: 1,
+      indent: 0,
+      isLyric: false,
+      start: 0,
+      end: 0.3,
+      tokens: [
+        { text: "suspend fun ", kind: "keyword" },
+        { text: fnName, kind: "fn" },
+        { text: "(): ", kind: "punct" },
+        { text: "Starlight", kind: "type" },
+        { text: " {", kind: "punct" },
+      ],
+      wordSlots: [],
+    });
   } else {
     docLines.push({
       lineNo: 1,
@@ -930,6 +1151,33 @@ export function buildCodeDocument(timedLines, title = "LirikKode", lang = "ts") 
         tokens.push({ text: "/* ", kind: "comment" });
         pushWords(words, "comment", "");
         tokens.push({ text: " */", kind: "comment" });
+      }
+    } else if (lang === "kt") {
+      if (pattern === 0 && restWords.length >= 1) {
+        tokens.push({ text: "val ", kind: "keyword" });
+        const idIdx = tokens.length;
+        tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
+        wordTokenIndices.push(idIdx);
+        tokens.push({ text: " = ", kind: "operator" });
+        pushWords(restWords, "string", '"');
+      } else if (pattern === 1) {
+        tokens.push({ text: "launch", kind: "keyword" }, { text: " { ", kind: "punct" }, { text: verb, kind: "fn" }, { text: "(", kind: "punct" });
+        pushWords(words, "string", '"');
+        tokens.push({ text: ") }", kind: "punct" });
+      } else if (pattern === 2 && restWords.length >= 1) {
+        tokens.push({ text: "when ", kind: "keyword" }, { text: "(", kind: "punct" });
+        const idIdx = tokens.length;
+        tokens.push({ text: varIdent, kind: "ident", isWord: true, wordText: firstWord });
+        wordTokenIndices.push(idIdx);
+        tokens.push({ text: ") -> ", kind: "operator" });
+        pushWords(restWords, "string", '"');
+      } else if (pattern === 3) {
+        tokens.push({ text: "night.", kind: "ident" }, { text: "emit", kind: "fn" }, { text: "(", kind: "punct" });
+        pushWords(words, "string", '"');
+        tokens.push({ text: ")", kind: "punct" });
+      } else {
+        tokens.push({ text: "// ★ ", kind: "comment" });
+        pushWords(words, "comment", "");
       }
     } else {
       // TypeScript (sinematik)
@@ -1092,13 +1340,37 @@ function createParticles(mode, count) {
   const list = [];
   for (let i = 0; i < count; i++) {
     const seed = (i * 1.6180339887) % 1;
+    const seed2 = ((i * 2.7182818284) % 1);
     list.push({
       x: ((i * 197.3) % 1) * LK_WIDTH,
-      y: ((i * 311.7) % 1) * LK_HEIGHT,
-      r: mode === "bokeh" ? 32 + seed * 76 : mode === "leaves" ? 10 + seed * 16 : mode === "sparks" ? 2 + seed * 4.5 : 4 + seed * 13,
-      speed: mode === "bokeh" ? 12 + seed * 18 : mode === "sparks" ? 80 + seed * 140 : 28 + seed * 50,
+      // Concentrate 65% of stars in upper half where the midnight sky sits above the tilted editor
+      y:
+        mode === "stars" && i % 3 !== 0
+          ? ((i * 311.7) % 1) * (LK_HEIGHT * 0.44)
+          : ((i * 311.7) % 1) * LK_HEIGHT,
+      r:
+        mode === "bokeh"
+          ? 32 + seed * 76
+          : mode === "stars"
+            ? 0.8 + seed * 2.5
+            : mode === "leaves"
+              ? 10 + seed * 16
+              : mode === "sparks"
+                ? 2 + seed * 4.5
+                : 4 + seed * 13,
+      speed:
+        mode === "bokeh"
+          ? 12 + seed * 18
+          : mode === "stars"
+            ? 3 + seed * 9
+            : mode === "sparks"
+              ? 80 + seed * 140
+              : 28 + seed * 50,
       phase: seed * Math.PI * 2,
-      alpha: mode === "bokeh" ? 0.08 + seed * 0.13 : 0.24 + seed * 0.48,
+      twinkle: 1.4 + seed2 * 3.2,
+      bright: seed > 0.86,
+      tint: seed2 > 0.72 ? "gold" : seed2 > 0.35 ? "blue" : "white",
+      alpha: mode === "bokeh" ? 0.08 + seed * 0.13 : mode === "stars" ? 0.32 + seed * 0.68 : 0.24 + seed * 0.48,
       rot: seed * Math.PI * 2,
       rotSpeed: (seed - 0.5) * 2.1,
     });
@@ -1113,7 +1385,7 @@ function drawBackground(ctx, theme, t, beat) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, LK_WIDTH, LK_HEIGHT);
 
-  const pulse = theme.beatMode ? 0.14 + beat * 0.38 : 0.2 + Math.sin(t * 0.85) * 0.04;
+  const pulse = theme.beatMode ? 0.14 + beat * 0.38 : 0.2 + Math.sin(t * 0.85) * 0.04 + beat * 0.14;
   const g1x = LK_WIDTH * (0.25 + Math.sin(t * 0.35) * 0.12);
   const g1y = LK_HEIGHT * (0.24 + Math.cos(t * 0.28) * 0.09);
   const g1 = ctx.createRadialGradient(g1x, g1y, 10, g1x, g1y, 480);
@@ -1130,7 +1402,61 @@ function drawBackground(ctx, theme, t, beat) {
   ctx.fillStyle = g2;
   ctx.fillRect(0, 0, LK_WIDTH, LK_HEIGHT);
 
-  if (theme.id === "bawahair") {
+  if (theme.id === "malam") {
+    ctx.save();
+    // Soft glowing crescent-moon atmospheric halo in upper right sky
+    const moonX = LK_WIDTH * (0.78 + Math.sin(t * 0.14) * 0.04);
+    const moonY = LK_HEIGHT * 0.12;
+    const moonHalo = ctx.createRadialGradient(moonX, moonY, 8, moonX, moonY, 340);
+    moonHalo.addColorStop(0, "rgba(224, 242, 254, 0.34)");
+    moonHalo.addColorStop(0.25, "rgba(129, 140, 248, 0.18)");
+    moonHalo.addColorStop(1, "rgba(129, 140, 248, 0)");
+    ctx.fillStyle = moonHalo;
+    ctx.fillRect(0, 0, LK_WIDTH, LK_HEIGHT * 0.55);
+
+    // Subtle undulating midnight aurora ribbons
+    for (let b = 0; b < 2; b++) {
+      const ay = 135 + b * 110 + Math.sin(t * 0.45 + b * 2.1) * 24;
+      const ag = ctx.createLinearGradient(0, ay - 70, LK_WIDTH, ay + 90);
+      ag.addColorStop(0, "rgba(56, 189, 248, 0)");
+      ag.addColorStop(0.35, rgba(b === 0 ? theme.glowA : theme.glowB, 0.11 + beat * 0.12));
+      ag.addColorStop(0.7, rgba(b === 0 ? theme.glowB : theme.glowA, 0.09 + beat * 0.08));
+      ag.addColorStop(1, "rgba(129, 140, 248, 0)");
+      ctx.fillStyle = ag;
+      ctx.beginPath();
+      ctx.moveTo(0, ay);
+      ctx.bezierCurveTo(
+        LK_WIDTH * 0.3,
+        ay - 65 + Math.sin(t * 0.7 + b) * 32,
+        LK_WIDTH * 0.7,
+        ay + 55 + Math.cos(t * 0.6 + b) * 30,
+        LK_WIDTH,
+        ay - 10
+      );
+      ctx.lineTo(LK_WIDTH, ay + 120);
+      ctx.lineTo(0, ay + 120);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Soft feathered diagonal moonlight god-rays (smooth lateral falloff — zero hard polygon edges)
+    for (let i = 0; i < 3; i++) {
+      const rx = LK_WIDTH * (0.2 + i * 0.32) + Math.sin(t * 0.35 + i * 1.9) * 42;
+      const rw = 130 + i * 35;
+      ctx.save();
+      ctx.translate(rx, -40);
+      ctx.rotate(0.24);
+      const rg = ctx.createLinearGradient(-rw, 0, rw, 0);
+      const peakA = (0.075 + beat * 0.065).toFixed(3);
+      rg.addColorStop(0, "rgba(191, 219, 254, 0)");
+      rg.addColorStop(0.5, `rgba(191, 219, 254, ${peakA})`);
+      rg.addColorStop(1, "rgba(191, 219, 254, 0)");
+      ctx.fillStyle = rg;
+      ctx.fillRect(-rw, 0, rw * 2, LK_HEIGHT * 0.85);
+      ctx.restore();
+    }
+    ctx.restore();
+  } else if (theme.id === "bawahair") {
     ctx.save();
     for (let i = 0; i < 4; i++) {
       const rx = 80 + i * 195 + Math.sin(t * 0.65 + i * 1.4) * 38;
@@ -1154,7 +1480,7 @@ function drawBackground(ctx, theme, t, beat) {
     const fx = LK_WIDTH * (0.5 + Math.sin(t * 0.45) * 0.25);
     const fg = ctx.createLinearGradient(fx - 260, 120, fx + 260, 120);
     fg.addColorStop(0, rgba(theme.glowA, 0));
-    fg.addColorStop(0.5, rgba(theme.glowA, 0.16));
+    fg.addColorStop(0.5, rgba(theme.glowA, 0.16 + beat * 0.12));
     fg.addColorStop(1, rgba(theme.glowA, 0));
     ctx.fillStyle = fg;
     ctx.fillRect(0, 114, LK_WIDTH, 12);
@@ -1165,7 +1491,38 @@ function drawBackground(ctx, theme, t, beat) {
 function drawParticles(ctx, theme, particles, t, beat) {
   ctx.save();
   for (const p of particles) {
-    if (theme.particles === "bokeh") {
+    if (theme.particles === "stars") {
+      const x = (p.x - t * p.speed * 0.25 + LK_WIDTH * 4) % LK_WIDTH;
+      const y = (p.y + Math.sin(t * 0.18 + p.phase) * 4 + LK_HEIGHT) % LK_HEIGHT;
+      const tw = 0.38 + 0.62 * (0.5 + 0.5 * Math.sin(t * p.twinkle + p.phase));
+      const a = clamp(p.alpha * tw + (p.bright ? beat * 0.25 : 0), 0.08, 1);
+      const col = p.tint === "gold" ? [253, 230, 138] : p.tint === "blue" ? [147, 197, 253] : [241, 245, 249];
+
+      ctx.fillStyle = rgba(col, a);
+      ctx.beginPath();
+      ctx.arc(x, y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (p.bright) {
+        const arm = p.r * (4.2 + beat * 3.5);
+        const sg = ctx.createRadialGradient(x, y, 0, x, y, arm * 1.4);
+        sg.addColorStop(0, rgba(col, a * 0.55));
+        sg.addColorStop(1, rgba(col, 0));
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(x, y, arm * 1.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = rgba(col, a * 0.72);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x - arm, y);
+        ctx.lineTo(x + arm, y);
+        ctx.moveTo(x, y - arm);
+        ctx.lineTo(x, y + arm);
+        ctx.stroke();
+      }
+    } else if (theme.particles === "bokeh") {
       const x = (p.x + Math.sin(t * 0.42 + p.phase) * 36 + LK_WIDTH) % LK_WIDTH;
       const y = (p.y - t * p.speed + LK_HEIGHT * 4) % LK_HEIGHT;
       const g = ctx.createRadialGradient(x, y, 0, x, y, p.r);
@@ -1228,6 +1585,41 @@ function drawParticles(ctx, theme, particles, t, beat) {
       ctx.moveTo(x, y);
       ctx.lineTo(x - len * 0.22, y + len);
       ctx.stroke();
+    }
+  }
+
+  // Periodic cinematic shooting stars across the midnight sky
+  if (theme.particles === "stars") {
+    for (let m = 0; m < 2; m++) {
+      const cycle = 5.2 + m * 2.7;
+      const local = (t + m * 2.4) % cycle;
+      if (local < 0.85) {
+        const p = local / 0.85;
+        const startX = LK_WIDTH * (0.68 + m * 0.24);
+        const startY = LK_HEIGHT * (0.06 + m * 0.12);
+        const curX = startX - p * 430;
+        const curY = startY + p * 235;
+        const tailLen = 115 * Math.sin(p * Math.PI);
+        const tailX = curX + tailLen * 0.88;
+        const tailY = curY - tailLen * 0.48;
+        const fade = Math.sin(p * Math.PI);
+
+        const mg = ctx.createLinearGradient(curX, curY, tailX, tailY);
+        mg.addColorStop(0, `rgba(255, 255, 255, ${(0.95 * fade).toFixed(3)})`);
+        mg.addColorStop(0.35, `rgba(191, 219, 254, ${(0.55 * fade).toFixed(3)})`);
+        mg.addColorStop(1, "rgba(129, 140, 248, 0)");
+        ctx.strokeStyle = mg;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(curX, curY);
+        ctx.lineTo(tailX, tailY);
+        ctx.stroke();
+
+        ctx.fillStyle = `rgba(255, 255, 255, ${(fade).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(curX, curY, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
   ctx.restore();
@@ -1349,50 +1741,107 @@ function drawHoverTypeHint(ctx, theme, x, y, word, appearT) {
   ctx.restore();
 }
 
-function drawActiveWordHighlight(ctx, theme, box, lineY, slotAge, slotProg, beatPunch) {
-  const padX = 9;
-  const padY = 7;
-  const pillW = box.w + padX * 2;
-  const pillH = FONT_SIZE + padY * 2;
+function topLeftRoundedRect(ctx, x, y, w, h, r) {
+  const rad = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
+function drawActiveWordHighlight(ctx, theme, box, lineY, slotAge, slotProg, beatPunch, typedWordW, lineIdx = 0) {
+  const padX = 7;
+  const liveW = clamp(typedWordW ?? box.w, 6, box.w);
+  const pillW = liveW + padX * 2;
+  const pillH = 40;
   const pillX = box.x - padX;
-  const pillY = lineY + LINE_HEIGHT * 0.66 - FONT_SIZE - padY + 4;
+  const pillY = lineY + 11;
 
   ctx.save();
-  if (theme.highlightStyle === "cinemaPill") {
-    // Soft glowing rose pill + animated underline sweep
-    const pop = 0.92 + easeOutCubic(slotAge) * 0.08;
-    ctx.translate(pillX + pillW * 0.5, pillY + pillH * 0.5);
-    ctx.scale(pop, pop);
-    roundRect(ctx, -pillW * 0.5, -pillH * 0.5, pillW, pillH, 10);
-    ctx.fillStyle = rgba(theme.pillBg, 0.28);
-    ctx.shadowColor = rgba(theme.accent, 0.85);
-    ctx.shadowBlur = 22;
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = rgba(theme.pillBorder, 0.72);
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-    // Underline sweep
-    const sweepW = box.w * easeOutCubic(slotProg);
-    ctx.fillStyle = rgba(theme.pillBorder, 0.95);
-    roundRect(ctx, -box.w * 0.5, pillH * 0.5 - 4, Math.max(4, sweepW), 3, 2);
-    ctx.fill();
-  } else if (theme.highlightStyle === "bracketsBox") {
-    // Crisp VSCode selection box with glowing cyan corner brackets
-    roundRect(ctx, pillX, pillY, pillW, pillH, 4);
-    ctx.fillStyle = rgba(theme.pillBg, 0.3);
-    ctx.shadowColor = rgba(theme.accent, 0.8);
+  if (theme.highlightStyle === "starlightCaret") {
+    // Non-monotonous 3-variation midnight lighting highlight locked to exact typed characters
+    const variant = lineIdx % 3;
+    const primaryCol = variant === 1 && theme.glowC ? theme.glowC : variant === 2 ? theme.glowB : theme.accent;
+    const fillCol = variant === 1 ? [217, 119, 6] : variant === 2 ? [14, 165, 233] : theme.pillBg;
+
+    roundRect(ctx, pillX, pillY, pillW, pillH, 7);
+    const grad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY + pillH);
+    grad.addColorStop(0, rgba(fillCol, 0.14));
+    grad.addColorStop(0.75, rgba(fillCol, 0.34 + beatPunch * 0.18));
+    grad.addColorStop(1, rgba(primaryCol, 0.42 + beatPunch * 0.2));
+    ctx.fillStyle = grad;
+    ctx.shadowColor = rgba(primaryCol, 0.72);
     ctx.shadowBlur = 18;
     ctx.fill();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = rgba(theme.pillBorder, 0.65);
-    ctx.lineWidth = 1.2;
+
+    if (variant === 0) {
+      // Crisp silver-indigo top & bottom luminous underline tracking the caret
+      ctx.strokeStyle = rgba(primaryCol, 0.55);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = rgba(primaryCol, 0.96);
+      roundRect(ctx, pillX + 2, pillY + pillH - 3, Math.max(6, pillW - 4), 2.5, 2);
+      ctx.fill();
+    } else if (variant === 1) {
+      // Warm dramatic lantern-gold rim + soft horizontal glow beam
+      ctx.strokeStyle = rgba(primaryCol, 0.75);
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      const beam = ctx.createLinearGradient(pillX, pillY + pillH * 0.5, pillX + pillW + 46, pillY + pillH * 0.5);
+      beam.addColorStop(0, rgba(primaryCol, 0));
+      beam.addColorStop(0.8, rgba(primaryCol, 0.16));
+      beam.addColorStop(1, rgba(primaryCol, 0));
+      ctx.fillStyle = beam;
+      ctx.fillRect(pillX, pillY - 3, pillW + 46, pillH + 6);
+    } else {
+      // Aurora cyan micro-brackets around the actively typed token
+      const b = 7;
+      ctx.strokeStyle = rgba(primaryCol, 0.92);
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(pillX, pillY + b); ctx.lineTo(pillX, pillY); ctx.lineTo(pillX + b, pillY);
+      ctx.moveTo(pillX, pillY + pillH - b); ctx.lineTo(pillX, pillY + pillH); ctx.lineTo(pillX + b, pillY + pillH);
+      ctx.moveTo(pillX + pillW - b, pillY); ctx.lineTo(pillX + pillW, pillY); ctx.lineTo(pillX + pillW, pillY + b);
+      ctx.moveTo(pillX + pillW - b, pillY + pillH); ctx.lineTo(pillX + pillW, pillY + pillH); ctx.lineTo(pillX + pillW, pillY + pillH - b);
+      ctx.stroke();
+    }
+  } else if (theme.highlightStyle === "cinemaPill") {
+    // Soft glowing rose selection locked cleanly to live typed characters + underline sweep
+    roundRect(ctx, pillX, pillY, pillW, pillH, 9);
+    const grad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY);
+    grad.addColorStop(0, rgba(theme.pillBg, 0.16));
+    grad.addColorStop(1, rgba(theme.pillBg, 0.34 + beatPunch * 0.14));
+    ctx.fillStyle = grad;
+    ctx.shadowColor = rgba(theme.accent, 0.8);
+    ctx.shadowBlur = 20;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = rgba(theme.pillBorder, 0.68);
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    ctx.fillStyle = rgba(theme.pillBorder, 0.95);
+    roundRect(ctx, box.x, pillY + pillH - 3.5, Math.max(4, liveW), 2.8, 2);
+    ctx.fill();
+  } else if (theme.highlightStyle === "bracketsBox") {
+    // Crisp VSCode selection box with glowing cyan corner brackets tracking typed width
+    roundRect(ctx, pillX, pillY, pillW, pillH, 4);
+    ctx.fillStyle = rgba(theme.pillBg, 0.28);
+    ctx.shadowColor = rgba(theme.accent, 0.78);
+    ctx.shadowBlur = 16;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = rgba(theme.pillBorder, 0.6);
+    ctx.lineWidth = 1.1;
     ctx.stroke();
 
-    // Corner brackets
-    const b = 8;
+    const b = Math.min(8, pillW * 0.4);
     ctx.strokeStyle = rgba(theme.pillBorder, 1);
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(pillX, pillY + b); ctx.lineTo(pillX, pillY); ctx.lineTo(pillX + b, pillY);
     ctx.moveTo(pillX + pillW - b, pillY); ctx.lineTo(pillX + pillW, pillY); ctx.lineTo(pillX + pillW, pillY + b);
@@ -1400,61 +1849,68 @@ function drawActiveWordHighlight(ctx, theme, box, lineY, slotAge, slotProg, beat
     ctx.moveTo(pillX + pillW - b, pillY + pillH); ctx.lineTo(pillX + pillW, pillY + pillH); ctx.lineTo(pillX + pillW, pillY + pillH - b);
     ctx.stroke();
   } else if (theme.highlightStyle === "matchaTape") {
-    // Organic glowing highlighter tape that sweeps left-to-right across the word
-    const sweepW = Math.max(18, pillW * easeOutCubic(Math.min(1, slotAge * 1.4)));
-    roundRect(ctx, pillX, pillY + 3, sweepW, pillH - 4, 12);
+    // Organic glowing highlighter tape following exact typed characters
+    roundRect(ctx, pillX, pillY + 2, pillW, pillH - 4, 10);
     const grad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY + pillH);
-    grad.addColorStop(0, rgba(theme.pillBg, 0.42));
-    grad.addColorStop(1, rgba(theme.glowB, 0.22));
+    grad.addColorStop(0, rgba(theme.pillBg, 0.24));
+    grad.addColorStop(1, rgba(theme.glowB, 0.36));
     ctx.fillStyle = grad;
-    ctx.shadowColor = rgba(theme.accent, 0.72);
+    ctx.shadowColor = rgba(theme.accent, 0.68);
+    ctx.shadowBlur = 16;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = rgba(theme.pillBorder, 0.62);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  } else {
+    // amberGlow (Senja Hujan): warm glass selection synced to live typed characters
+    roundRect(ctx, pillX, pillY, pillW, pillH, 8);
+    const grad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY + pillH);
+    grad.addColorStop(0, rgba(theme.pillBg, 0.2));
+    grad.addColorStop(1, rgba(theme.glowB, 0.34));
+    ctx.fillStyle = grad;
+    ctx.shadowColor = rgba(theme.accent, 0.74);
     ctx.shadowBlur = 18;
     ctx.fill();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = rgba(theme.pillBorder, 0.65);
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-  } else {
-    // amberGlow (Senja Hujan): warm glass pill with soft golden radial halo & clean border
-    const pop = 0.94 + easeOutCubic(slotAge) * 0.06;
-    ctx.translate(pillX + pillW * 0.5, pillY + pillH * 0.5);
-    ctx.scale(pop, pop);
-    roundRect(ctx, -pillW * 0.5, -pillH * 0.5, pillW, pillH, 9);
-    const grad = ctx.createLinearGradient(-pillW * 0.5, -pillH * 0.5, pillW * 0.5, pillH * 0.5);
-    grad.addColorStop(0, rgba(theme.pillBg, 0.34));
-    grad.addColorStop(1, rgba(theme.glowB, 0.22));
-    ctx.fillStyle = grad;
-    ctx.shadowColor = rgba(theme.accent, 0.78);
-    ctx.shadowBlur = 20;
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = rgba(theme.pillBorder, 0.85);
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = rgba(theme.pillBorder, 0.78);
+    ctx.lineWidth = 1.4;
     ctx.stroke();
   }
   ctx.restore();
 }
 
-function drawVsCodeChrome(ctx, theme, doc, sprites, activeIdx, panelW, panelH) {
+function drawVsCodeChrome(ctx, theme, doc, sprites, activeIdx, panelW, panelH, typingCursorX, beatPunch) {
   const panelX = 0;
   const topChromeY = -104;
-  const fullH = panelH + 220;
+  const fullH = panelH + 400;
 
-  // Seamless full-bleed dark VSCode workspace (extends far right — never clips!)
+  // Seamless infinite VSCode workspace (rounded ONLY top-left, never ends on right or bottom!)
   ctx.fillStyle = theme.editorBg;
-  roundRect(ctx, panelX, topChromeY, panelW, fullH, 16);
+  topLeftRoundedRect(ctx, panelX, topChromeY, panelW, fullH, 16);
   ctx.fill();
 
-  // Left VSCode Activity Bar
+  // Left VSCode Activity Bar (extends infinitely downward)
   ctx.save();
-  ctx.beginPath();
-  roundRect(ctx, panelX, topChromeY, ACTIVITY_W, fullH, 16);
+  topLeftRoundedRect(ctx, panelX, topChromeY, ACTIVITY_W, fullH, 16);
   ctx.clip();
   ctx.fillStyle = theme.sidebarBg;
   ctx.fillRect(panelX, topChromeY, ACTIVITY_W, fullH);
   ctx.restore();
 
-  // Subtle top border + sidebar divider + gutter divider
+  // Top luminous specular rim along editor top-left edge
+  const rimGrad = ctx.createLinearGradient(panelX, topChromeY, panelX + 980, topChromeY);
+  rimGrad.addColorStop(0, rgba(theme.accent, 0.45 + beatPunch * 0.25));
+  rimGrad.addColorStop(0.5, rgba(theme.glowB, 0.22));
+  rimGrad.addColorStop(1, rgba(theme.accent, 0));
+  ctx.strokeStyle = rimGrad;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(panelX + 16, topChromeY + 0.8);
+  ctx.lineTo(panelX + 980, topChromeY + 0.8);
+  ctx.stroke();
+
+  // Subtle sidebar divider + gutter divider extending infinitely down
   ctx.strokeStyle = theme.borderLine;
   ctx.lineWidth = 1.2;
   ctx.beginPath();
@@ -1468,18 +1924,14 @@ function drawVsCodeChrome(ctx, theme, doc, sprites, activeIdx, panelW, panelH) {
   const iconX = panelX + 18;
   ctx.strokeStyle = "rgba(255,255,255,0.42)";
   ctx.lineWidth = 1.6;
-  // Active explorer bar indicator
   ctx.fillStyle = rgba(theme.accent, 0.95);
   ctx.fillRect(panelX + 1, topChromeY + 60, 3, 26);
-  // File icon
   ctx.strokeRect(iconX, topChromeY + 63, 16, 20);
-  // Search circle
   ctx.beginPath();
   ctx.arc(iconX + 8, topChromeY + 114, 7, 0, Math.PI * 2);
   ctx.moveTo(iconX + 13, topChromeY + 119);
   ctx.lineTo(iconX + 18, topChromeY + 124);
   ctx.stroke();
-  // Branch icon
   ctx.beginPath();
   ctx.arc(iconX + 5, topChromeY + 154, 3, 0, Math.PI * 2);
   ctx.arc(iconX + 14, topChromeY + 168, 3, 0, Math.PI * 2);
@@ -1487,7 +1939,7 @@ function drawVsCodeChrome(ctx, theme, doc, sprites, activeIdx, panelW, panelH) {
   ctx.lineTo(iconX + 5, topChromeY + 170);
   ctx.stroke();
 
-  // Top Tab Bar
+  // Top Tab Bar (extends infinitely right)
   ctx.fillStyle = theme.tabIdleBg;
   ctx.fillRect(panelX + ACTIVITY_W, topChromeY, panelW - ACTIVITY_W, 46);
 
@@ -1505,24 +1957,20 @@ function drawVsCodeChrome(ctx, theme, doc, sprites, activeIdx, panelW, panelH) {
   const tabW = Math.max(220, doc.fnName.length * 10 + 110);
   ctx.fillStyle = theme.tabActiveBg;
   ctx.fillRect(tabX, topChromeY, tabW, 46);
-  // Colored top accent bar on active tab
   ctx.fillStyle = rgba(theme.accent, 0.92);
   ctx.fillRect(tabX, topChromeY, tabW, 2.5);
 
-  // Language badge inside tab
   ctx.fillStyle = theme.langBadgeColor;
   ctx.font = monoCss(12, true);
   ctx.fillText(theme.langBadge, tabX + 14, topChromeY + 28);
   ctx.fillStyle = "rgba(255,255,255,0.9)";
   ctx.font = monoCss(14, false);
   ctx.fillText(`${doc.fnName}.${theme.ext}`, tabX + 40, topChromeY + 28);
-  // Modified unsaved dot
   ctx.fillStyle = rgba(theme.accent, 0.9);
   ctx.beginPath();
   ctx.arc(tabX + tabW - 18, topChromeY + 23, 3.8, 0, Math.PI * 2);
   ctx.fill();
 
-  // Inactive neighbor tab
   const tab2X = tabX + tabW + 2;
   ctx.fillStyle = "rgba(255,255,255,0.34)";
   ctx.font = monoCss(13, false);
@@ -1533,30 +1981,58 @@ function drawVsCodeChrome(ctx, theme, doc, sprites, activeIdx, panelW, panelH) {
   ctx.font = monoCss(13, false);
   ctx.fillText(`src  ›  lyrics  ›  ${doc.fnName}.${theme.ext}  ›  ${doc.fnName}()`, CODE_START_X, topChromeY + 72);
 
-  // Subtle horizontal separator below breadcrumb
+  // Horizontal separator below tab bar (infinite right)
   ctx.strokeStyle = theme.borderLine;
   ctx.beginPath();
   ctx.moveTo(panelX + ACTIVITY_W, topChromeY + 46);
   ctx.lineTo(panelX + panelW, topChromeY + 46);
   ctx.stroke();
 
-  // Subtle VSCode vertical indent guides (2-space and 4-space guides)
+  // Subtle VSCode vertical indent guides extending cleanly down
   const sp2 = 33.6;
+  const guideBottom = Math.max(sprites.length + 18, 30) * LINE_HEIGHT;
   ctx.strokeStyle = theme.indentGuide;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(CODE_START_X + sp2, 0);
-  ctx.lineTo(CODE_START_X + sp2, sprites.length * LINE_HEIGHT);
+  ctx.lineTo(CODE_START_X + sp2, guideBottom);
   ctx.moveTo(CODE_START_X + sp2 * 2, 0);
-  ctx.lineTo(CODE_START_X + sp2 * 2, sprites.length * LINE_HEIGHT);
+  ctx.lineTo(CODE_START_X + sp2 * 2, guideBottom);
   ctx.stroke();
 
-  // Active line band extending seamlessly across the infinite workspace
-  ctx.fillStyle = rgba(theme.accent, theme.beatMode ? 0.11 : 0.085);
-  ctx.fillRect(panelX + ACTIVITY_W, activeIdx * LINE_HEIGHT - 3, panelW - ACTIVITY_W, LINE_HEIGHT);
-  // Left active-line indicator strip
-  ctx.fillStyle = rgba(theme.accent, 0.92);
-  ctx.fillRect(panelX + ACTIVITY_W, activeIdx * LINE_HEIGHT - 3, 3.5, LINE_HEIGHT);
+  // Faint endless gutter line numbers below active line so editor feels infinite downward
+  ctx.save();
+  ctx.font = monoCss(19, false);
+  ctx.fillStyle = theme.gutter;
+  ctx.textAlign = "right";
+  const maxGhostLine = activeIdx + 24;
+  for (let gi = activeIdx + 1; gi <= maxGhostLine; gi++) {
+    const fade = clamp(0.24 - (gi - activeIdx) * 0.008, 0.05, 0.24);
+    ctx.globalAlpha = fade;
+    ctx.fillText(String(gi + 1).padStart(2, "0"), GUTTER_W - 16, gi * LINE_HEIGHT + LINE_HEIGHT * 0.64);
+  }
+  ctx.restore();
+
+  // Active line band: subtle ambient row tint + progressive typing illumination trail up to caret
+  const activeY = activeIdx * LINE_HEIGHT - 2;
+  ctx.fillStyle = rgba(theme.accent, 0.055 + beatPunch * 0.03);
+  ctx.fillRect(panelX + ACTIVITY_W, activeY, panelW - ACTIVITY_W, LINE_HEIGHT - 2);
+
+  const trailEnd = Math.max(CODE_START_X + 20, typingCursorX || CODE_START_X + 20);
+  const trailGrad = ctx.createLinearGradient(GUTTER_W, activeY, trailEnd + 30, activeY);
+  trailGrad.addColorStop(0, rgba(theme.accent, 0.04));
+  trailGrad.addColorStop(0.85, rgba(theme.accent, 0.13 + beatPunch * 0.07));
+  trailGrad.addColorStop(1, rgba(theme.accent, 0));
+  ctx.fillStyle = trailGrad;
+  ctx.fillRect(GUTTER_W, activeY, trailEnd - GUTTER_W + 30, LINE_HEIGHT - 2);
+
+  // Left glowing active-line indicator strip
+  ctx.save();
+  ctx.fillStyle = rgba(theme.accent, 0.96);
+  ctx.shadowColor = rgba(theme.accent, 0.85);
+  ctx.shadowBlur = 12;
+  ctx.fillRect(panelX + ACTIVITY_W, activeY, 3.5, LINE_HEIGHT - 2);
+  ctx.restore();
 }
 
 function drawVsCodeStatusBar(ctx, theme, title, artist, activeLineNo, activeCol, t, safeDur) {
@@ -1617,9 +2093,11 @@ export async function renderLirikKodeVideo({
   const syncedLines = snapTimingsToAudioEnergy(timedLines, energy, LK_FPS, safeDur);
   const doc = buildCodeDocument(syncedLines, title, theme.lang);
   const { sprites, maxLineW } = buildLineSprites(doc, theme);
-  const panelW = Math.max(2800, maxLineW + 1400);
-  const panelH = sprites.length * LINE_HEIGHT + 120;
-  const particles = createParticles(theme.particles, theme.particles === "bokeh" ? 16 : 32);
+  // Generous infinite bleed on right & bottom so edges never appear under any camera angle/zoom
+  const panelW = Math.max(5400, maxLineW + 3200);
+  const panelH = Math.max(5200, sprites.length * LINE_HEIGHT + 3600);
+  const particleCount = theme.particles === "stars" ? 76 : theme.particles === "bokeh" ? 18 : 34;
+  const particles = createParticles(theme.particles, particleCount);
 
   const mainCanvas = createCanvas(LK_WIDTH, LK_HEIGHT);
   const ctx = mainCanvas.getContext("2d");
@@ -1628,6 +2106,8 @@ export async function renderLirikKodeVideo({
   let camY = LINE_HEIGHT * 1.2;
   let camZoom = 1.15;
   let camAngle = 0;
+  let camSkewX = 0;
+  let camSkewY = 0;
 
   const findActiveState = (t) => {
     let activeIdx = 1;
@@ -1642,6 +2122,93 @@ export async function renderLirikKodeVideo({
       }
     }
     return { activeIdx, line, activeSlot };
+  };
+
+  /**
+   * Multi-angle cinematic camera choreographer so each phrase/section gets fresh framing
+   * instead of a repetitive static tilt.
+   */
+  const computeCameraShot = (activeIdx, line, t, rawEnergy) => {
+    const shotIdx = Math.floor(Math.max(0, activeIdx - 1) / 2);
+    const lineAge = clamp((t - (line?.start || 0)) / 0.55);
+
+    if (theme.cameraStyle === "starlightCinema") {
+      // 5 distinct dramatic midnight camera perspectives cycling smoothly per phrase
+      const shots = [
+        { angle: -0.15, zoom: 1.21, skewX: -0.055, skewY: 0.015, anchorX: 0.45, anchorY: 0.48 }, // Intimate left macro tilt
+        { angle: 0.03, zoom: 1.04, skewX: 0.025, skewY: -0.01, anchorX: 0.48, anchorY: 0.45 },   // Wide starry establishing
+        { angle: 0.135, zoom: 1.18, skewX: 0.05, skewY: -0.015, anchorX: 0.52, anchorY: 0.48 },  // Dramatic right dutch tracking
+        { angle: -0.06, zoom: 1.25, skewX: -0.03, skewY: 0.02, anchorX: 0.47, anchorY: 0.50 },   // Spotlight push-in
+        { angle: -0.19, zoom: 1.12, skewX: -0.065, skewY: 0.01, anchorX: 0.44, anchorY: 0.46 },  // Deep diagonal cinema glide
+      ];
+      const s = shots[shotIdx % shots.length];
+      return {
+        angle: s.angle + Math.sin(t * 0.55 + shotIdx) * 0.028,
+        zoom: s.zoom + easeOutCubic(lineAge) * 0.045 + rawEnergy * 0.045,
+        skewX: s.skewX + Math.sin(t * 0.42) * 0.012,
+        skewY: s.skewY + Math.cos(t * 0.38) * 0.008,
+        anchorX: s.anchorX,
+        anchorY: s.anchorY,
+        offsetY: Math.sin(t * 0.72 + shotIdx) * 11,
+      };
+    }
+
+    if (theme.cameraStyle === "dollySweep") {
+      const shots = [
+        { angle: -0.11, zoom: 1.14, skewX: -0.04, skewY: 0.01 },
+        { angle: 0.08, zoom: 1.06, skewX: 0.035, skewY: -0.01 },
+        { angle: -0.04, zoom: 1.20, skewX: -0.02, skewY: 0.015 },
+        { angle: 0.12, zoom: 1.12, skewX: 0.045, skewY: -0.01 },
+      ];
+      const s = shots[shotIdx % shots.length];
+      return {
+        angle: s.angle + Math.sin(t * 0.45) * 0.03,
+        zoom: s.zoom + easeOutCubic(lineAge) * 0.04 + rawEnergy * 0.035,
+        skewX: s.skewX,
+        skewY: s.skewY,
+        anchorX: 0.48,
+        anchorY: 0.47,
+        offsetY: Math.sin(t * 0.65) * 9,
+      };
+    }
+
+    if (theme.cameraStyle === "underwaterFloat") {
+      const alt = shotIdx % 2 === 0 ? -0.21 : -0.11;
+      return {
+        angle: alt + Math.sin(t * 0.7) * 0.035,
+        zoom: (shotIdx % 2 === 0 ? 1.20 : 1.10) + Math.cos(t * 0.5) * 0.035 + rawEnergy * 0.03,
+        skewX: -0.04,
+        skewY: 0.015,
+        anchorX: 0.48,
+        anchorY: 0.47,
+        offsetY: Math.sin(t * 1.1) * 14,
+      };
+    }
+
+    if (theme.cameraStyle === "breezeTiltRight") {
+      const alt = shotIdx % 2 === 0 ? 0.145 : 0.05;
+      return {
+        angle: alt + Math.cos(t * 0.6) * 0.03,
+        zoom: (shotIdx % 2 === 0 ? 1.13 : 1.21) + easeOutCubic(lineAge) * 0.05,
+        skewX: 0.038,
+        skewY: -0.01,
+        anchorX: 0.49,
+        anchorY: 0.47,
+        offsetY: Math.cos(t * 0.85) * 10,
+      };
+    }
+
+    // Senja Hujan: intimate macro glide with gentle angle shifts per phrase
+    const alt = shotIdx % 3 === 0 ? -0.07 : shotIdx % 3 === 1 ? 0.06 : -0.02;
+    return {
+      angle: alt + Math.sin(t * 0.42) * 0.028,
+      zoom: (shotIdx % 2 === 0 ? 1.18 : 1.11) + rawEnergy * 0.04 + easeOutCubic(lineAge) * 0.035,
+      skewX: alt * 0.35,
+      skewY: 0.008,
+      anchorX: 0.48,
+      anchorY: 0.47,
+      offsetY: Math.sin(t * 0.75) * 8,
+    };
   };
 
   /**
@@ -1701,7 +2268,7 @@ export async function renderLirikKodeVideo({
   const drawScene = (targetCtx, frameIdx) => {
     const t = frameIdx / LK_FPS;
     const rawEnergy = energy ? energy[Math.min(energy.length - 1, frameIdx)] : 0.25 + 0.15 * Math.sin(t * 4);
-    const beatPunch = rawEnergy * 0.25;
+    const beatPunch = rawEnergy * 0.28;
 
     drawBackground(targetCtx, theme, t, beatPunch);
     drawParticles(targetCtx, theme, particles, t, beatPunch);
@@ -1709,54 +2276,43 @@ export async function renderLirikKodeVideo({
     const { activeIdx, line, activeSlot } = findActiveState(t);
     const typing = computeTypingState(line, activeSlot, t);
 
-    // Per-theme distinct camera framing & angles
-    let targetX = typing.cursorX - 40;
+    // Smooth camera target locked to the active typing caret
+    let targetX = typing.cursorX - 28;
     let targetY = activeIdx * LINE_HEIGHT + LINE_HEIGHT * 0.45;
     if (activeSlot && line?.boxes?.[activeSlot.tokIdx]) {
       const box = line.boxes[activeSlot.tokIdx];
-      targetX = mix(box.x + box.w * 0.5, typing.cursorX, 0.35);
+      targetX = mix(box.x + Math.min(box.w, Math.max(10, typing.revealX - box.x)) * 0.55, typing.cursorX, 0.52);
     }
 
-    let targetAngle = -0.14;
-    let targetZoom = 1.15;
-    let offsetY = 0;
-
-    if (theme.cameraStyle === "dollySweep") {
-      // Sinematik: wide sweeping dolly arc from right (+7°) to left (-9°)
-      targetAngle = Math.sin(t * 0.28 + 0.4) * 0.14 - 0.02;
-      targetZoom = 1.09 + Math.sin(t * 0.45) * 0.07;
-    } else if (theme.cameraStyle === "underwaterFloat") {
-      // Bawah Air: steep diagonal underwater angle with buoyant bobbing
-      targetAngle = -0.24 + Math.sin(t * 0.7) * 0.04;
-      targetZoom = 1.2 + Math.cos(t * 0.5) * 0.04;
-      offsetY = Math.sin(t * 1.1) * 14;
-    } else if (theme.cameraStyle === "breezeTiltRight") {
-      // Daun: opposite right-leaning angle (+9.5°) with airy float
-      targetAngle = 0.165 + Math.cos(t * 0.6) * 0.035;
-      const lineAge = clamp((t - line.start) / 0.45);
-      targetZoom = 1.11 + easeOutCubic(lineAge) * 0.08;
-      offsetY = Math.cos(t * 0.85) * 10;
-    } else {
-      // Senja Hujan: clean near-level intimate macro glide with gentle musical breathing (zero shake/flip)
-      targetAngle = Math.sin(t * 0.38) * 0.06;
-      targetZoom = 1.19 + rawEnergy * 0.04 + Math.sin(t * 0.55) * 0.025;
-      offsetY = Math.sin(t * 0.75) * 8;
-    }
-
-    const follow = frameIdx === 0 ? 1 : 0.14;
+    const shot = computeCameraShot(activeIdx, line, t, rawEnergy);
+    const follow = frameIdx === 0 ? 1 : 0.13;
     camX = mix(camX, targetX, follow);
     camY = mix(camY, targetY, follow);
-    camZoom = mix(camZoom, targetZoom, frameIdx === 0 ? 1 : 0.14);
-    camAngle = mix(camAngle, targetAngle, frameIdx === 0 ? 1 : 0.1);
+    camZoom = mix(camZoom, shot.zoom, frameIdx === 0 ? 1 : 0.085);
+    camAngle = mix(camAngle, shot.angle, frameIdx === 0 ? 1 : 0.075);
+    camSkewX = mix(camSkewX, shot.skewX, frameIdx === 0 ? 1 : 0.075);
+    camSkewY = mix(camSkewY, shot.skewY, frameIdx === 0 ? 1 : 0.075);
 
     targetCtx.save();
-    targetCtx.translate(LK_WIDTH * 0.48, LK_HEIGHT * 0.47 + offsetY);
+    targetCtx.translate(LK_WIDTH * shot.anchorX, LK_HEIGHT * shot.anchorY + shot.offsetY);
     targetCtx.rotate(camAngle);
+    targetCtx.transform(1, camSkewY, camSkewX, 1, 0, 0);
     targetCtx.scale(camZoom, camZoom);
     targetCtx.translate(-camX, -camY);
 
-    // Seamless VSCode Workspace Chrome (no right edge clipping!)
-    drawVsCodeChrome(targetCtx, theme, doc, sprites, activeIdx, panelW, panelH);
+    // Seamless Infinite VSCode Workspace Chrome (no right or bottom edge!)
+    drawVsCodeChrome(targetCtx, theme, doc, sprites, activeIdx, panelW, panelH, typing.cursorX, beatPunch);
+
+    // Volumetric live caret illumination light source radiating onto editor workspace
+    const activeCenterY = activeIdx * LINE_HEIGHT + 31;
+    const caretLightR = theme.id === "malam" ? 260 + beatPunch * 120 : 210 + beatPunch * 90;
+    const caretGlowCol = theme.id === "malam" && activeIdx % 3 === 1 && theme.glowC ? theme.glowC : theme.accent;
+    const caretLight = targetCtx.createRadialGradient(typing.cursorX, activeCenterY, 4, typing.cursorX, activeCenterY, caretLightR);
+    caretLight.addColorStop(0, rgba(caretGlowCol, theme.id === "malam" ? 0.24 + beatPunch * 0.18 : 0.16 + beatPunch * 0.12));
+    caretLight.addColorStop(0.45, rgba(theme.glowB, 0.07 + beatPunch * 0.05));
+    caretLight.addColorStop(1, rgba(caretGlowCol, 0));
+    targetCtx.fillStyle = caretLight;
+    targetCtx.fillRect(typing.cursorX - caretLightR, activeCenterY - caretLightR, caretLightR * 2, caretLightR * 2);
 
     // Render lines: past lines already typed (soft depth blur), active line live-typed, future lines hidden!
     for (let i = 0; i <= activeIdx && i < sprites.length; i++) {
@@ -1777,12 +2333,20 @@ export async function renderLirikKodeVideo({
       targetCtx.restore();
 
       if (i === activeIdx) {
-        // Active word highlight shape (unique per theme!)
+        // Subtle smooth vertical settle on brand-new line entry
+        const lineEnterP = clamp((t - sp.start) / 0.22);
+        const enterDy = (1 - easeOutCubic(lineEnterP)) * 6;
+
+        targetCtx.save();
+        targetCtx.translate(0, enterDy);
+
+        // Active word highlight locked cleanly to exact typed width (never sticks out ahead of cursor!)
         if (activeSlot && sp.boxes[activeSlot.tokIdx]) {
           const box = sp.boxes[activeSlot.tokIdx];
           const slotAge = clamp((t - activeSlot.start) / 0.16);
           const slotProg = clamp((t - activeSlot.start) / Math.max(0.08, activeSlot.end - activeSlot.start));
-          drawActiveWordHighlight(targetCtx, theme, box, lineY, slotAge, slotProg, beatPunch);
+          const typedWordW = clamp(typing.revealX - box.x, 6, box.w);
+          drawActiveWordHighlight(targetCtx, theme, box, lineY, slotAge, slotProg, beatPunch, typedWordW, activeIdx);
         }
 
         // Character-accurate live typing clip
@@ -1793,17 +2357,34 @@ export async function renderLirikKodeVideo({
         targetCtx.drawImage(sp.sharpCanvas, 0, drawY);
         targetCtx.restore();
 
-        // Crisp glowing IDE typing caret
-        const caretAlpha = 0.5 + 0.5 * Math.abs(Math.sin(t * 7.5));
+        // Crisp glowing IDE typing caret + micro keystroke stardust burst on word onset
+        const caretAlpha = 0.62 + 0.38 * Math.abs(Math.sin(t * 7.5));
         targetCtx.save();
-        targetCtx.fillStyle = rgba(theme.cursor, caretAlpha);
-        targetCtx.shadowColor = rgba(theme.cursor, 0.95);
-        targetCtx.shadowBlur = 12;
-        roundRect(targetCtx, typing.cursorX, lineY + 12, 3.2, 36, 2);
+        targetCtx.fillStyle = rgba(caretGlowCol, caretAlpha);
+        targetCtx.shadowColor = rgba(caretGlowCol, 0.98);
+        targetCtx.shadowBlur = theme.id === "malam" ? 18 : 13;
+        roundRect(targetCtx, typing.cursorX, lineY + 13, 3.2, 36, 2);
         targetCtx.fill();
+
+        if (activeSlot) {
+          const burstAge = clamp((t - activeSlot.start) / 0.34);
+          if (burstAge < 1) {
+            const fade = 1 - easeOutCubic(burstAge);
+            for (let k = 0; k < 5; k++) {
+              const ang = -Math.PI * 0.75 + (k / 4) * Math.PI * 1.5 + (activeIdx % 3) * 0.2;
+              const rad = 6 + easeOutCubic(burstAge) * (20 + k * 4);
+              const mx = typing.cursorX + Math.cos(ang) * rad;
+              const my = lineY + 31 + Math.sin(ang) * rad;
+              targetCtx.fillStyle = rgba(caretGlowCol, fade * 0.85);
+              targetCtx.beginPath();
+              targetCtx.arc(mx, my, 1.5 + (k % 2) * 0.8, 0, Math.PI * 2);
+              targetCtx.fill();
+            }
+          }
+        }
         targetCtx.restore();
 
-        // Theme-specific IDE popup (Bawah Air = IntelliSense dropdown below; Daun = Hover type-hint above)
+        // Theme-specific IDE popup (Bawah Air = IntelliSense dropdown below; Daun = Hover type-hint below)
         if (activeSlot && sp.boxes[activeSlot.tokIdx]) {
           const box = sp.boxes[activeSlot.tokIdx];
           const appearT = clamp((t - activeSlot.start) / 0.16);
@@ -1813,6 +2394,8 @@ export async function renderLirikKodeVideo({
             drawHoverTypeHint(targetCtx, theme, box.x - 4, lineY + LINE_HEIGHT + 2, activeSlot.word, appearT);
           }
         }
+
+        targetCtx.restore();
       } else {
         // Past lines keep a gentle dim + subtle 1px blur on older lines so text stays clearly visible
         const alpha = dist === 1 ? 0.82 : dist === 2 ? 0.68 : clamp(0.58 - (dist - 3) * 0.035, 0.36, 0.58);
@@ -1825,28 +2408,41 @@ export async function renderLirikKodeVideo({
 
     targetCtx.restore();
 
+    // Dynamic foreground volumetric light sweep across the viewport
+    targetCtx.save();
+    const sweepPos = ((t * 0.12) % 1.8) - 0.4;
+    const sx = LK_WIDTH * sweepPos;
+    const sweepG = targetCtx.createLinearGradient(sx - 180, 0, sx + 180, LK_HEIGHT * 0.75);
+    const sweepAlpha = theme.id === "malam" ? 0.09 + beatPunch * 0.1 : 0.055 + beatPunch * 0.07;
+    sweepG.addColorStop(0, rgba(theme.accent, 0));
+    sweepG.addColorStop(0.5, rgba(theme.accent, sweepAlpha));
+    sweepG.addColorStop(1, rgba(theme.accent, 0));
+    targetCtx.fillStyle = sweepG;
+    targetCtx.fillRect(0, 0, LK_WIDTH, LK_HEIGHT);
+    targetCtx.restore();
+
     // Theme-specific foreground overlays
     if (theme.showHud) {
       drawUnderwaterHud(targetCtx, theme, t, beatPunch);
     }
 
-    // Subtle cinema letterbox top bar on Sinematik
+    // Subtle cinema letterbox top bar on Sinematik & Malam
     if (theme.letterbox) {
-      targetCtx.fillStyle = "rgba(5, 2, 10, 0.86)";
+      targetCtx.fillStyle = theme.id === "malam" ? "rgba(2, 4, 12, 0.82)" : "rgba(5, 2, 10, 0.86)";
       targetCtx.fillRect(0, 0, LK_WIDTH, 42);
     }
 
-    // Soft vignette
+    // Soft dramatic vignette
     const vig = targetCtx.createRadialGradient(
       LK_WIDTH * 0.5,
       LK_HEIGHT * 0.5,
-      LK_WIDTH * 0.34,
+      LK_WIDTH * 0.32,
       LK_WIDTH * 0.5,
       LK_HEIGHT * 0.5,
       LK_HEIGHT * 0.7
     );
     vig.addColorStop(0, "rgba(0,0,0,0)");
-    vig.addColorStop(1, "rgba(0,0,0,0.48)");
+    vig.addColorStop(1, theme.id === "malam" ? "rgba(1, 2, 10, 0.62)" : "rgba(0, 0, 0, 0.48)");
     targetCtx.fillStyle = vig;
     targetCtx.fillRect(0, 0, LK_WIDTH, LK_HEIGHT);
 

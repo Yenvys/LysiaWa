@@ -4,11 +4,11 @@ import path from "node:path";
 import { downloadContentFromMessage } from "baileys";
 import yts from "yt-search";
 import {
-  alignLyricsWithGemini,
   buildProportionalTimings,
-  estimateMusicalTimingsWithAi,
   fetchLrclibLyrics,
   filterSingableLines,
+  formatTimedLinesAsLrc,
+  generateSyncedLyricsWithAi,
   LK_FPS,
   LK_MAX_DURATION,
   LK_MIN_DURATION,
@@ -18,7 +18,6 @@ import {
   sliceLrcWindow,
   THEME_ALIASES,
   THEMES,
-  transcribeTimedLyricsFromAudio,
 } from "../../src/lib/lirikkode.js";
 import { loadRouterConfig } from "../../src/lib/aiRouter.js";
 import { audioEnergy, clamp, grab, lookupTrack, runFfmpeg, splitSongQuery, videoInfo } from "../../src/lib/postermusic/shared.js";
@@ -52,6 +51,7 @@ export function parseLirikKodeInput(rawText) {
     start: null,
     title: "",
     sync: "auto",
+    lrcOnly: false,
   };
 
   // Extract key=value flags from header (supports quoted values)
@@ -85,12 +85,19 @@ export function parseLirikKodeInput(rawText) {
   }
 
   let headerClean = keptParts.join(" ").trim();
+  const lrcLead = headerClean.match(/^(?:lrc|synclrc|buatlrc|sync)(?:\s+([\s\S]*))?$/i);
+  if (lrcLead) {
+    opts.lrcOnly = true;
+    opts.sync = "ai";
+    headerClean = (lrcLead[1] || "").trim();
+  }
+
   const leadMatch = headerClean.match(/^([^\s]+)(?:\s+([\s\S]*))?$/);
   if (leadMatch) {
     const firstNorm = leadMatch[1].toLowerCase().replace(/[^a-z0-9]/g, "");
     const hasRest = Boolean((leadMatch[2] || "").trim());
-    // When followed by song text, only strip explicit theme IDs or 1-4 (avoid eating song titles like "Green Day" / "Pink Floyd")
-    if (THEMES[firstNorm] || /^[1-4]$/.test(firstNorm) || (!hasRest && THEME_ALIASES[firstNorm])) {
+    // When followed by song text, only strip explicit theme IDs or 1-5 (avoid eating song titles like "Green Day" / "Pink Floyd")
+    if (THEMES[firstNorm] || /^[1-5]$/.test(firstNorm) || (!hasRest && THEME_ALIASES[firstNorm])) {
       opts.theme = firstNorm;
       headerClean = (leadMatch[2] || "").trim();
     }
@@ -234,13 +241,14 @@ export default {
       return m.reply(
         res.format(
           m.prefix,
-          `${command} <judul / |tema>`,
+          `${command} <judul / |tema / lrc>`,
           [
-            "Hindia - Evaluasi | daun",
-            "|daun (reply audio/VN — lirik otomatis didengar AI)",
+            "Hindia - Evaluasi | malam",
+            "|malam (reply audio/VN — lirik & nada disinkronkan AI)",
+            "lrc Hindia - Evaluasi (buat lirik sync [mm:ss.xx] via AI)",
             "senja (reply audio + tulis lirik di baris baru)",
           ],
-          "Tema: sinematik (1), bawahair (2), daun (3), senja (4). Opsi opsional: durasi=20, start=1:04.",
+          "Tema: sinematik (1), bawahair (2), daun (3), senja (4), malam (5). Opsi: durasi=20, start=1:04, sync=ai.",
           "Video Lirik Kode (Maks. 30 Detik, Khusus Owner)"
         )
       );
@@ -308,15 +316,15 @@ export default {
       let syncLabel = "proporsional";
       let startSec = opts.start ?? 0;
 
-      if (userLrc.length >= 1) {
+      if (userLrc.length >= 1 && opts.sync !== "ai") {
         const sliced = sliceLrcWindow(userLrc, opts.start, duration);
         timedLines = sliced.lines;
         if (opts.start === null && !audioSource && !isPreview) startSec = sliced.windowStart;
         syncLabel = "LRC manual";
       } else if (!userPlain.length && (songQuery || trackTitle)) {
-        await editStatus(sock, m.from, statusMsg, res.wait(`Mencari lirik tersinkronisasi untuk "${trackTitle}"...`));
+        await editStatus(sock, m.from, statusMsg, res.wait(`Mencari referensi lirik untuk "${trackTitle}"...`));
         const lrcData = await fetchLrclibLyrics(trackTitle, trackArtist);
-        if (lrcData?.syncedLines?.length && !isPreview) {
+        if (lrcData?.syncedLines?.length && !isPreview && opts.sync !== "ai") {
           const sliced = sliceLrcWindow(lrcData.syncedLines, opts.start, duration);
           timedLines = sliced.lines;
           startSec = sliced.windowStart;
@@ -326,7 +334,7 @@ export default {
             .split(/\r?\n/)
             .map((l) => l.trim())
             .filter(Boolean)
-            .slice(0, 12);
+            .slice(0, 14);
           userPlain.push(...picked);
         }
       }
@@ -367,70 +375,73 @@ export default {
       const clipEnergy = await audioEnergy(clipAudioPath, duration, LK_FPS).catch(() => null);
       const cleanPlain = filterSingableLines(userPlain);
 
-      // If still no timedLines:
-      // - Reply audio with NO lyrics -> AI Audio transcribe + timestamp (Gemini multi-model / OpenRouter failover)
-      // - Plain lyrics -> AI Audio vocal-sync -> failover to AI Router (Dahl/DeepSeek/Claude/OpenAI) guided by real 0.5s audio energy -> proportional
+      // Unified AI Router synchronization & synced LRC generation:
+      // Uses routeAudio (multimodal audio) first when available, then fails over seamlessly
+      // across Dahl / Gemini / DeepSeek / Claude / OpenAI via routeText guided by real FFmpeg audio energy & onsets.
       if (!timedLines.length) {
         const routerCfg = loadRouterConfig();
         const hasAudioAi = Boolean(routerCfg.gemini.apiKey || (routerCfg.openai.apiKey && routerCfg.openai.baseUrl));
 
-        if (!cleanPlain.length) {
-          if (audioSource) {
-            if (!hasAudioAi) {
-              throw new Error(
-                "Reply audio tanpa teks lirik membutuhkan GEMINI_API_KEY (set di .env atau `.airoute setkey gemini <key>`), atau tulis lirik di baris baru."
-              );
+        if (opts.sync !== "rata") {
+          await editStatus(
+            sock,
+            m.from,
+            statusMsg,
+            res.wait(
+              cleanPlain.length
+                ? "Menyelaraskan lirik & nada lagu via AI Router..."
+                : "Membuat lirik sync sesuai nada lagu via AI Router..."
+            )
+          );
+          const aiSynced = await generateSyncedLyricsWithAi({
+            audioPath: clipAudioPath,
+            title: trackTitle === "LirikKode" ? "" : trackTitle,
+            artist: trackArtist,
+            plainLines: cleanPlain,
+            duration,
+            energy: clipEnergy,
+            tmpDir,
+            allowAudioAi: hasAudioAi,
+          });
+          if (aiSynced?.lines?.length) {
+            timedLines = aiSynced.lines;
+            if (!opts.title && (!trackTitle || trackTitle === "LirikKode") && aiSynced.title) {
+              trackTitle = aiSynced.title;
             }
-            await editStatus(sock, m.from, statusMsg, res.wait("Mendengarkan audio & menyusun lirik otomatis (AI Router)..."));
-            const auto = await transcribeTimedLyricsFromAudio({
-              audioPath: clipAudioPath,
-              duration,
-              tmpDir,
-            });
-            if (!auto?.lines?.length) {
-              throw new Error(
-                "Vokal/lirik tidak terdeteksi jelas (atau AI audio sedang limit). Coba tulis lirik manual di baris baru setelah command."
-              );
-            }
-            timedLines = auto.lines;
-            if (!opts.title && (!trackTitle || trackTitle === "LirikKode") && auto.title) {
-              trackTitle = auto.title;
-            }
-            syncLabel = `AI audio (${auto.model})`;
-          } else {
-            throw new Error(
-              `Lirik tidak ditemukan untuk "${trackTitle}". Tulis lirik di baris baru setelah command ya.`
-            );
-          }
-        } else {
-          if (opts.sync !== "rata" && hasAudioAi) {
-            await editStatus(sock, m.from, statusMsg, res.wait("Menyelaraskan lirik ke vokal & nada (AI Router)..."));
-            const aligned = await alignLyricsWithGemini({
-              audioPath: clipAudioPath,
-              plainLines: cleanPlain,
-              duration,
-              tmpDir,
-            });
-            if (aligned?.length) {
-              timedLines = aligned;
-              syncLabel = "AI vocal-sync";
-            }
-          }
-
-          if (!timedLines.length && opts.sync !== "rata") {
-            await editStatus(sock, m.from, statusMsg, res.wait("Menyelaraskan lirik ke kontur energi audio (AI Router)..."));
-            const aiRhythm = await estimateMusicalTimingsWithAi(cleanPlain, duration, clipEnergy);
-            if (aiRhythm?.lines?.length) {
-              timedLines = aiRhythm.lines;
-              syncLabel = `AI energy-sync (${aiRhythm.provider})`;
-            }
-          }
-
-          if (!timedLines.length) {
-            timedLines = buildProportionalTimings(cleanPlain, duration);
-            syncLabel = "proporsional";
+            syncLabel = aiSynced.label;
           }
         }
+
+        if (!timedLines.length) {
+          if (cleanPlain.length) {
+            timedLines = buildProportionalTimings(cleanPlain, duration);
+            syncLabel = "proporsional";
+          } else {
+            throw new Error(
+              audioSource
+                ? "AI Router tidak bisa mendeteksi lirik (cek API key di `.airoute` atau tulis lirik di baris baru)."
+                : `Lirik untuk "${trackTitle}" tidak ditemukan dan AI Router gagal menyusunnya. Tulis lirik di baris baru setelah command ya.`
+            );
+          }
+        }
+      }
+
+      // Mode `.lk lrc`: kirim hasil lirik sync [mm:ss.xx] buatan AI Router tanpa render video
+      if (opts.lrcOnly) {
+        const lrcText = formatTimedLinesAsLrc(timedLines);
+        const out = [
+          `🎵 *AI SYNCED LRC*`,
+          `> Judul: ${trackTitle}${trackArtist ? ` — ${trackArtist}` : ""}`,
+          `> Durasi: ${duration}s • Baris: ${timedLines.length} • Sync: ${syncLabel}`,
+          "",
+          "```",
+          lrcText,
+          "```",
+          "",
+          `_Tip: Reply audio/lagu + tempel LRC di atas setelah \`${m.prefix ?? "."}lk malam\` untuk langsung render video!_`,
+        ].join("\n");
+        await editStatus(sock, m.from, statusMsg, out);
+        return;
       }
 
       // 3. Render Canvas -> MP4
