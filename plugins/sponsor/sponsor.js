@@ -1,5 +1,4 @@
 import { res } from "../../src/response.js";
-import { getActiveSock } from "../../src/client.js";
 import { getQuotedText, normJid, Tools } from "../../src/utils.js";
 import { parseContactsInput, parseVcardContacts, renderTemplate } from "../../src/lib/sponsor/contacts.js";
 import {
@@ -132,7 +131,7 @@ async function sendCampaignCsv(sock, chatJid, caption, quoted = null) {
 function launchFromStore(replyJid, { sock, handler, dryRun = false }) {
   const cfg = getConfig();
   const attachment = loadAttachmentForSend();
-  const getSock = () => getActiveSock() || handler?.sock || sock;
+  const getSock = () => handler?.sock || sock;
 
   return startCampaign({
     getSock,
@@ -146,18 +145,12 @@ function launchFromStore(replyJid, { sock, handler, dryRun = false }) {
     waBatchPauseSec: cfg.delays.waBatchPauseSec,
     onFinish: async (finalState) => {
       const label = finalState.dryRun ? "SIMULASI (DRY-RUN)" : "KAMPANYE SPONSOR";
-      const failedNotes = (finalState.entries || [])
-        .filter((e) => e.status === "failed")
-        .slice(0, 3)
-        .map((e) => `> Gagal (${e.target}) : ${e.message}`);
-
       const summary = [
         `*♯ ${label} ${finalState.status === "stopped" ? "DIHENTIKAN" : "SELESAI"}*`,
         `> Selesai : ${finalState.completedJobs}/${finalState.totalJobs}`,
         `> Berhasil : ${finalState.successCount}`,
         `> Gagal : ${finalState.failedCount}`,
         `> Info : ${finalState.currentAction}`,
-        ...failedNotes,
       ].join("\n");
 
       const liveSock = getSock();
@@ -738,7 +731,6 @@ const spblast = {
     if (!isSponsorAuthorized(m)) return denySponsor(m);
 
     const pfx = m.prefix ?? ".";
-    const confirmKey = normJid(m.sender) || m.from;
     const action = BLAST_DIRECT_ACTION[command] || splitFirstToken(query).head;
 
     if (action === "dryrun" || action === "simulasi") {
@@ -767,7 +759,7 @@ const spblast = {
       const errMsg = validateCampaignReady(cfg, sock, pfx, { dryRun: false });
       if (errMsg) return m.reply(res.warn(errMsg));
 
-      pendingConfirmations.set(confirmKey, { expiresAt: Date.now() + CONFIRM_TTL_MS });
+      pendingConfirmations.set(m.from, { expiresAt: Date.now() + CONFIRM_TTL_MS });
 
       return m.reply(
         [
@@ -782,12 +774,12 @@ const spblast = {
     }
 
     if (action === "konfirmasi" || action === "confirm") {
-      const pending = pendingConfirmations.get(confirmKey);
+      const pending = pendingConfirmations.get(m.from);
       if (!pending || pending.expiresAt < Date.now()) {
-        pendingConfirmations.delete(confirmKey);
+        pendingConfirmations.delete(m.from);
         return m.reply(res.warn(`Tidak ada permintaan yang menunggu konfirmasi (atau sudah kedaluwarsa). Ketik \`${pfx}spblast mulai\` lagi.`));
       }
-      pendingConfirmations.delete(confirmKey);
+      pendingConfirmations.delete(m.from);
 
       const cfg = getConfig();
       const errMsg = validateCampaignReady(cfg, sock, pfx, { dryRun: false });
@@ -807,7 +799,7 @@ const spblast = {
     }
 
     if (action === "batal" || action === "cancel") {
-      if (pendingConfirmations.delete(confirmKey)) {
+      if (pendingConfirmations.delete(m.from)) {
         return m.reply(res.success("Permintaan pengiriman kampanye sponsor dibatalkan."));
       }
       return m.reply(res.warn("Tidak ada permintaan yang sedang menunggu konfirmasi."));

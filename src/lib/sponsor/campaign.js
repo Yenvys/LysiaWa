@@ -1,8 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { jidNormalizedUser } from "baileys";
 import DATA_PATHS from "../../paths.js";
-import { getActiveSock } from "../../client.js";
 import { renderTemplate } from "./contacts.js";
 
 const LOGS_DIR = DATA_PATHS.sponsorLogsDir;
@@ -85,49 +83,25 @@ async function waitInterruptible(totalMs, labelPrefix) {
   return !cancelRequested;
 }
 
-async function resolveTargetJid(sock, phone) {
-  const fallbackJid = `${phone}@s.whatsapp.net`;
-  if (typeof sock.onWhatsApp !== "function") return fallbackJid;
-
-  try {
-    const checkRes = await Promise.race([
-      sock.onWhatsApp(phone),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("onWhatsApp timeout")), 10000)),
-    ]);
-    if (Array.isArray(checkRes) && checkRes.length > 0) {
-      const hit = checkRes[0];
-      if (hit?.exists === false) {
-        throw new Error("Nomor tidak terdaftar di WhatsApp.");
-      }
-      if (hit?.exists && hit?.jid) {
-        return jidNormalizedUser(hit.jid);
-      }
-    }
-  } catch (err) {
-    if (err?.message === "Nomor tidak terdaftar di WhatsApp.") throw err;
-    console.warn(`[SPONSOR_CHECK_WARN] ${phone}: ${err?.message || err} (fallback kirim langsung)`);
-  }
-
-  return fallbackJid;
-}
-
 async function sendSponsorMessage(getSock, { phone, text, attachment = null }) {
-  const sock = getActiveSock() || (typeof getSock === "function" ? getSock() : getSock);
+  const sock = typeof getSock === "function" ? getSock() : getSock;
   if (!sock?.user?.id) throw new Error("Koneksi WhatsApp belum siap.");
 
-  const targetJid = await resolveTargetJid(sock, phone);
+  const jid = `${phone}@s.whatsapp.net`;
+  const [check] = await sock.onWhatsApp(jid);
+  if (!check?.exists) throw new Error("Nomor tidak terdaftar di WhatsApp.");
+  const targetJid = check.jid || jid;
 
-  let sent;
   if (attachment?.buffer?.length) {
     const mime = attachment.mimetype || "application/octet-stream";
     if (mime.startsWith("image/")) {
-      sent = await sock.sendMessage(targetJid, {
+      await sock.sendMessage(targetJid, {
         image: attachment.buffer,
         caption: text || "",
         mimetype: mime,
       });
     } else {
-      sent = await sock.sendMessage(targetJid, {
+      await sock.sendMessage(targetJid, {
         document: attachment.buffer,
         fileName: attachment.fileName || "proposal.pdf",
         mimetype: mime,
@@ -135,14 +109,9 @@ async function sendSponsorMessage(getSock, { phone, text, attachment = null }) {
       });
     }
   } else {
-    sent = await sock.sendMessage(targetJid, { text: text || "" });
+    await sock.sendMessage(targetJid, { text: text || "" });
   }
 
-  if (!sent?.key?.id) {
-    throw new Error("Socket tidak mengembalikan konfirmasi pengiriman pesan.");
-  }
-
-  console.log(`[SPONSOR_SEND_OK] ${targetJid} (${sent.key.id})`);
   return targetJid;
 }
 
@@ -288,7 +257,6 @@ export function startCampaign({
         }
         waSentSinceBatch++;
       } catch (err) {
-        console.error(`[SPONSOR_SEND_ERR] ${target}:`, err?.message || err);
         current.failedCount++;
         current.entries.push({
           index: i + 1,
