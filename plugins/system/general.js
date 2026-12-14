@@ -1,6 +1,7 @@
 import os from "node:os";
 import net from "node:net";
 import { performance } from "node:perf_hooks";
+import { isSponsorAuthorized } from "../../src/lib/sponsor/store.js";
 
 const getGreeting = () => {
   const hour = parseInt(
@@ -15,12 +16,18 @@ const getGreeting = () => {
 
 const readMore = String.fromCharCode(8206).repeat(4001);
 
-const isOwnerPlugin = (plugin) => (plugin?.category || "").toLowerCase() === "owner";
+const isPluginVisible = (plugin, m) => {
+  const cat = (plugin?.category || "").toLowerCase();
+  if (cat === "owner") return Boolean(m.isOwner);
+  if (cat === "sponsor") return isSponsorAuthorized(m);
+  return true;
+};
 
 const getCategoryNote = (cat) => {
   const key = String(cat || "").toLowerCase();
   if (key === "admin") return " _(Khusus Admin Grup)_";
   if (key === "owner") return " _(Khusus Owner)_";
+  if (key === "sponsor") return " _(Khusus Owner)_";
   return "";
 };
 
@@ -28,12 +35,21 @@ const getAccessLabel = (cat) => {
   const key = String(cat || "").toLowerCase();
   if (key === "admin") return "Admin Grup";
   if (key === "owner") return "Owner";
+  if (key === "sponsor") return "Owner / Admin Sponsor";
   return "";
 };
 
-const getVisiblePlugins = (handler, isOwner) =>
+const sortCategories = (categories) =>
+  [...categories].sort((a, b) => {
+    const aBottom = String(a).toLowerCase() === "sponsor" ? 1 : 0;
+    const bBottom = String(b).toLowerCase() === "sponsor" ? 1 : 0;
+    if (aBottom !== bBottom) return aBottom - bBottom;
+    return String(a).localeCompare(String(b));
+  });
+
+const getVisiblePlugins = (handler, m) =>
   Array.from(new Set(handler.plugins.values())).filter(
-    (p) => p?.cmd && (isOwner || !isOwnerPlugin(p))
+    (p) => p?.cmd && isPluginVisible(p, m)
   );
 
 const groupPluginsByCategory = (plugins) => {
@@ -70,10 +86,10 @@ const menu = {
     const prefix = typeof m.prefix === "string" ? m.prefix : (handler.prefix?.[0] ?? "");
     const displayPrefix = handler.prefix?.filter(Boolean).join(" ") || (prefix || "none");
     const q = (query || "").trim().toLowerCase();
-    const visiblePlugins = getVisiblePlugins(handler, m.isOwner);
+    const visiblePlugins = getVisiblePlugins(handler, m);
 
     if (q === "cat" || q === "category") {
-      const categories = [...new Set(visiblePlugins.map((p) => p.category || "Lainnya"))].sort();
+      const categories = sortCategories(new Set(visiblePlugins.map((p) => p.category || "Lainnya")));
       const text = `*♯ CATEGORY LIST*\n${categories.map((c) => `> ♯${c}${getCategoryNote(c)}`).join("\n")}\n\n_Tip: Gunakan ${prefix ? `${prefix}menu` : "menu"} <category> untuk melihat command di dalam category._`;
       return m.reply(text);
     }
@@ -82,7 +98,7 @@ const menu = {
       const catMap = groupPluginsByCategory(visiblePlugins);
 
       let text = `*♯ ALIAS MENU*\n> MODE : ${handler.mode.toUpperCase()}\n> PREFIX : | ${displayPrefix} |\n> TOTAL : ${visiblePlugins.length} Commands\n${readMore}\n`;
-      for (const cat of Object.keys(catMap).sort()) {
+      for (const cat of sortCategories(Object.keys(catMap))) {
         text += `\n*♯ ${prefix ? `${prefix}menu` : "menu"} ${cat.toLowerCase()}*${getCategoryNote(cat)}\n`;
         const sorted = catMap[cat].sort((a, b) => (Array.isArray(a.cmd) ? a.cmd[0] : a.cmd).localeCompare(Array.isArray(b.cmd) ? b.cmd[0] : b.cmd));
         for (const p of sorted) {
@@ -109,7 +125,7 @@ const menu = {
       }
 
       const plugin = handler.aliases.get(q);
-      if (plugin && (m.isOwner || !isOwnerPlugin(plugin))) {
+      if (plugin && isPluginVisible(plugin, m)) {
         const name = Array.isArray(plugin.cmd) ? plugin.cmd[0] : plugin.cmd;
         const alias = Array.isArray(plugin.cmd) ? plugin.cmd.join(", ") : "-";
         const access = getAccessLabel(plugin.category);
@@ -127,7 +143,7 @@ const menu = {
     const menuCmd = prefix ? `${prefix}menu` : "menu";
 
     let menuText = `*♯ Lysia Menu*\n> Hii ${userDisplay} 👋 ${getGreeting()}, I'm *Lysia*.\n\n*♯ Information*\n> Mode : ${handler.mode.toUpperCase()}\n> Prefix : | ${displayPrefix} |\n> Total : ${visiblePlugins.length} Commands\n> Runtime : ${formatUptime(process.uptime())}\n\n_Ketik ${menuCmd} <kategori> untuk filter, atau baca selengkapnya ↓_\n${readMore}\n`;
-    for (const cat of Object.keys(catMap).sort()) {
+    for (const cat of sortCategories(Object.keys(catMap))) {
       menuText += `\n*♯ ${menuCmd} ${cat.toLowerCase()}*${getCategoryNote(cat)}\n`;
       const sorted = catMap[cat].sort((a, b) => (Array.isArray(a.cmd) ? a.cmd[0] : a.cmd).localeCompare(Array.isArray(b.cmd) ? b.cmd[0] : b.cmd));
       for (const p of sorted) {

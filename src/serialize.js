@@ -70,7 +70,7 @@ export async function serialize(sock, m) {
     let body = "";
     if (m.type === "conversation") body = m.message.conversation;
     else if (m.type === "extendedTextMessage") body = msgContent?.text;
-    else if (m.type === "imageMessage" || m.type === "videoMessage") body = msgContent?.caption;
+    else if (m.type === "imageMessage" || m.type === "videoMessage" || m.type === "documentMessage") body = msgContent?.caption;
     else if (m.type === "templateButtonReplyMessage") body = msgContent?.selectedId || msgContent?.selectedDisplayText;
     else if (m.type === "buttonsResponseMessage") body = msgContent?.selectedButtonId || msgContent?.selectedDisplayText;
     else if (m.type === "listResponseMessage") body = msgContent?.singleSelectReply?.selectedRowId || msgContent?.title;
@@ -163,7 +163,7 @@ export async function serialize(sock, m) {
             ? qMessage.conversation
             : qType === "extendedTextMessage"
               ? qMsg?.text
-              : ["imageMessage", "videoMessage"].includes(qType)
+              : ["imageMessage", "videoMessage", "documentMessage"].includes(qType)
                 ? qMsg?.caption
                 : "",
         download: () =>

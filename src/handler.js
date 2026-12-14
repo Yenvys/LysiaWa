@@ -563,8 +563,10 @@ export class Handler {
     if (usedPrefix === undefined) return;
 
     const bodyNoPrefix = m.body.slice(usedPrefix.length).trim();
-    const args = bodyNoPrefix.split(/ +/).filter(Boolean);
-    const cmdName = args.shift()?.toLowerCase() || "";
+    const firstWsIdx = bodyNoPrefix.search(/\s/);
+    const cmdName = (firstWsIdx === -1 ? bodyNoPrefix : bodyNoPrefix.slice(0, firstWsIdx)).toLowerCase();
+    const rawQuery = firstWsIdx === -1 ? "" : bodyNoPrefix.slice(firstWsIdx).trim();
+    const args = rawQuery ? rawQuery.split(/ +/).filter(Boolean) : [];
     const plugin = this.aliases.get(cmdName);
 
     if (plugin) {
@@ -576,7 +578,7 @@ export class Handler {
 
       m.prefix = usedPrefix;
       m.args = args;
-      m.query = args.join(" ");
+      m.query = rawQuery;
       this.log.cmd(m, plugin);
 
       // Jalankan eksekusi command secara async non-blocking agar command lambat tidak menahan pesan lain di antrean

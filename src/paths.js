@@ -37,6 +37,10 @@ export const DATA_PATHS = {
   prFile: path.join(STORAGE_DIR, "tugas", "pr_list.json"),
   groupAlertFile: path.join(STORAGE_DIR, "tugas", "group_alerts.json"),
   docDir: path.join(STORAGE_DIR, "doc"),
+  sponsorDir: path.join(STORAGE_DIR, "sponsor"),
+  sponsorConfig: path.join(STORAGE_DIR, "sponsor", "config.json"),
+  sponsorAttachmentsDir: path.join(STORAGE_DIR, "sponsor", "attachments"),
+  sponsorLogsDir: path.join(STORAGE_DIR, "sponsor", "logs"),
 
   // Cache (temp & runtime binary)
   tmpDir: path.join(CACHE_DIR, "tmp"),
