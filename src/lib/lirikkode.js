@@ -858,6 +858,332 @@ export function snapTimingsToAudioEnergy(timedLines, energy, fps, duration) {
   });
 }
 
+function computeEnergyFlux(energy) {
+  const n = energy?.length || 0;
+  const flux = new Float32Array(n);
+  for (let i = 1; i < n; i++) {
+    const diff = energy[i] - energy[i - 1];
+    flux[i] = diff > 0 ? diff : 0;
+  }
+  return flux;
+}
+
+/**
+ * Finds the highest-energy / beat-dense highlight window in a full audio track
+ * and snaps the start cleanly onto a nearby beat/vocal onset.
+ */
+export function findBestBeatWindow(fullEnergy, fps, totalSec, targetDur) {
+  const dur = clamp(targetDur || 20, LK_MIN_DURATION, Math.min(LK_MAX_DURATION, Math.max(LK_MIN_DURATION, totalSec)));
+  if (!fullEnergy || !fullEnergy.length || totalSec <= dur + 1.0) {
+    return { startSec: 0, duration: dur };
+  }
+
+  const flux = computeEnergyFlux(fullEnergy);
+  const winFrames = Math.max(1, Math.round(dur * fps));
+  const maxStartFrame = Math.max(0, fullEnergy.length - winFrames);
+  if (maxStartFrame <= 0) return { startSec: 0, duration: dur };
+
+  const step = Math.max(1, Math.round(fps * 0.5));
+  const skipIntroFrame = totalSec > 45 ? Math.round(totalSec * 0.12 * fps) : 0;
+  const skipOutroFrame = totalSec > 45 ? Math.min(maxStartFrame, Math.round((totalSec * 0.9 - dur) * fps)) : maxStartFrame;
+  const loFrame = Math.min(skipIntroFrame, maxStartFrame);
+  const hiFrame = Math.max(loFrame, skipOutroFrame);
+
+  let bestFrame = loFrame;
+  let bestScore = -1;
+  for (let s = loFrame; s <= hiFrame; s += step) {
+    let eSum = 0;
+    let fSum = 0;
+    let peaks = 0;
+    const end = Math.min(fullEnergy.length, s + winFrames);
+    for (let i = s; i < end; i++) {
+      const e = fullEnergy[i];
+      eSum += e;
+      fSum += flux[i];
+      if (e > 0.58) peaks++;
+    }
+    const len = Math.max(1, end - s);
+    const avgE = eSum / len;
+    const avgF = fSum / len;
+    const peakRatio = peaks / len;
+    // Favor chorus/drop: sustained energy + rhythmic transients + healthy dynamic peaks
+    const score = avgE * 0.55 + avgF * 2.2 + peakRatio * 0.35;
+    if (score > bestScore) {
+      bestScore = score;
+      bestFrame = s;
+    }
+  }
+
+  // Snap start onto strongest beat/vocal onset within [-1.2s, +1.0s]
+  const lookBack = Math.max(0, bestFrame - Math.round(fps * 1.2));
+  const lookFwd = Math.min(maxStartFrame, bestFrame + Math.round(fps * 1.0));
+  let snapFrame = bestFrame;
+  let bestOnset = 0.08;
+  for (let f = lookBack; f <= lookFwd; f++) {
+    const score = flux[f] * 1.6 + (fullEnergy[f] >= 0.22 ? 0.06 : 0);
+    if (score > bestOnset) {
+      bestOnset = score;
+      snapFrame = f;
+    }
+  }
+
+  const startSec = clamp(Math.round((snapFrame / fps) * 10) / 10, 0, Math.max(0, totalSec - dur));
+  return { startSec, duration: dur };
+}
+
+/**
+ * Uses aiRouter + full-track FFmpeg energy & optional LRC lines to pick the best
+ * chorus/drop crop window aligned to both lyrics and beats. Falls back cleanly to findBestBeatWindow.
+ */
+export async function chooseAiCropWindow({ fullEnergy, fps = 8, totalSec = 30, targetDur = 22, lrcLines = [], songLabel = "" }) {
+  const localBest = findBestBeatWindow(fullEnergy, fps, totalSec, targetDur);
+  if (totalSec <= localBest.duration + 1.5) {
+    return { ...localBest, viaAi: false };
+  }
+
+  try {
+    // Build compact 2s energy buckets across full song
+    const bucketFrames = Math.max(1, Math.round(fps * 2));
+    const energySummary = [];
+    for (let f = 0; f < (fullEnergy?.length || 0); f += bucketFrames) {
+      let sum = 0;
+      let n = 0;
+      for (let j = f; j < Math.min(fullEnergy.length, f + bucketFrames); j++) {
+        sum += fullEnergy[j];
+        n++;
+      }
+      const sec = Math.round(f / fps);
+      const avg = n ? sum / n : 0;
+      const tag = avg < 0.18 ? "Q" : avg > 0.62 ? "P" : "M";
+      energySummary.push(`${sec}s:${tag}`);
+    }
+
+    const lrcDigest = lrcLines.length
+      ? lrcLines
+          .filter((l) => l.start >= 0 && l.start <= totalSec - 3)
+          .slice(0, 60)
+          .map((l) => `[${l.start.toFixed(1)}s] ${l.text.slice(0, 48)}`)
+          .join("\n")
+      : "";
+
+    const prompt = [
+      `You are a music video editor choosing the single best ${localBest.duration.toFixed(0)}-second highlight (chorus/hook/beat-drop) from a ${totalSec.toFixed(1)}-second track${songLabel ? ` ("${songLabel}")` : ""}.`,
+      energySummary.length ? `2s energy map (Q=quiet, M=mid, P=peak): ${energySummary.slice(0, 120).join(" ")}` : "",
+      `Audio-energy heuristic peak starts near ${localBest.startSec.toFixed(1)}s.`,
+      lrcDigest ? `Synced lyrics:\n${lrcDigest}` : "",
+      `Pick a start time (seconds) where a memorable chorus/hook begins cleanly on a vocal/beat entrance (never mid-word) and fits ${localBest.duration.toFixed(0)}s without cutting off awkwardly.`,
+      `Return ONLY valid JSON: {"start": ${localBest.startSec.toFixed(1)}}`,
+      `Constraint: 0 <= start <= ${Math.max(0, totalSec - localBest.duration).toFixed(1)}.`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const { text } = await routeText({ prompt, json: true, temperature: 0.15, timeoutMs: 18000 });
+    const match = text.match(/\{[\s\S]*\}/);
+    if (!match) return { ...localBest, viaAi: false };
+    const parsed = JSON.parse(match[0]);
+    const aiStart = Number(parsed?.start);
+    if (!Number.isFinite(aiStart)) return { ...localBest, viaAi: false };
+
+    let startSec = clamp(aiStart, 0, Math.max(0, totalSec - localBest.duration));
+    // Snap cleanly to the nearest LRC line entrance (minus 0.25s breath) if within 1.5s
+    if (lrcLines.length) {
+      let closest = null;
+      let minDist = 1.5;
+      for (const l of lrcLines) {
+        const d = Math.abs(l.start - startSec);
+        if (d < minDist) {
+          minDist = d;
+          closest = l;
+        }
+      }
+      if (closest) {
+        startSec = clamp(Math.max(0, closest.start - 0.25), 0, Math.max(0, totalSec - localBest.duration));
+      }
+    }
+
+    return { startSec: Math.round(startSec * 10) / 10, duration: localBest.duration, viaAi: true };
+  } catch {
+    return { ...localBest, viaAi: false };
+  }
+}
+
+/**
+ * Corrects global YouTube-vs-LRCLIB intro offset (up to ±2.5s) and gently snaps
+ * each lyric entrance to the strongest nearby beat/vocal onset peak.
+ */
+export function refineTimingsToBeat({ timedLines, energy, fps = LK_FPS, duration = 20, allowGlobalShift = true }) {
+  if (!timedLines?.length || !energy?.length) return timedLines || [];
+  const flux = computeEnergyFlux(energy);
+  let lines = timedLines.map((l) => ({ ...l }));
+
+  // 1. Global offset calibration (fixes YouTube intro silence vs LRCLIB timestamps)
+  if (allowGlobalShift && lines.length >= 2) {
+    const scoreShift = (delta) => {
+      let s = 0;
+      for (const l of lines) {
+        const t = l.start + delta;
+        if (t < 0 || t >= duration - 0.2) continue;
+        const f = clamp(Math.round(t * fps), 0, energy.length - 1);
+        const wLo = Math.max(0, f - 2);
+        const wHi = Math.min(energy.length - 1, f + 3);
+        let peakFlux = 0;
+        let avgE = 0;
+        for (let k = wLo; k <= wHi; k++) {
+          if (flux[k] > peakFlux) peakFlux = flux[k];
+          avgE += energy[k];
+        }
+        avgE /= wHi - wLo + 1;
+        s += peakFlux * 3.0 + (avgE >= 0.2 ? 0.35 : -0.25);
+      }
+      // Small penalty so we only shift when acoustic alignment genuinely improves
+      return s - Math.abs(delta) * 0.14;
+    };
+
+    const baseScore = scoreShift(0);
+    let bestDelta = 0;
+    let bestScore = baseScore;
+    for (let d = -2.4; d <= 2.4; d += 0.1) {
+      const sc = scoreShift(d);
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestDelta = Math.round(d * 10) / 10;
+      }
+    }
+
+    if (Math.abs(bestDelta) >= 0.2 && bestScore > baseScore + 0.45) {
+      lines = lines.map((l) => {
+        const start = clamp(l.start + bestDelta, 0.08, Math.max(0.15, duration - 0.55));
+        const end = clamp(l.end + bestDelta, start + 0.4, duration - 0.1);
+        return { ...l, start, end };
+      });
+    }
+  }
+
+  // 2. Per-line beat/onset snapping within [-0.20s, +0.32s]
+  const backFrames = Math.round(fps * 0.2);
+  const fwdFrames = Math.round(fps * 0.32);
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const f0 = clamp(Math.round(l.start * fps), 0, energy.length - 1);
+    const minT = i > 0 ? lines[i - 1].start + 0.35 : 0.05;
+    const maxT = Math.min(
+      l.end - 0.35,
+      i + 1 < lines.length ? lines[i + 1].start - 0.12 : duration - 0.25
+    );
+    if (maxT <= minT) continue;
+
+    const fLo = Math.max(Math.ceil(minT * fps), f0 - backFrames);
+    const fHi = Math.min(Math.floor(maxT * fps), f0 + fwdFrames, energy.length - 1);
+    let bestF = f0;
+    let bestVal = flux[f0] * 1.5 + (energy[f0] >= 0.2 ? 0.08 : 0);
+
+    for (let f = fLo; f <= fHi; f++) {
+      const distPenalty = (Math.abs(f - f0) / fps) * 0.18;
+      const val = flux[f] * 1.65 + (energy[f] >= 0.22 ? 0.08 : 0) - distPenalty;
+      if (val > bestVal + 0.04) {
+        bestVal = val;
+        bestF = f;
+      }
+    }
+    l.start = Math.round((bestF / fps) * 100) / 100;
+    if (i > 0 && lines[i - 1].end > l.start - 0.04) {
+      lines[i - 1].end = Math.max(lines[i - 1].start + 0.35, l.start - 0.04);
+    }
+  }
+
+  return snapTimingsToAudioEnergy(lines, energy, fps, duration);
+}
+
+/**
+ * Listens to a replied audio clip via routeAudio to identify song title, artist,
+ * and a short lyric snippet so we can look up official synced lyrics on LRCLIB.
+ */
+export async function identifyAudioTrackWithAi({ audioPath, duration = 20, tmpDir }) {
+  if (!audioPath || !tmpDir) return null;
+  try {
+    const sampleDur = clamp(duration, 6, 22);
+    const audioBuf = await encodeCompactSyncAudio(audioPath, sampleDur, tmpDir);
+    if (!audioBuf) return null;
+
+    const prompt = [
+      `Listen to this music clip and identify the exact song if it is a known song.`,
+      `Also transcribe 2-3 distinctive lines you hear verbatim in the original language.`,
+      `Return ONLY valid JSON: {"title":"Song Title","artist":"Artist Name","snippet":"first distinctive lyric line"}`,
+      `If you are NOT sure what song it is, set "title":"" and "artist":"" (never guess randomly).`,
+    ].join("\n");
+
+    const { text: rawOut } = await routeAudio({
+      audioBuffer: audioBuf,
+      mimeType: "audio/mp3",
+      prompt,
+      json: true,
+      temperature: 0.1,
+    });
+
+    const match = rawOut.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    const parsed = JSON.parse(match[0]);
+    const title = String(parsed?.title || "").trim();
+    const artist = String(parsed?.artist || "").trim();
+    const snippet = String(parsed?.snippet || "").trim();
+    if (!title && !snippet) return null;
+    return { title, artist, snippet };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Matches an identified lyric snippet against full LRCLIB synced lines to find
+ * the exact window that corresponds to a replied audio clip.
+ */
+export function matchLrclibLinesBySnippet(syncedLines, snippet, clipDuration) {
+  if (!syncedLines?.length || !snippet) return null;
+  const norm = (s) =>
+    String(s || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const snipWords = norm(snippet).split(" ").filter((w) => w.length >= 3);
+  if (snipWords.length < 2) return null;
+
+  let bestIdx = -1;
+  let bestScore = 0;
+  let bestHits = 0;
+  for (let i = 0; i < syncedLines.length; i++) {
+    const firstLine = norm(syncedLines[i].text);
+    const block = norm(
+      syncedLines
+        .slice(i, i + 3)
+        .map((l) => l.text)
+        .join(" ")
+    );
+    let hits = 0;
+    let score = 0;
+    for (const w of snipWords) {
+      if (firstLine.includes(w)) {
+        hits++;
+        score += 3;
+      } else if (block.includes(w)) {
+        hits++;
+        score += 1;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestHits = hits;
+      bestIdx = i;
+    }
+  }
+
+  if (bestIdx === -1 || bestHits < Math.max(2, Math.ceil(snipWords.length * 0.45))) return null;
+  const anchorStart = Math.max(0, syncedLines[bestIdx].start - 0.35);
+  return sliceLrcWindow(syncedLines, anchorStart, clipDuration);
+}
+
 export function buildProportionalTimings(plainLines, duration) {
   const clean = plainLines.map((l) => String(l || "").trim()).filter(Boolean);
   if (!clean.length) return [];

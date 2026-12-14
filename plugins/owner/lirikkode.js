@@ -5,14 +5,19 @@ import { downloadContentFromMessage } from "baileys";
 import yts from "yt-search";
 import {
   buildProportionalTimings,
+  chooseAiCropWindow,
   fetchLrclibLyrics,
   filterSingableLines,
+  findBestBeatWindow,
   formatTimedLinesAsLrc,
   generateSyncedLyricsWithAi,
+  identifyAudioTrackWithAi,
   LK_FPS,
   LK_MAX_DURATION,
   LK_MIN_DURATION,
+  matchLrclibLinesBySnippet,
   parseLrc,
+  refineTimingsToBeat,
   renderLirikKodeVideo,
   resolveTheme,
   sliceLrcWindow,
@@ -52,7 +57,14 @@ export function parseLirikKodeInput(rawText) {
     title: "",
     sync: "auto",
     lrcOnly: false,
+    aiMode: false,
   };
+
+  // Detect `-ai` / `--ai` / `-beat` / `--beat` flag anywhere in header
+  header = header.replace(/(?:^|\s|\|)(?:--?(?:ai|beat|aibeat))(?=$|\s|\|)/gi, () => {
+    opts.aiMode = true;
+    return " ";
+  });
 
   // Extract key=value flags from header (supports quoted values)
   const flagRe = /(?:^|\s|\|)(tema|theme|mode|durasi|dur|duration|start|mulai|judul|title|sync)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s|]+)/gi;
@@ -243,12 +255,12 @@ export default {
           m.prefix,
           `${command} <judul / |tema / lrc>`,
           [
-            "Hindia - Evaluasi | neon3d",
-            "|malam (reply audio/VN — lirik & nada disinkronkan AI)",
+            "Hindia - Evaluasi | neon3d -ai (auto-crop reff & sync beat via AI)",
+            "|malam -ai (reply audio/VN tanpa lirik — AI cari lirik & sync beat)",
             "lrc Hindia - Evaluasi (buat lirik sync [mm:ss.xx] via AI)",
             "senja (reply audio + tulis lirik di baris baru)",
           ],
-          "Tema: sinematik (1), bawahair (2), daun (3), senja (4), malam (5), neon3d (6). Opsi: durasi=20, start=1:04, sync=ai.",
+          "Tema: sinematik (1), bawahair (2), daun (3), senja (4), malam (5), neon3d (6). Opsi: -ai (auto-crop & beat sync), durasi=20, start=1:04, sync=ai.",
           "Video Lirik Kode (Maks. 30 Detik, Khusus Owner)"
         )
       );
@@ -307,27 +319,27 @@ export default {
       const defaultDur = audioSource ? Math.min(LK_MAX_DURATION, Math.max(LK_MIN_DURATION, Math.floor(totalAudioSec))) : 20;
       duration = clamp(duration ?? defaultDur, LK_MIN_DURATION, Math.min(LK_MAX_DURATION, Math.max(LK_MIN_DURATION, totalAudioSec)));
 
-      // 2. Resolve lyrics + timing (Hybrid: LRC -> LRCLIB -> Gemini -> Proportional)
+      // 2. Resolve lyrics + timing (Hybrid: LRC -> LRCLIB -> AI Crop/Beat Sync -> AI Router -> Proportional)
       const joinedLyrics = lyricLines.join("\n");
       const userLrc = parseLrc(joinedLyrics);
       const userPlain = lyricLines.filter((l) => !/^\[\d{1,2}:\d{2}/.test(l)).slice(0, 28);
+      const routerCfg = loadRouterConfig();
+      const hasAudioAi = Boolean(routerCfg.gemini.apiKey || (routerCfg.openai.apiKey && routerCfg.openai.baseUrl));
 
       let timedLines = [];
       let syncLabel = "proporsional";
       let startSec = opts.start ?? 0;
+      let lrclibSynced = [];
+      let aiCropped = false;
 
       if (userLrc.length >= 1 && opts.sync !== "ai") {
-        const sliced = sliceLrcWindow(userLrc, opts.start, duration);
-        timedLines = sliced.lines;
-        if (opts.start === null && !audioSource && !isPreview) startSec = sliced.windowStart;
+        lrclibSynced = userLrc;
         syncLabel = "LRC manual";
-      } else if (!userPlain.length && (songQuery || trackTitle)) {
+      } else if (!userPlain.length && (songQuery || (trackTitle && trackTitle !== "LirikKode"))) {
         await editStatus(sock, m.from, statusMsg, res.wait(`Mencari referensi lirik untuk "${trackTitle}"...`));
         const lrcData = await fetchLrclibLyrics(trackTitle, trackArtist);
         if (lrcData?.syncedLines?.length && !isPreview && opts.sync !== "ai") {
-          const sliced = sliceLrcWindow(lrcData.syncedLines, opts.start, duration);
-          timedLines = sliced.lines;
-          startSec = sliced.windowStart;
+          lrclibSynced = lrcData.syncedLines;
           syncLabel = "LRCLIB synced";
         } else if (lrcData?.plainLyrics) {
           const picked = lrcData.plainLyrics
@@ -336,6 +348,36 @@ export default {
             .filter(Boolean)
             .slice(0, 14);
           userPlain.push(...picked);
+        }
+      }
+
+      // 2b. AI Smart Crop (`-ai`): scan full-song audio energy to pick chorus/beat-drop window
+      if (opts.aiMode && opts.start === null && totalAudioSec > duration + 1.5) {
+        await editStatus(sock, m.from, statusMsg, res.wait("Menganalisis beat & memilih bagian reff terbaik via AI..."));
+        const fullEnergy = await audioEnergy(rawAudioPath, totalAudioSec, 8).catch(() => null);
+        if (fullEnergy?.length) {
+          const picked = lrclibSynced.length
+            ? await chooseAiCropWindow({
+                fullEnergy,
+                fps: 8,
+                totalSec: totalAudioSec,
+                targetDur: duration,
+                lrcLines: lrclibSynced,
+                songLabel: [trackTitle === "LirikKode" ? "" : trackTitle, trackArtist].filter(Boolean).join(" - "),
+              })
+            : findBestBeatWindow(fullEnergy, 8, totalAudioSec, duration);
+          startSec = picked.startSec;
+          duration = picked.duration;
+          aiCropped = true;
+        }
+      }
+
+      if (lrclibSynced.length) {
+        const requestedStart = opts.start !== null ? opts.start : aiCropped ? startSec : null;
+        const sliced = sliceLrcWindow(lrclibSynced, requestedStart, duration);
+        timedLines = sliced.lines;
+        if (opts.start === null && !aiCropped && !audioSource && !isPreview) {
+          startSec = sliced.windowStart;
         }
       }
 
@@ -371,17 +413,63 @@ export default {
         clipAudioPath,
       ]);
 
-      // Extract real audio energy envelope once (reused for AI Router alignment + video render)
+      // Extract real audio energy envelope once (reused for AI Router alignment + beat snap + video render)
       const clipEnergy = await audioEnergy(clipAudioPath, duration, LK_FPS).catch(() => null);
+
+      // 2c. Reply-audio + `-ai` without lyrics/title: identify song -> search LRCLIB synced lyrics -> align to THIS audio
+      if (opts.aiMode && audioSource && !timedLines.length && !userPlain.length && hasAudioAi) {
+        await editStatus(sock, m.from, statusMsg, res.wait("Mengenali lagu dari audio & mencari lirik sync (LRCLIB)..."));
+        const idInfo = await identifyAudioTrackWithAi({ audioPath: clipAudioPath, duration, tmpDir });
+        if (idInfo?.title) {
+          if (!opts.title && (!trackTitle || trackTitle === "LirikKode")) {
+            trackTitle = idInfo.title;
+            if (idInfo.artist) trackArtist = idInfo.artist;
+          }
+          const lrcData = await fetchLrclibLyrics(idInfo.title, idInfo.artist);
+          if (lrcData?.syncedLines?.length) {
+            const matched = idInfo.snippet
+              ? matchLrclibLinesBySnippet(lrcData.syncedLines, idInfo.snippet, duration)
+              : null;
+            if (matched?.lines?.length) {
+              // Use exact LRCLIB text for this clip, then align/snap tightly onto the actual replied audio
+              const clipTexts = matched.lines.map((l) => l.text);
+              const reAligned = await generateSyncedLyricsWithAi({
+                audioPath: clipAudioPath,
+                title: trackTitle,
+                artist: trackArtist,
+                plainLines: clipTexts,
+                duration,
+                energy: clipEnergy,
+                tmpDir,
+                allowAudioAi: hasAudioAi,
+              });
+              timedLines = reAligned?.lines?.length ? reAligned.lines : matched.lines;
+              syncLabel = reAligned?.lines?.length ? "LRCLIB + AI audio-sync" : "LRCLIB + AI beat-sync";
+            } else if (totalAudioSec > 45 && lrcData.duration && Math.abs(totalAudioSec - lrcData.duration) <= 15) {
+              const sliced = sliceLrcWindow(lrcData.syncedLines, startSec, duration);
+              if (sliced?.lines?.length) {
+                timedLines = sliced.lines;
+                syncLabel = "LRCLIB + AI beat-sync";
+              }
+            }
+          } else if (lrcData?.plainLyrics) {
+            userPlain.push(
+              ...lrcData.plainLyrics
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .slice(0, 14)
+            );
+          }
+        }
+      }
+
       const cleanPlain = filterSingableLines(userPlain);
 
       // Unified AI Router synchronization & synced LRC generation:
       // Uses routeAudio (multimodal audio) first when available, then fails over seamlessly
       // across Dahl / Gemini / DeepSeek / Claude / OpenAI via routeText guided by real FFmpeg audio energy & onsets.
       if (!timedLines.length) {
-        const routerCfg = loadRouterConfig();
-        const hasAudioAi = Boolean(routerCfg.gemini.apiKey || (routerCfg.openai.apiKey && routerCfg.openai.baseUrl));
-
         if (opts.sync !== "rata") {
           await editStatus(
             sock,
@@ -423,6 +511,23 @@ export default {
                 : `Lirik untuk "${trackTitle}" tidak ditemukan dan AI Router gagal menyusunnya. Tulis lirik di baris baru setelah command ya.`
             );
           }
+        }
+      }
+
+      // 2d. Beat-sync refinement when `-ai` is active (fixes YouTube intro offset + snaps lines onto beat peaks)
+      if (opts.aiMode && timedLines.length && clipEnergy?.length) {
+        const allowGlobalShift = syncLabel.includes("LRCLIB") || syncLabel.includes("LRC manual");
+        timedLines = refineTimingsToBeat({
+          timedLines,
+          energy: clipEnergy,
+          fps: LK_FPS,
+          duration,
+          allowGlobalShift,
+        });
+        if (!syncLabel.includes("beat-sync")) {
+          syncLabel = aiCropped ? `AI crop + ${syncLabel} (beat)` : `${syncLabel} + AI beat`;
+        } else if (aiCropped && !syncLabel.includes("crop")) {
+          syncLabel = `AI crop + ${syncLabel}`;
         }
       }
 
