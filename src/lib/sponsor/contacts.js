@@ -1,6 +1,9 @@
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i;
 const INLINE_EMAIL_RE = /[^\s@,;<>()]+@[^\s@,;<>()]+\.[^\s@,;<>()]{2,}/gi;
-const INLINE_PHONE_RE = /(?:\+?62[\s\-]?|0)8(?:[\d\-().]| (?!\+?62[\s\-]?8|08\d{5})){7,17}|\b\d{9,15}\b/g;
+const INLINE_PHONE_RE = /(?:\+?62[\s\-]?|0)[1-9](?:[\d\-().]| (?!\+?62[\s\-]?[1-9]|0[1-9]\d{4})){6,17}|\b\d{9,15}\b/g;
+const HONORIFIC_START_RE = /^(?:bapak|ibu|pak|bu|bp\.?|bpk\.?|sdr\.?|sdri\.?|tim)\b/i;
+const INLINE_HONORIFIC_SPLIT_RE = /^(.+?)\s+((?:bapak|ibu|pak|bu|bp\.?|bpk\.?|sdr\.?|sdri\.?)\s+.+)$/i;
+const PAREN_NAME_SPLIT_RE = /^(.+?)\s*\(([^()]+)\)\s*$/;
 
 export function normalizePhone(raw) {
   if (!raw) return "";
@@ -151,10 +154,26 @@ function extractFreeformRowEntries(rawLine) {
   let nama = "";
   let perusahaan = "";
   if (textParts.length >= 2) {
-    nama = textParts[0];
-    perusahaan = textParts[1];
+    if (HONORIFIC_START_RE.test(textParts[0]) && !HONORIFIC_START_RE.test(textParts[1])) {
+      nama = textParts[0];
+      perusahaan = textParts[1];
+    } else {
+      perusahaan = textParts[0];
+      nama = textParts[1];
+    }
   } else if (textParts.length === 1) {
-    perusahaan = textParts[0];
+    const raw = textParts[0];
+    const parenMatch = raw.match(PAREN_NAME_SPLIT_RE);
+    const honMatch = !parenMatch ? raw.match(INLINE_HONORIFIC_SPLIT_RE) : null;
+    if (parenMatch) {
+      perusahaan = parenMatch[1].trim();
+      nama = parenMatch[2].trim();
+    } else if (honMatch) {
+      perusahaan = honMatch[1].trim();
+      nama = honMatch[2].trim();
+    } else {
+      perusahaan = raw;
+    }
   }
 
   return uniqPhones.map((whatsapp) => ({ nama, perusahaan, whatsapp }));
@@ -253,7 +272,7 @@ export function renderTemplate(template = "", contact = {}) {
 
   let sapaan;
   if (rawNama) {
-    sapaan = /^(bapak|ibu|pak|bu|sdr|sdri|tim)\b/i.test(rawNama) ? rawNama : `Bapak/Ibu ${rawNama}`;
+    sapaan = HONORIFIC_START_RE.test(rawNama) ? rawNama : `Bapak/Ibu ${rawNama}`;
   } else if (rawPerusahaan) {
     sapaan = `Bapak/Ibu Tim Marketing ${rawPerusahaan}`;
   } else {
