@@ -96,8 +96,8 @@ export function parseLirikKodeInput(rawText) {
   if (leadMatch) {
     const firstNorm = leadMatch[1].toLowerCase().replace(/[^a-z0-9]/g, "");
     const hasRest = Boolean((leadMatch[2] || "").trim());
-    // When followed by song text, only strip explicit theme IDs or 1-5 (avoid eating song titles like "Green Day" / "Pink Floyd")
-    if (THEMES[firstNorm] || /^[1-5]$/.test(firstNorm) || (!hasRest && THEME_ALIASES[firstNorm])) {
+    // When followed by song text, only strip explicit theme IDs or 1-6 (avoid eating song titles like "Green Day" / "Pink Floyd")
+    if (THEMES[firstNorm] || /^[1-6]$/.test(firstNorm) || (!hasRest && THEME_ALIASES[firstNorm])) {
       opts.theme = firstNorm;
       headerClean = (leadMatch[2] || "").trim();
     }
@@ -243,12 +243,12 @@ export default {
           m.prefix,
           `${command} <judul / |tema / lrc>`,
           [
-            "Hindia - Evaluasi | malam",
+            "Hindia - Evaluasi | neon3d",
             "|malam (reply audio/VN — lirik & nada disinkronkan AI)",
             "lrc Hindia - Evaluasi (buat lirik sync [mm:ss.xx] via AI)",
             "senja (reply audio + tulis lirik di baris baru)",
           ],
-          "Tema: sinematik (1), bawahair (2), daun (3), senja (4), malam (5). Opsi: durasi=20, start=1:04, sync=ai.",
+          "Tema: sinematik (1), bawahair (2), daun (3), senja (4), malam (5), neon3d (6). Opsi: durasi=20, start=1:04, sync=ai.",
           "Video Lirik Kode (Maks. 30 Detik, Khusus Owner)"
         )
       );

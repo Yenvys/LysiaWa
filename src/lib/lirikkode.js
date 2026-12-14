@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import DATA_PATHS from "../paths.js";
 import { routeAudio, routeText } from "./aiRouter.js";
+import { renderNeon3dLirikVideo } from "./lirikkode-neon3d.js";
 import {
   audioEnergy,
   boxBlur,
@@ -285,6 +286,16 @@ export const THEMES = {
       operator: "#38bdf8",
     },
   },
+  neon3d: {
+    id: "neon3d",
+    label: "Neon 3D Macro",
+    lang: "ts",
+    langName: "TypeScript",
+    langBadge: "TS",
+    langBadgeColor: "#3178c6",
+    ext: "ts",
+    renderer: "neon3d",
+  },
 };
 
 export const THEME_ALIASES = {
@@ -331,6 +342,16 @@ export const THEME_ALIASES = {
   stars: "malam",
   starry: "malam",
   moon: "malam",
+  6: "neon3d",
+  neon3d: "neon3d",
+  neon: "neon3d",
+  macro: "neon3d",
+  "3d": "neon3d",
+  ide2: "neon3d",
+  idelyric: "neon3d",
+  idelyric2: "neon3d",
+  dof: "neon3d",
+  cyber: "neon3d",
 };
 
 export function resolveTheme(raw) {
@@ -2079,8 +2100,6 @@ export async function renderLirikKodeVideo({
   precomputedEnergy = null,
   tmpDir,
 }) {
-  await loadMonoFonts();
-
   const theme = resolveTheme(themeKey);
   const safeDur = clamp(Number(duration) || 20, LK_MIN_DURATION, LK_MAX_DURATION);
   let energy = precomputedEnergy || null;
@@ -2091,6 +2110,19 @@ export async function renderLirikKodeVideo({
   }
 
   const syncedLines = snapTimingsToAudioEnergy(timedLines, energy, LK_FPS, safeDur);
+
+  if (theme.renderer === "neon3d") {
+    return renderNeon3dLirikVideo({
+      timedLines: syncedLines,
+      title,
+      artist,
+      duration: safeDur,
+      audioPath,
+      tmpDir,
+    });
+  }
+
+  await loadMonoFonts();
   const doc = buildCodeDocument(syncedLines, title, theme.lang);
   const { sprites, maxLineW } = buildLineSprites(doc, theme);
   // Generous infinite bleed on right & bottom so edges never appear under any camera angle/zoom
