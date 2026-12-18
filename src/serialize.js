@@ -1,8 +1,9 @@
 import { getContentType, jidNormalizedUser, downloadMediaMessage } from "baileys";
-import db, { getLidMapping, saveContact, saveMetadata, syncParticipants } from "./database.js";
+import db, { getLidMapping, saveContact, saveMetadata } from "./database.js";
 import fs from "node:fs";
 import path from "node:path";
 import { getMessageFromStoreById, getRawMessageFromStoreById, groupCache, getAlbumMessages } from "./helper.js";
+import { normJid } from "./utils.js";
 
 const GROUP_CACHE_TTL = 300000;
 const VIEW_ONCE_TYPES = new Set([
@@ -29,6 +30,63 @@ function unwrapMessage(msg) {
   return content;
 }
 
+export async function resolveBotIdentifiers(sock) {
+  const nums = new Set();
+  const me = sock?.authState?.creds?.me;
+  const rawIds = [sock?.user?.id, sock?.user?.lid, me?.id, me?.lid].filter(Boolean);
+
+  for (const id of rawIds) {
+    const n = normJid(id);
+    if (n) nums.add(n);
+  }
+
+  for (const id of rawIds) {
+    if (typeof id !== "string") continue;
+    if (id.endsWith("@s.whatsapp.net") && sock?.signalRepository?.lidMapping?.getLIDForPN) {
+      try {
+        const lid = await sock.signalRepository.lidMapping.getLIDForPN(jidNormalizedUser(id));
+        const n = normJid(lid);
+        if (n) nums.add(n);
+      } catch {}
+    } else if (id.endsWith("@lid")) {
+      const mapped = getLidMapping(jidNormalizedUser(id)) || (await sock?.signalRepository?.lidMapping?.getPNForLID?.(jidNormalizedUser(id)).catch(() => null));
+      const n = normJid(mapped);
+      if (n) nums.add(n);
+    }
+  }
+
+  return nums;
+}
+
+export async function resolveParticipantIdentifiers(sock, p) {
+  const nums = new Set();
+  const candidates = typeof p === "string" ? [p] : [p?.id, p?.jid, p?.phoneNumber, p?.lid];
+
+  for (const c of candidates) {
+    if (!c) continue;
+    const n = normJid(c);
+    if (n) nums.add(n);
+  }
+
+  for (const c of candidates) {
+    if (typeof c !== "string" || !c.endsWith("@lid")) continue;
+    const normLid = jidNormalizedUser(c);
+    let mapped = getLidMapping(normLid);
+    if (!mapped && sock?.signalRepository?.lidMapping?.getPNForLID) {
+      try {
+        mapped = await sock.signalRepository.lidMapping.getPNForLID(normLid);
+      } catch {}
+    }
+    const n = normJid(mapped);
+    if (n) nums.add(n);
+  }
+
+  return nums;
+}
+
+export const isParticipantAdmin = (p) =>
+  p?.admin === "admin" || p?.admin === "superadmin" || Boolean(p?.isAdmin || p?.isSuperAdmin);
+
 export async function serialize(sock, m) {
   if (!m) return m;
 
@@ -40,7 +98,13 @@ export async function serialize(sock, m) {
 
     let participant = m.isGroup ? m.key.participant : m.from;
     if (participant?.endsWith("@lid")) {
-      participant = (await getLidMapping(participant)) || participant;
+      const normLid = jidNormalizedUser(participant);
+      const alt = m.key.participantAlt?.endsWith("@s.whatsapp.net") ? m.key.participantAlt : null;
+      const mapped =
+        getLidMapping(normLid) ||
+        alt ||
+        (await sock?.signalRepository?.lidMapping?.getPNForLID?.(normLid).catch(() => null));
+      if (mapped) participant = mapped;
     }
     m.sender = jidNormalizedUser(participant);
     m.fromMe = m.key.fromMe;
@@ -206,14 +270,19 @@ export async function serialize(sock, m) {
 
     if (metadata) {
       m.groupName = metadata.subject;
-      const botJid = jidNormalizedUser(sock.user.id);
-      const senderJid = jidNormalizedUser(m.sender);
+      const botNums = await resolveBotIdentifiers(sock);
+      const senderNums = new Set(
+        [normJid(m.sender), normJid(m.key?.participant), normJid(m.key?.participantAlt)].filter(Boolean)
+      );
 
       for (const p of metadata.participants || []) {
-        const pJid = jidNormalizedUser(p.id?.endsWith("@lid") ? (await getLidMapping(p.id)) || p.id : p.id);
-        const isAdmin = p.admin === "admin" || p.admin === "superadmin";
-        if (pJid === senderJid && isAdmin) m.isAdmin = true;
-        if (pJid === botJid && isAdmin) m.isBotAdmin = true;
+        if (!isParticipantAdmin(p)) continue;
+        const pNums = await resolveParticipantIdentifiers(sock, p);
+        for (const n of pNums) {
+          if (senderNums.has(n)) m.isAdmin = true;
+          if (botNums.has(n)) m.isBotAdmin = true;
+        }
+        if (m.isAdmin && m.isBotAdmin) break;
       }
     }
   }

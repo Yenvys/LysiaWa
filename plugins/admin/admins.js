@@ -2,6 +2,7 @@ import { proto } from "baileys";
 import { config } from "../../src/config.js";
 import { getGroupSettings, updateGroupSettings } from "../../src/database.js";
 import { res } from "../../src/response.js";
+import { isParticipantAdmin, resolveBotIdentifiers, resolveParticipantIdentifiers } from "../../src/serialize.js";
 import { normJid, resolveTargets } from "../../src/utils.js";
 
 const raidTracker = new Map();
@@ -154,10 +155,9 @@ function setupParticipantListener(sock) {
       const settings = getGroupSettings(groupJid);
       if (!settings?.antikudeta) return;
 
-      const botNum = normJid(sock.user?.id);
-      const botLid = normJid(sock.user?.lid);
+      const botNums = await resolveBotIdentifiers(sock);
       const authorNum = normJid(author);
-      if (!authorNum || authorNum === botNum || authorNum === botLid || isOwnerJid(author)) return;
+      if (!authorNum || botNums.has(authorNum) || isOwnerJid(author)) return;
 
       const participantJids = participants
         .map((p) => (typeof p === "string" ? p : p?.id || p?.jid || ""))
@@ -166,9 +166,15 @@ function setupParticipantListener(sock) {
       if (!affected.length) return;
 
       const meta = await sock.groupMetadata(groupJid).catch(() => null);
-      const botIsAdmin = meta?.participants?.some(
-        (p) => (normJid(p.id) === botNum || normJid(p.lid) === botLid) && (p.admin === "admin" || p.admin === "superadmin")
-      );
+      let botIsAdmin = false;
+      for (const p of meta?.participants || []) {
+        if (!isParticipantAdmin(p)) continue;
+        const pNums = await resolveParticipantIdentifiers(sock, p);
+        if ([...pNums].some((n) => botNums.has(n))) {
+          botIsAdmin = true;
+          break;
+        }
+      }
       if (!botIsAdmin) return;
 
       const now = Date.now();
@@ -188,14 +194,15 @@ function setupParticipantListener(sock) {
       }
 
       if (events.length >= 2) {
-        const otherAdmins = (meta.participants || [])
-          .filter((p) => {
-            const n = normJid(p.id);
-            const isAdm = p.admin === "admin" || p.admin === "superadmin";
-            const isBot = n === botNum || normJid(p.lid) === botLid;
-            return isAdm && !isBot && !isOwnerJid(p.id) && n !== authorNum;
-          })
-          .map((p) => p.id);
+        const otherAdmins = [];
+        for (const p of meta.participants || []) {
+          if (!isParticipantAdmin(p)) continue;
+          const pNums = await resolveParticipantIdentifiers(sock, p);
+          const isBot = [...pNums].some((n) => botNums.has(n));
+          if (!isBot && !isOwnerJid(p.id) && !pNums.has(authorNum)) {
+            otherAdmins.push(p.id);
+          }
+        }
 
         if (otherAdmins.length > 0) {
           await sock.groupParticipantsUpdate(groupJid, otherAdmins, "demote").catch(() => {});

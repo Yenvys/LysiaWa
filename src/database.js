@@ -256,12 +256,14 @@ export function saveMetadata(jid, name, desc, participants = []) {
 
 const syncTx = db.transaction((pts) => {
   for (const p of pts) {
-    const userJid = p.id?.endsWith("@s.whatsapp.net")
-      ? p.id
-      : p.phoneNumber
-        ? `${p.phoneNumber.split("@")[0]}@s.whatsapp.net`
+    const rawId = p?.id || p?.jid || "";
+    const userJid = rawId.endsWith("@s.whatsapp.net")
+      ? `${rawId.split("@")[0].split(":")[0]}@s.whatsapp.net`
+      : p?.phoneNumber
+        ? `${p.phoneNumber.split("@")[0].split(":")[0]}@s.whatsapp.net`
         : null;
-    const userLid = p.id?.endsWith("@lid") ? p.id : null;
+    const rawLid = rawId.endsWith("@lid") ? rawId : p?.lid?.endsWith("@lid") ? p.lid : null;
+    const userLid = rawLid ? `${rawLid.split("@")[0].split(":")[0]}@lid` : null;
     if (userJid) saveContact(userJid, userLid, null);
   }
 });

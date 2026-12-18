@@ -289,16 +289,16 @@ export class Handler {
       }
     }
 
-    // Group Participant Update (Welcome / Goodbye)
+    // Group Participant Update (invalidate cache on role/membership changes + Welcome/Goodbye)
     sock.ev.on("group-participants.update", async ({ id, participants, action }) => {
       try {
+        if (id) groupCache.delete(id);
+
         const settings = await getGroupSettings(id);
         if (!settings?.isWhitelist || (!settings.welcome && !settings.goodbye)) return;
 
-        const cached = groupCache.get(id);
-        const isFreshCache = Boolean(cached && Date.now() - cached._cachedAt < 300000);
-        const metadata = isFreshCache ? cached : await sock.groupMetadata(id).catch(() => ({ subject: "Grup" }));
-        if (metadata.participants && !isFreshCache) {
+        const metadata = await sock.groupMetadata(id).catch(() => ({ subject: "Grup" }));
+        if (metadata?.participants) {
           metadata._cachedAt = Date.now();
           groupCache.set(id, metadata);
         }

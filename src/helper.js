@@ -1,6 +1,7 @@
 import {
   generateMessageID,
   generateWAMessageFromContent,
+  jidNormalizedUser,
   prepareWAMessageMedia,
   downloadMediaMessage,
   proto,
@@ -169,27 +170,43 @@ export function saveViewOnceMessage(msg) {
 
 export const getViewOnceFromStoreById = (id) => (id ? viewOnceCache.get(id) || null : null);
 
+function unwrapContainerMessage(msg) {
+  let content = msg;
+  for (let depth = 0; depth < 6 && content && typeof content === "object"; depth++) {
+    if (content.deviceSentMessage?.message) content = content.deviceSentMessage.message;
+    else if (content.ephemeralMessage?.message) content = content.ephemeralMessage.message;
+    else if (content.viewOnceMessage?.message) content = content.viewOnceMessage.message;
+    else if (content.viewOnceMessageV2?.message) content = content.viewOnceMessageV2.message;
+    else if (content.viewOnceMessageV2Extension?.message) content = content.viewOnceMessageV2Extension.message;
+    else if (content.documentWithCaptionMessage?.message) content = content.documentWithCaptionMessage.message;
+    else break;
+  }
+  return content;
+}
+
 function trackAlbumMessage(msg, sock = null) {
   if (!msg || !msg.key?.id || !msg.message) return;
 
-  const chat = msg.key.remoteJid;
+  const chat = msg.key.remoteJid ? jidNormalizedUser(msg.key.remoteJid) : "";
   const sender = msg.key.participant || msg.key.remoteJid;
   const msgId = msg.key.id;
+  const content = unwrapContainerMessage(msg.message) || msg.message;
 
   const assoc =
     msg.message?.messageContextInfo?.messageAssociation ||
-    msg.message?.imageMessage?.contextInfo?.messageAssociation ||
-    msg.message?.videoMessage?.contextInfo?.messageAssociation ||
-    msg.message?.contextInfo?.messageAssociation;
+    content?.messageContextInfo?.messageAssociation ||
+    content?.imageMessage?.contextInfo?.messageAssociation ||
+    content?.videoMessage?.contextInfo?.messageAssociation ||
+    content?.contextInfo?.messageAssociation;
 
   const assocParentId = assoc?.parentMessageKey?.id;
-  const isAlbumHeader = Boolean(msg.message?.albumMessage);
-  const expectedCount = msg.message?.albumMessage?.expectedImageCount || 0;
+  const isAlbumHeader = Boolean(content?.albumMessage);
+  const expectedCount = content?.albumMessage?.expectedImageCount || 0;
 
   const hasMedia = Boolean(
-    msg.message?.imageMessage ||
-    msg.message?.videoMessage ||
-    msg.message?.stickerMessage
+    content?.imageMessage ||
+    content?.videoMessage ||
+    content?.stickerMessage
   );
 
   if (hasMedia && typeof msg.download !== "function") {
@@ -291,6 +308,7 @@ function trackAlbumMessage(msg, sock = null) {
 
 export function getAlbumMessages(chat, qId, quoted = null) {
   if (!qId && !quoted) return [];
+  const chatNorm = chat ? jidNormalizedUser(chat) : "";
 
   // 1. Direct albumCache lookup
   if (qId && albumCache.has(qId)) {
@@ -312,11 +330,13 @@ export function getAlbumMessages(chat, qId, quoted = null) {
   // 3. Check store.rawMessages for parentId
   let parentId = null;
   const rawQuoted = qId ? store.rawMessages.get(qId) : null;
+  const rawQuotedContent = rawQuoted?.message ? unwrapContainerMessage(rawQuoted.message) : null;
   if (rawQuoted) {
     parentId =
       rawQuoted.message?.messageContextInfo?.messageAssociation?.parentMessageKey?.id ||
-      rawQuoted.message?.imageMessage?.contextInfo?.messageAssociation?.parentMessageKey?.id ||
-      rawQuoted.message?.videoMessage?.contextInfo?.messageAssociation?.parentMessageKey?.id;
+      rawQuotedContent?.messageContextInfo?.messageAssociation?.parentMessageKey?.id ||
+      rawQuotedContent?.imageMessage?.contextInfo?.messageAssociation?.parentMessageKey?.id ||
+      rawQuotedContent?.videoMessage?.contextInfo?.messageAssociation?.parentMessageKey?.id;
   }
 
   if (parentId && albumCache.has(parentId)) {
@@ -329,13 +349,16 @@ export function getAlbumMessages(chat, qId, quoted = null) {
   if (searchId) {
     const matched = [];
     for (const [, raw] of store.rawMessages) {
-      if (chat && raw.key?.remoteJid !== chat) continue;
+      const rawChat = raw.key?.remoteJid ? jidNormalizedUser(raw.key.remoteJid) : "";
+      if (chatNorm && rawChat && rawChat !== chatNorm) continue;
+      const content = unwrapContainerMessage(raw.message) || raw.message;
       const pid =
         raw.message?.messageContextInfo?.messageAssociation?.parentMessageKey?.id ||
-        raw.message?.imageMessage?.contextInfo?.messageAssociation?.parentMessageKey?.id ||
-        raw.message?.videoMessage?.contextInfo?.messageAssociation?.parentMessageKey?.id;
+        content?.messageContextInfo?.messageAssociation?.parentMessageKey?.id ||
+        content?.imageMessage?.contextInfo?.messageAssociation?.parentMessageKey?.id ||
+        content?.videoMessage?.contextInfo?.messageAssociation?.parentMessageKey?.id;
       if (pid === searchId || raw.key?.id === searchId) {
-        const hasMedia = raw.message?.imageMessage || raw.message?.videoMessage || raw.message?.stickerMessage;
+        const hasMedia = content?.imageMessage || content?.videoMessage || content?.stickerMessage;
         if (hasMedia && !matched.some((m) => m.key?.id === raw.key?.id)) {
           matched.push(raw);
         }
@@ -349,7 +372,7 @@ export function getAlbumMessages(chat, qId, quoted = null) {
     quoted?.type === "albumMessage" ||
     quoted?.mtype === "albumMessage" ||
     Boolean(quoted?.msg?.albumMessage) ||
-    Boolean(rawQuoted?.message?.albumMessage);
+    Boolean(rawQuotedContent?.albumMessage);
 
   if (isAlbumType) {
     const matched = [];
@@ -357,12 +380,14 @@ export function getAlbumMessages(chat, qId, quoted = null) {
     const refTime = rawQuoted?.messageTimestamp || (quoted?.messageTimestamp ? quoted.messageTimestamp : null);
 
     for (const [, raw] of store.rawMessages) {
-      if (chat && raw.key?.remoteJid !== chat) continue;
+      const rawChat = raw.key?.remoteJid ? jidNormalizedUser(raw.key.remoteJid) : "";
+      if (chatNorm && rawChat && rawChat !== chatNorm) continue;
       if (targetSender) {
         const sender = raw.key?.participant || raw.key?.remoteJid;
-        if (sender && !sender.includes(targetSender.split("@")[0])) continue;
+        if (sender && !sender.includes(targetSender.split("@")[0].split(":")[0])) continue;
       }
-      const hasMedia = raw.message?.imageMessage || raw.message?.videoMessage;
+      const content = unwrapContainerMessage(raw.message) || raw.message;
+      const hasMedia = content?.imageMessage || content?.videoMessage;
       if (!hasMedia) continue;
 
       if (refTime && raw.messageTimestamp) {
@@ -695,6 +720,7 @@ export default async function wrapSocket(sock) {
   sock.__celWrapped = true;
   store.bind(sock.ev, sock);
   const oldSendMessage = sock.sendMessage;
+  const oldRelayMessage = sock.relayMessage;
   sock.generateMessageID = generateMessageID;
 
   sock.sendMessage = async (jid, content, options = {}) => {
@@ -710,9 +736,40 @@ export default async function wrapSocket(sock) {
     if (res?.key?.id && res?.message) {
       store.messages.set(res.key.id, res.message);
       store.rawMessages.set(res.key.id, res);
+      store.isDirty = true;
+      try {
+        trackAlbumMessage(res, sock);
+      } catch {}
     }
     return res;
   };
+
+  if (typeof oldRelayMessage === "function") {
+    sock.relayMessage = async (jid, message, options = {}) => {
+      const resId = await oldRelayMessage.call(sock, jid, message, options);
+      const msgId = options?.messageId || (typeof resId === "string" ? resId : resId?.key?.id || resId?.id);
+      if (msgId && message && typeof message === "object") {
+        const botJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : undefined;
+        const rawObj = {
+          key: {
+            remoteJid: jid,
+            fromMe: true,
+            id: msgId,
+            ...(typeof jid === "string" && jid.endsWith("@g.us") && botJid ? { participant: botJid } : {}),
+          },
+          message,
+          messageTimestamp: Math.floor(Date.now() / 1000),
+        };
+        store.messages.set(msgId, message);
+        store.rawMessages.set(msgId, rawObj);
+        store.isDirty = true;
+        try {
+          trackAlbumMessage(rawObj, sock);
+        } catch {}
+      }
+      return resId;
+    };
+  }
 
   sock.sendImage = (jid, p, cap = "", q = "", opts = {}) =>
     sock.sendMessage(jid, { image: Buffer.isBuffer(p) ? p : { url: p }, caption: cap, ...opts }, { quoted: q });

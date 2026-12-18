@@ -111,15 +111,28 @@ const sticker = {
       targetMessages = directAlbum && directAlbum.length > 1 ? directAlbum : [m];
     }
 
+    const unwrapInner = (obj) => {
+      let cur = obj;
+      for (let d = 0; d < 6 && cur && typeof cur === "object"; d++) {
+        if (cur.deviceSentMessage?.message) cur = cur.deviceSentMessage.message;
+        else if (cur.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
+        else if (cur.viewOnceMessage?.message) cur = cur.viewOnceMessage.message;
+        else if (cur.viewOnceMessageV2?.message) cur = cur.viewOnceMessageV2.message;
+        else if (cur.viewOnceMessageV2Extension?.message) cur = cur.viewOnceMessageV2Extension.message;
+        else if (cur.documentWithCaptionMessage?.message) cur = cur.documentWithCaptionMessage.message;
+        else break;
+      }
+      return cur;
+    };
+
     const validMediaList = [];
     for (const msg of targetMessages) {
-      const msgBody = msg.message || msg.msg || msg;
-      const imgMsg = msgBody.imageMessage || msg.imageMessage;
-      const vidMsg = msgBody.videoMessage || msg.videoMessage;
-      const stcMsg = msgBody.stickerMessage || msg.stickerMessage;
+      const msgBody = unwrapInner(msg.message || msg.msg || msg);
+      const imgMsg = msgBody?.imageMessage || msg.imageMessage;
+      const vidMsg = msgBody?.videoMessage || msg.videoMessage;
+      const stcMsg = msgBody?.stickerMessage || msg.stickerMessage;
 
-      const mtype =
-        msg.mtype || (imgMsg ? "imageMessage" : vidMsg ? "videoMessage" : stcMsg ? "stickerMessage" : "");
+      const mtype = imgMsg ? "imageMessage" : vidMsg ? "videoMessage" : stcMsg ? "stickerMessage" : msg.mtype || "";
 
       const mime =
         msgBody.mimetype ||
