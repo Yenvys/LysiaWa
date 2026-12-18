@@ -19,7 +19,7 @@ const SANDBOX_RULES = {
   ls: { allowFlags: true, maxArgs: 3 },
   git: { subcommands: new Set(["status", "log", "branch", "diff", "show", "remote", "rev-parse", "--version"]) },
   node: { flagsOnly: new Set(["-v", "--version"]) },
-  npm: { subcommands: new Set(["-v", "--version", "list", "ls", "outdated"]) },
+  npm: { allowAny: true },
   pm2: { subcommands: new Set(["status", "list", "ls", "jlist", "show", "logs", "describe"]) },
   df: { allowFlags: true, maxArgs: 2 },
   free: { allowFlags: true, maxArgs: 2 },
@@ -73,6 +73,10 @@ function validateSandboxCommand(rawQuery) {
     return { ok: false, reason: `Perintah "${cmd}" tidak diizinkan.\nSandbox allowlist: \`${allowedList}\`` };
   }
 
+  if (rule.allowAny) {
+    return { ok: true, cmd, args };
+  }
+
   if (rule.maxArgs !== undefined && args.length > rule.maxArgs) {
     return { ok: false, reason: `Terlalu banyak argumen untuk "${cmd}" (maks ${rule.maxArgs}).` };
   }
@@ -120,17 +124,17 @@ const evalPlugin = {
 const execPlugin = {
   cmd: ["exec", "$"],
   category: "owner",
-  desc: "Execute read-only Sandbox command (timeout: 10s)",
-  exec: async (m, { query, command }) => {
+  desc: "Execute Sandbox command & npm management (timeout: 10s / npm: 120s)",
+  exec: async (m, { sock, query, command }) => {
     if (!m.isOwner) return m.reply(res.owner);
     if (!query) {
       return m.reply(
         res.format(
           m.prefix,
           `${command} <perintah>`,
-          ["git status", "ls -la", "cat package.json", "cat -n src/config.js", "df -h", "tree src"],
-          "Sandbox terminal read-only (operator shell & path sensitif diblokir, timeout 10s).",
-          "Menjalankan Perintah Diagnostik Sandbox"
+          ["git status", "ls -la", "cat package.json", "npm install -g npm@12.2", "npm update", "df -h"],
+          "Sandbox terminal (operator shell & path sensitif diblokir; `npm` mendukung install/update bebas dengan timeout 120s).",
+          "Menjalankan Perintah Diagnostik & NPM Sandbox"
         )
       );
     }
@@ -207,23 +211,51 @@ const execPlugin = {
     const check = validateSandboxCommand(trimmed);
     if (!check.ok) return m.reply(res.warn(check.reason));
 
+    const isNpm = check.cmd === "npm";
     const safeEnv = {
       PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      USERPROFILE: process.env.USERPROFILE,
+      APPDATA: process.env.APPDATA,
+      LOCALAPPDATA: process.env.LOCALAPPDATA,
+      NPM_CONFIG_PREFIX: process.env.NPM_CONFIG_PREFIX,
+      TMPDIR: process.env.TMPDIR,
+      TEMP: process.env.TEMP,
       LANG: process.env.LANG || "en_US.UTF-8",
       TERM: "dumb",
       NODE_ENV: process.env.NODE_ENV || "production",
       TZ: process.env.TZ || "Asia/Jakarta",
     };
 
-    execFile(check.cmd, check.args, { cwd: WORKSPACE_DIR, env: safeEnv, timeout: 10000, maxBuffer: 1024 * 256 }, (err, stdout, stderr) => {
-      if (err) {
-        if (err.killed) return m.reply("```⏱️ Timeout: Eksekusi sandbox melebihi 10 detik.```");
-        return m.reply(`\`\`\`ERROR\n\n${err.message}\`\`\``);
-      }
-      if (stderr && !stdout) return m.reply(`\`\`\`STDERR\n\n${stderr.trim().slice(0, 3500)}\`\`\``);
+    if (isNpm) {
+      await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } }).catch(() => {});
+    }
 
-      const out = (stdout || "").trim();
-      if (!out) return m.reply("```Eksekusi sandbox sukses tanpa output.```");
+    let execBin = check.cmd;
+    let execArgs = check.args;
+    if (isNpm && process.platform === "win32") {
+      const npmCli = resolve(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+      if (fs.existsSync(npmCli)) {
+        execBin = process.execPath;
+        execArgs = [npmCli, ...check.args];
+      }
+    }
+
+    const timeoutMs = isNpm ? 120_000 : 10_000;
+    const maxBuffer = isNpm ? 4 * 1024 * 1024 : 1024 * 256;
+
+    execFile(execBin, execArgs, { cwd: WORKSPACE_DIR, env: safeEnv, timeout: timeoutMs, maxBuffer }, (err, stdout, stderr) => {
+      if (err) {
+        if (isNpm) sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
+        if (err.killed) return m.reply(`\`\`\`⏱️ Timeout: Eksekusi ${check.cmd} melebihi ${Math.round(timeoutMs / 1000)} detik.\`\`\``);
+        const detail = (stderr || stdout || err.message || "").trim().slice(0, 3500);
+        return m.reply(`\`\`\`ERROR\n\n${detail}\`\`\``);
+      }
+
+      if (isNpm) sock.sendMessage(m.from, { react: { text: "✅", key: m.key } }).catch(() => {});
+      const combined = [stdout, stderr].filter(Boolean).join("\n").trim();
+      if (!combined) return m.reply("```Eksekusi sandbox sukses tanpa output.```");
+      const out = (stdout || "").trim() || combined;
       const truncated = out.length > 3500 ? `${out.slice(0, 3500)}\n\n... (output dipotong)` : out;
       return m.reply(`\`\`\`${truncated}\`\`\``);
     });

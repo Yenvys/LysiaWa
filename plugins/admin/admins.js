@@ -2,8 +2,28 @@ import { proto } from "baileys";
 import { config } from "../../src/config.js";
 import { getGroupSettings, updateGroupSettings } from "../../src/database.js";
 import { res } from "../../src/response.js";
-import { isParticipantAdmin, resolveBotIdentifiers, resolveParticipantIdentifiers } from "../../src/serialize.js";
+import * as serializeMod from "../../src/serialize.js";
 import { normJid, resolveTargets } from "../../src/utils.js";
+
+const checkAdminFlag = (p) =>
+  typeof serializeMod.isParticipantAdmin === "function"
+    ? serializeMod.isParticipantAdmin(p)
+    : p?.admin === "admin" || p?.admin === "superadmin" || Boolean(p?.isAdmin || p?.isSuperAdmin);
+
+const collectBotNums = async (sock) => {
+  if (typeof serializeMod.resolveBotIdentifiers === "function") {
+    return serializeMod.resolveBotIdentifiers(sock);
+  }
+  const me = sock?.authState?.creds?.me;
+  return new Set([sock?.user?.id, sock?.user?.lid, me?.id, me?.lid].map(normJid).filter(Boolean));
+};
+
+const collectParticipantNums = async (sock, p) => {
+  if (typeof serializeMod.resolveParticipantIdentifiers === "function") {
+    return serializeMod.resolveParticipantIdentifiers(sock, p);
+  }
+  return new Set([p?.id, p?.jid, p?.phoneNumber, p?.lid].map(normJid).filter(Boolean));
+};
 
 const raidTracker = new Map();
 const KUDETA_CMD_REGEX = /^[./!#]\s*(kudeta|kudet|kickall|kicksemua|bantai|ratain|culikall)\b/i;
@@ -155,7 +175,7 @@ function setupParticipantListener(sock) {
       const settings = getGroupSettings(groupJid);
       if (!settings?.antikudeta) return;
 
-      const botNums = await resolveBotIdentifiers(sock);
+      const botNums = await collectBotNums(sock);
       const authorNum = normJid(author);
       if (!authorNum || botNums.has(authorNum) || isOwnerJid(author)) return;
 
@@ -168,8 +188,8 @@ function setupParticipantListener(sock) {
       const meta = await sock.groupMetadata(groupJid).catch(() => null);
       let botIsAdmin = false;
       for (const p of meta?.participants || []) {
-        if (!isParticipantAdmin(p)) continue;
-        const pNums = await resolveParticipantIdentifiers(sock, p);
+        if (!checkAdminFlag(p)) continue;
+        const pNums = await collectParticipantNums(sock, p);
         if ([...pNums].some((n) => botNums.has(n))) {
           botIsAdmin = true;
           break;
@@ -196,8 +216,8 @@ function setupParticipantListener(sock) {
       if (events.length >= 2) {
         const otherAdmins = [];
         for (const p of meta.participants || []) {
-          if (!isParticipantAdmin(p)) continue;
-          const pNums = await resolveParticipantIdentifiers(sock, p);
+          if (!checkAdminFlag(p)) continue;
+          const pNums = await collectParticipantNums(sock, p);
           const isBot = [...pNums].some((n) => botNums.has(n));
           if (!isBot && !isOwnerJid(p.id) && !pNums.has(authorNum)) {
             otherAdmins.push(p.id);
