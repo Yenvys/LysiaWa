@@ -7,7 +7,9 @@ import {
   muteGroupMember,
   unmuteGroupMember,
 } from "../../src/database.js";
+import { groupCache } from "../../src/helper.js";
 import { res } from "../../src/response.js";
+import * as serializeMod from "../../src/serialize.js";
 import { normJid, resolveTargets } from "../../src/utils.js";
 
 const isOwnerJid = (jid) => {
@@ -113,9 +115,9 @@ const kickPlugin = {
 
     const botNum = normJid(sock.user?.id);
     const botLid = normJid(sock.user?.lid);
-    const targets = resolveTargets(m, m.query);
+    const rawTargets = resolveTargets(m, m.query);
 
-    if (!targets.length) {
+    if (!rawTargets.length) {
       return m.reply(
         res.format(
           m.prefix,
@@ -127,6 +129,11 @@ const kickPlugin = {
       );
     }
 
+    const targets =
+      typeof serializeMod.resolveGroupTargetJids === "function"
+        ? await serializeMod.resolveGroupTargetJids(sock, m.from, rawTargets, { quoted: m.quoted })
+        : rawTargets;
+
     const validTargets = targets.filter((t) => {
       const n = normJid(t);
       return n !== botNum && n !== botLid && !isOwnerJid(t);
@@ -136,6 +143,7 @@ const kickPlugin = {
 
     try {
       await sock.groupParticipantsUpdate(m.from, validTargets, "remove");
+      groupCache.delete(m.from);
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
     } catch (e) {
       console.error("[KICK_MEMBER_ERR]", e);
@@ -434,17 +442,40 @@ const delPlugin = {
 
     try {
       const isBotMsg = Boolean(m.quoted.fromMe);
+      const wireParticipant = m.quoted.key?.participant || m.quoted.participant || m.quoted.sender;
       const deleteKey = m.quoted.key?.id
-        ? m.quoted.key
+        ? {
+            remoteJid: m.quoted.key.remoteJid || m.from,
+            fromMe: Boolean(m.quoted.key.fromMe),
+            id: m.quoted.key.id,
+            ...(!m.quoted.key.fromMe && wireParticipant ? { participant: wireParticipant } : {}),
+          }
         : {
             remoteJid: m.from,
             fromMe: isBotMsg,
             id: m.quoted.id,
-            ...(!isBotMsg && m.quoted.sender ? { participant: m.quoted.sender } : {}),
+            ...(!isBotMsg && wireParticipant ? { participant: wireParticipant } : {}),
           };
-      await sock.sendMessage(m.from, { delete: deleteKey });
-    } catch {
-      m.reply(res.error("Gagal menghapus pesan. Pastikan bot adalah admin grup."));
+
+      try {
+        await sock.sendMessage(m.from, { delete: deleteKey });
+      } catch (firstErr) {
+        if (!deleteKey.fromMe && wireParticipant && typeof serializeMod.resolveGroupTargetJids === "function") {
+          const [resolvedParticipant] = await serializeMod.resolveGroupTargetJids(sock, m.from, [wireParticipant], {
+            quoted: m.quoted,
+          });
+          if (resolvedParticipant && resolvedParticipant !== deleteKey.participant) {
+            await sock.sendMessage(m.from, {
+              delete: { ...deleteKey, participant: resolvedParticipant },
+            });
+            return;
+          }
+        }
+        throw firstErr;
+      }
+    } catch (err) {
+      console.error("[DEL_ERR]", err?.message || err);
+      m.reply(res.error(`Gagal menghapus pesan: ${err?.message || "Pastikan bot adalah admin grup."}`));
     }
   },
 };

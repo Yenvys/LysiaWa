@@ -87,6 +87,64 @@ export async function resolveParticipantIdentifiers(sock, p) {
 export const isParticipantAdmin = (p) =>
   p?.admin === "admin" || p?.admin === "superadmin" || Boolean(p?.isAdmin || p?.isSuperAdmin);
 
+/**
+ * Resolves user-supplied/mentioned/quoted JIDs to each member's exact `p.id`
+ * from group metadata (preserving @lid vs @s.whatsapp.net addressingMode).
+ */
+export async function resolveGroupTargetJids(sock, groupJid, rawTargets = [], { quoted = null } = {}) {
+  if (!groupJid?.endsWith("@g.us")) return rawTargets.filter(Boolean);
+
+  let metadata = groupCache.get(groupJid);
+  if (!metadata || Date.now() - (metadata._cachedAt || 0) >= GROUP_CACHE_TTL) {
+    metadata = await sock.groupMetadata(groupJid).catch(() => metadata || null);
+    if (metadata) {
+      metadata._cachedAt = Date.now();
+      groupCache.set(groupJid, metadata);
+    }
+  }
+
+  const participants = metadata?.participants || [];
+  if (!participants.length) return rawTargets.filter(Boolean);
+
+  const participantByNum = new Map();
+  for (const p of participants) {
+    const pNums = await resolveParticipantIdentifiers(sock, p);
+    for (const n of pNums) {
+      if (!participantByNum.has(n)) participantByNum.set(n, p.id);
+    }
+  }
+
+  // When replying without mentions, check both quoted.participant (wire JID) and quoted.sender as one target
+  const targetGroups =
+    quoted && rawTargets.length === 1 && rawTargets[0] === quoted.sender && quoted.participant
+      ? [[quoted.participant, quoted.sender]]
+      : rawTargets.filter(Boolean).map((t) => [t]);
+
+  const out = [];
+  const seen = new Set();
+  for (const group of targetGroups) {
+    let resolvedId = null;
+    for (const candidate of group) {
+      if (!candidate) continue;
+      const tNums = await resolveParticipantIdentifiers(sock, candidate);
+      for (const n of tNums) {
+        if (participantByNum.has(n)) {
+          resolvedId = participantByNum.get(n);
+          break;
+        }
+      }
+      if (resolvedId) break;
+    }
+    const finalJid = resolvedId || group[0];
+    if (finalJid && !seen.has(finalJid)) {
+      seen.add(finalJid);
+      out.push(finalJid);
+    }
+  }
+
+  return out;
+}
+
 export async function serialize(sock, m) {
   if (!m) return m;
 
@@ -180,34 +238,52 @@ export async function serialize(sock, m) {
       const qType = getContentType(qMessage);
       const qMsg = qMessage?.[qType] || qMessage;
 
-      const botJid = jidNormalizedUser(sock.user?.id);
-      let qJid = contextInfo.participant || rawQuoted?.key?.participant;
-      if (qJid?.endsWith("@lid")) qJid = (await getLidMapping(qJid)) || qJid;
+      const botNums = await resolveBotIdentifiers(sock);
+      const botJid = jidNormalizedUser(sock.user?.id || sock.user?.lid);
+      const rawParticipant = rawQuoted?.key?.participant || contextInfo.participant || "";
+      let qJid = rawParticipant;
+      if (qJid?.endsWith("@lid")) {
+        const normLid = jidNormalizedUser(qJid);
+        const mapped =
+          getLidMapping(normLid) ||
+          (await sock?.signalRepository?.lidMapping?.getPNForLID?.(normLid).catch(() => null));
+        if (mapped) qJid = mapped;
+      }
 
+      const rawQNums = new Set([normJid(rawParticipant), normJid(qJid)].filter(Boolean));
       let isQuotedFromMe = false;
       if (rawQuoted?.key?.fromMe !== undefined) {
         isQuotedFromMe = Boolean(rawQuoted.key.fromMe);
-      } else if (qJid) {
-        isQuotedFromMe = jidNormalizedUser(qJid) === botJid;
+      } else if (rawQNums.size) {
+        isQuotedFromMe = [...rawQNums].some((n) => botNums.has(n));
       } else if (!m.isGroup) {
         isQuotedFromMe = stanzaId?.startsWith("3EB0") || stanzaId?.startsWith("BAE5") || !m.fromMe;
       }
 
-      const quotedKey = {
-        remoteJid: m.from,
-        fromMe: isQuotedFromMe,
-        id: stanzaId,
-        ...(m.isGroup && !isQuotedFromMe && (qJid || contextInfo.participant)
-          ? { participant: qJid || contextInfo.participant }
-          : {}),
-      };
+      // Preserve the exact wire participant JID (e.g. @lid in LID groups) so WhatsApp accepts revokes/replies
+      const exactWireParticipant = rawQuoted?.key?.participant || contextInfo.participant || qJid;
+      const quotedKey = rawQuoted?.key?.id
+        ? {
+            remoteJid: rawQuoted.key.remoteJid || m.from,
+            fromMe: Boolean(rawQuoted.key.fromMe),
+            id: rawQuoted.key.id,
+            ...(rawQuoted.key.participant ? { participant: rawQuoted.key.participant } : {}),
+          }
+        : {
+            remoteJid: m.from,
+            fromMe: isQuotedFromMe,
+            id: stanzaId,
+            ...(m.isGroup && !isQuotedFromMe && exactWireParticipant
+              ? { participant: exactWireParticipant }
+              : {}),
+          };
 
       m.quoted = {
         id: stanzaId,
         fromMe: isQuotedFromMe,
         key: quotedKey,
         remoteJid: m.from,
-        participant: contextInfo.participant || (isQuotedFromMe ? botJid : undefined),
+        participant: contextInfo.participant || rawQuoted?.key?.participant || (isQuotedFromMe ? botJid : undefined),
         sender: isQuotedFromMe ? botJid : (qJid ? jidNormalizedUser(qJid) : (!m.isGroup ? m.sender : undefined)),
         type: qType,
         mtype: qType,

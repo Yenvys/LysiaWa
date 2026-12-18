@@ -289,6 +289,13 @@ export class Handler {
       }
     }
 
+    // Invalidate group cache on group updates
+    sock.ev.on("groups.update", (updates) => {
+      for (const u of updates || []) {
+        if (u?.id) groupCache.delete(u.id);
+      }
+    });
+
     // Group Participant Update (invalidate cache on role/membership changes + Welcome/Goodbye)
     sock.ev.on("group-participants.update", async ({ id, participants, action }) => {
       try {
