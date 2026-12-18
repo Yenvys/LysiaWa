@@ -13,7 +13,7 @@ import {
   deleteAfk,
   isMemberMuted,
 } from "./database.js";
-import { serialize } from "./serialize.js";
+import { serialize, refreshGroupAdminFlags } from "./serialize.js";
 import { config } from "./config.js";
 import DATA_PATHS from "./paths.js";
 import { groupCache, saveViewOnceMessage, getRawMessageFromStoreById, getMessageFromStoreById } from "./helper.js";
@@ -295,14 +295,22 @@ export class Handler {
         if (u?.id) groupCache.delete(u.id);
       }
     });
+    sock.ev.on("groups.upsert", (groups) => {
+      for (const g of groups || []) {
+        if (g?.id) groupCache.delete(g.id);
+      }
+    });
 
     // Group Participant Update (invalidate cache on role/membership changes + Welcome/Goodbye)
     sock.ev.on("group-participants.update", async ({ id, participants, action }) => {
       try {
         if (id) groupCache.delete(id);
+        if (action !== "add" && action !== "remove") return;
 
         const settings = await getGroupSettings(id);
-        if (!settings?.isWhitelist || (!settings.welcome && !settings.goodbye)) return;
+        if (!settings?.isWhitelist) return;
+        const needsAnnounce = (action === "add" && settings.welcome && this.welcome) || (action === "remove" && settings.goodbye && this.goodbye);
+        if (!needsAnnounce) return;
 
         const metadata = await sock.groupMetadata(id).catch(() => ({ subject: "Grup" }));
         if (metadata?.participants) {
@@ -591,6 +599,10 @@ export class Handler {
       // Jalankan eksekusi command secara async non-blocking agar command lambat tidak menahan pesan lain di antrean
       void (async () => {
         try {
+          if (m.isGroup && (!m.isBotAdmin || !m.isAdmin) && m._groupMetaCachedAt) {
+            await refreshGroupAdminFlags(sock, m);
+          }
+
           await plugin.exec(m, {
             sock,
             handler: this,

@@ -87,6 +87,59 @@ export async function resolveParticipantIdentifiers(sock, p) {
 export const isParticipantAdmin = (p) =>
   p?.admin === "admin" || p?.admin === "superadmin" || Boolean(p?.isAdmin || p?.isSuperAdmin);
 
+async function fetchGroupMetadataFresh(sock, groupJid, timeoutMs = 8000) {
+  const metadata = await Promise.race([
+    sock.groupMetadata(groupJid).catch(() => null),
+    new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+  ]);
+  if (metadata) {
+    metadata._cachedAt = Date.now();
+    groupCache.set(groupJid, metadata);
+    setImmediate(() => {
+      saveMetadata(groupJid, metadata.subject, metadata.desc?.toString(), metadata.participants);
+    });
+  }
+  return metadata;
+}
+
+async function applyGroupMetadataFlags(sock, m, metadata) {
+  m.isAdmin = false;
+  m.isBotAdmin = false;
+  if (!metadata) return;
+
+  m.groupName = metadata.subject;
+  const botNums = await resolveBotIdentifiers(sock);
+  const senderNums = new Set(
+    [normJid(m.sender), normJid(m.key?.participant), normJid(m.key?.participantAlt)].filter(Boolean)
+  );
+
+  for (const p of metadata.participants || []) {
+    if (!isParticipantAdmin(p)) continue;
+    const pNums = await resolveParticipantIdentifiers(sock, p);
+    for (const n of pNums) {
+      if (senderNums.has(n)) m.isAdmin = true;
+      if (botNums.has(n)) m.isBotAdmin = true;
+    }
+    if (m.isAdmin && m.isBotAdmin) break;
+  }
+}
+
+/**
+ * Refreshes group admin/botAdmin flags directly from WhatsApp when cached
+ * metadata may be stale (e.g., bot promoted while running).
+ */
+export async function refreshGroupAdminFlags(sock, m, { minStaleMs = 3000 } = {}) {
+  if (!m?.isGroup || !sock || !m._groupMetaCachedAt) return m;
+  if (Date.now() - m._groupMetaCachedAt < minStaleMs) return m;
+
+  const metadata = await fetchGroupMetadataFresh(sock, m.from, 5000);
+  if (metadata) {
+    m._groupMetaCachedAt = 0;
+    await applyGroupMetadataFlags(sock, m, metadata);
+  }
+  return m;
+}
+
 /**
  * Resolves user-supplied/mentioned/quoted JIDs to each member's exact `p.id`
  * from group metadata (preserving @lid vs @s.whatsapp.net addressingMode).
@@ -325,42 +378,19 @@ export async function serialize(sock, m) {
 
   m.isAdmin = false;
   m.isBotAdmin = false;
+  m._groupMetaCachedAt = 0;
 
   if (m.isGroup) {
     const cached = groupCache.get(m.from);
     let metadata = cached && Date.now() - cached._cachedAt < GROUP_CACHE_TTL ? cached : null;
 
-    if (!metadata) {
-      metadata = await Promise.race([
-        sock.groupMetadata(m.from).catch(() => null),
-        new Promise((resolve) => setTimeout(() => resolve(null), 8000)),
-      ]);
-      if (metadata) {
-        metadata._cachedAt = Date.now();
-        groupCache.set(m.from, metadata);
-        setImmediate(() => {
-          saveMetadata(m.from, metadata.subject, metadata.desc?.toString(), metadata.participants);
-        });
-      }
-    }
-
     if (metadata) {
-      m.groupName = metadata.subject;
-      const botNums = await resolveBotIdentifiers(sock);
-      const senderNums = new Set(
-        [normJid(m.sender), normJid(m.key?.participant), normJid(m.key?.participantAlt)].filter(Boolean)
-      );
-
-      for (const p of metadata.participants || []) {
-        if (!isParticipantAdmin(p)) continue;
-        const pNums = await resolveParticipantIdentifiers(sock, p);
-        for (const n of pNums) {
-          if (senderNums.has(n)) m.isAdmin = true;
-          if (botNums.has(n)) m.isBotAdmin = true;
-        }
-        if (m.isAdmin && m.isBotAdmin) break;
-      }
+      m._groupMetaCachedAt = metadata._cachedAt || Date.now();
+    } else {
+      metadata = await fetchGroupMetadataFresh(sock, m.from, 8000);
     }
+
+    await applyGroupMetadataFlags(sock, m, metadata);
   }
 
   setImmediate(() => {
