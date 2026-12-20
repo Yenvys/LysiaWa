@@ -8,7 +8,7 @@ import {
 import { res } from "../../src/response.js";
 import { formatToWhatsApp, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
 
-const VALID_PROVIDERS = new Set(["dahl", "gemini", "deepseek", "claude", "openai"]);
+const VALID_PROVIDERS = new Set(["dahl", "gemini", "claude", "openai"]);
 
 function resolveModelShortcut(provider, rawModel) {
   const m = String(rawModel || "").trim();
@@ -31,8 +31,6 @@ function buildStatusText(pfx) {
     `   Key: \`${maskKey(cfg.dahl.apiKey)}\``,
     `${mark(ready.gemini)} *Gemini* — \`${cfg.gemini.model}\` (Audio: \`${cfg.gemini.audioModel}\`)`,
     `   Key: \`${maskKey(cfg.gemini.apiKey)}\``,
-    `${mark(ready.deepseek)} *DeepSeek* — \`${cfg.deepseek.model}\` (${modeNote.deepseek})`,
-    `   Key: \`${maskKey(cfg.deepseek.apiKey)}\``,
     `${mark(ready.claude)} *Claude* — \`${cfg.claude.model}\` (${modeNote.claude})`,
     `   Key: \`${maskKey(cfg.claude.apiKey)}\``,
     `${mark(ready.openai)} *OpenAI-Compat* — \`${cfg.openai.model || "-"}\``,
@@ -40,8 +38,8 @@ function buildStatusText(pfx) {
     "",
     "*Perintah Owner:*",
     `• \`${pfx}airoute setkey dahl <API_KEY>\` *(chat pribadi)*`,
-    `• \`${pfx}airoute use dahl minimax\` *(atau deepseek / glm / nama model)*`,
-    `• \`${pfx}airoute use deepseek\` / \`${pfx}airoute use claude\` / \`${pfx}airoute use gemini\` / \`${pfx}airoute use auto\``,
+    `• \`${pfx}airoute use dahl minimax\` *(atau glm / nama model)*`,
+    `• \`${pfx}airoute use claude\` / \`${pfx}airoute use gemini\` / \`${pfx}airoute use auto\``,
     `• \`${pfx}dahl <pertanyaan>\` atau \`${pfx}ask <pertanyaan>\``,
   ].join("\n");
 }
@@ -49,7 +47,7 @@ function buildStatusText(pfx) {
 export default {
   cmd: ["airoute", "router", "dahl", "ask"],
   category: "ai",
-  desc: "AI Model Router (Dahl MiniMax/DeepSeek/GLM, Gemini, Claude, OpenAI-compat)",
+  desc: "AI Model Router (Dahl MiniMax/GLM, Gemini, Claude, OpenAI-compat)",
   exec: async (m, { sock, args, command, isOwner }) => {
     const pfx = m.prefix ?? ".";
     const cmd = (command || "").toLowerCase();
@@ -74,9 +72,9 @@ export default {
           return m.reply(
             res.format(
               pfx,
-              "airoute setkey <dahl|gemini|deepseek|claude|openai> <API_KEY> [baseUrl]",
-              ["setkey dahl dahl_xxx", "setkey gemini AIza...", "setkey deepseek sk-xxx"],
-              "Key disimpan lokal di data/config/ai_router.json (tidak masuk git). DeepSeek & Claude juga otomatis pakai sesi .ds / .claude jika key kosong.",
+              "airoute setkey <dahl|gemini|claude|openai> <API_KEY> [baseUrl]",
+              ["setkey dahl dahl_xxx", "setkey gemini AIza..."],
+              "Key disimpan lokal di data/config/ai_router.json (tidak masuk git). Claude juga otomatis pakai sesi .claude jika key kosong.",
               "Simpan API Key Provider AI"
             )
           );
@@ -96,9 +94,9 @@ export default {
           return m.reply(
             res.format(
               pfx,
-              "airoute use <auto|dahl|gemini|deepseek|claude|openai> [model]",
-              ["use dahl minimax", "use dahl deepseek", "use deepseek", "use claude", "use gemini", "use auto"],
-              "Shortcut model Dahl: `minimax` (MiniMax M2.7), `deepseek` (DeepSeek V4), `glm` (GLM 5.3).",
+              "airoute use <auto|dahl|gemini|claude|openai> [model]",
+              ["use dahl minimax", "use dahl glm", "use claude", "use gemini", "use auto"],
+              "Shortcut model Dahl: `minimax` (MiniMax M2.7), `glm` (GLM 5.3).",
               "Ganti Provider / Model AI Aktif"
             )
           );

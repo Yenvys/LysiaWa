@@ -93,6 +93,15 @@ function validateSandboxCommand(rawQuery) {
   return { ok: true, cmd, args };
 }
 
+async function replyFull(m, text, { code = false } = {}) {
+  const str = String(text);
+  const chunkSize = 60000;
+  for (let i = 0; i < str.length || i === 0; i += chunkSize) {
+    const part = str.slice(i, i + chunkSize);
+    await m.reply(code ? `\`\`\`${part}\`\`\`` : part);
+  }
+}
+
 const evalPlugin = {
   cmd: ["eval", ">"],
   category: "owner",
@@ -113,10 +122,13 @@ const evalPlugin = {
         new Promise((_, reject) => setTimeout(() => reject(new Error("⏱️ Timeout: Eksekusi melebihi 10 detik.")), 10000)),
       ]);
 
-      const output = typeof result !== "string" ? util.inspect(result, { depth: 1 }) : result;
-      await m.reply(String(output));
+      const output =
+        typeof result !== "string"
+          ? util.inspect(result, { depth: null, maxArrayLength: null, maxStringLength: null })
+          : result;
+      await replyFull(m, output);
     } catch (e) {
-      await m.reply(String(e));
+      await replyFull(m, e);
     }
   },
 };
@@ -194,8 +206,7 @@ const execPlugin = {
         : lines.join("\n");
 
       if (!content.trim()) return m.reply("```(File kosong)```");
-      const truncated = content.length > 3500 ? `${content.slice(0, 3500)}\n\n... (output dipotong, pakai rentang baris misal: cat ${fileArg} 1-80)` : content;
-      return m.reply(`\`\`\`${truncated}\`\`\``);
+      return replyFull(m, content, { code: true });
     }
 
     if (trimmed === "tree" || trimmed.startsWith("tree ")) {
@@ -242,22 +253,21 @@ const execPlugin = {
     }
 
     const timeoutMs = isNpm ? 120_000 : 10_000;
-    const maxBuffer = isNpm ? 4 * 1024 * 1024 : 1024 * 256;
+    const maxBuffer = 16 * 1024 * 1024;
 
     execFile(execBin, execArgs, { cwd: WORKSPACE_DIR, env: safeEnv, timeout: timeoutMs, maxBuffer }, (err, stdout, stderr) => {
       if (err) {
         if (isNpm) sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
         if (err.killed) return m.reply(`\`\`\`⏱️ Timeout: Eksekusi ${check.cmd} melebihi ${Math.round(timeoutMs / 1000)} detik.\`\`\``);
-        const detail = (stderr || stdout || err.message || "").trim().slice(0, 3500);
-        return m.reply(`\`\`\`ERROR\n\n${detail}\`\`\``);
+        const detail = (stderr || stdout || err.message || "").trim();
+        return replyFull(m, `ERROR\n\n${detail}`, { code: true });
       }
 
       if (isNpm) sock.sendMessage(m.from, { react: { text: "✅", key: m.key } }).catch(() => {});
       const combined = [stdout, stderr].filter(Boolean).join("\n").trim();
       if (!combined) return m.reply("```Eksekusi sandbox sukses tanpa output.```");
       const out = (stdout || "").trim() || combined;
-      const truncated = out.length > 3500 ? `${out.slice(0, 3500)}\n\n... (output dipotong)` : out;
-      return m.reply(`\`\`\`${truncated}\`\`\``);
+      return replyFull(m, out, { code: true });
     });
   },
 };

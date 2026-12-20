@@ -337,11 +337,15 @@ export async function downloadAndSendInstagram(sock, m, url, { quiet = false, wi
     const videoFmt = findVideoFormat(data);
     const imageFmts = findImageFormats(data);
     const hasSlides = Boolean(data.slides?.length);
+    const hasImageSlide = hasSlides && data.slides.some((s) => s.type !== "video");
+    const audioUrl = findAudioUrl(data);
     let videoBuffer = null;
+    let sentImages = false;
 
-    if (hasSlides && (data.isCarousel || data.slides.length > 1 || !videoFmt)) {
+    if (hasSlides && (data.isCarousel || data.slides.length > 1 || hasImageSlide || !videoFmt)) {
       const slideRes = await sendSlidesFromOm(sock, m, data, capt.trim());
       videoBuffer = slideRes.firstVideoBuffer;
+      sentImages = hasImageSlide || imageFmts.length > 0;
     } else if (videoFmt) {
       videoBuffer = await omDownloader.downloadBuffer(videoFmt.dl, { cookies: data.sessionCookies });
       await sock.sendMessage(
@@ -351,21 +355,22 @@ export async function downloadAndSendInstagram(sock, m, url, { quiet = false, wi
       );
     } else if (imageFmts.length) {
       await sendSlidesFromOm(sock, m, data, capt.trim());
+      sentImages = true;
     } else {
       throw new Error("Tidak ada berkas video atau foto yang dapat diunduh.");
     }
 
-    if (withAudio) {
+    if (withAudio || (sentImages && Boolean(audioUrl))) {
       const sentAudio = await sendSocialAudio(sock, m, {
-        audioUrl: findAudioUrl(data),
+        audioUrl,
         cookies: data.sessionCookies,
-        videoBuffer,
+        videoBuffer: withAudio ? videoBuffer : null,
         title: data.title || data.author || "Instagram Audio",
       }).catch((err) => {
         console.warn("[IG_AUDIO_WARN]", err.message);
         return false;
       });
-      if (!sentAudio && !quiet) {
+      if (withAudio && !sentAudio && !quiet) {
         await m.reply(res.warn("Media Instagram berhasil diunduh, namun audio tidak tersedia pada postingan ini."));
       }
     }
@@ -413,14 +418,17 @@ export async function downloadAndSendTikTok(sock, m, url, { quiet = false, withA
       const capt = `*TIKTOK DOWNLOADER*\n> *Author:* ${data.author || "Unknown"}\n> ${data.title ? data.title.slice(0, 300) : ""}`;
       const videoFmt = findVideoFormat(data);
       const imageFmts = findImageFormats(data);
+      const hasImageSlide = Boolean(data.slides?.some((s) => s.type !== "video"));
+      const audioUrl = findAudioUrl(data);
 
       if (data.slides?.length || (!videoFmt && imageFmts.length)) {
         const slideRes = await sendSlidesFromOm(sock, m, data, capt.trim());
-        if (withAudio) {
+        const sentImages = hasImageSlide || imageFmts.length > 0;
+        if (withAudio || (sentImages && Boolean(audioUrl))) {
           await sendSocialAudio(sock, m, {
-            audioUrl: findAudioUrl(data),
+            audioUrl,
             cookies: data.sessionCookies,
-            videoBuffer: slideRes.firstVideoBuffer,
+            videoBuffer: withAudio ? slideRes.firstVideoBuffer : null,
             title: data.title || data.author || "TikTok Audio",
           }).catch((err) => console.warn("[TT_SLIDE_AUDIO_WARN]", err.message));
         }
@@ -475,10 +483,10 @@ export async function downloadAndSendTikTok(sock, m, url, { quiet = false, withA
       }
     }
 
-    if (withAudio) {
+    if (withAudio || (photoLinks.length > 0 && Boolean(data.music))) {
       await sendSocialAudio(sock, m, {
         audioUrl: data.music || "",
-        videoBuffer: fallbackVideoBuf,
+        videoBuffer: withAudio ? fallbackVideoBuf : null,
         title: data.title || data.author || "TikTok Audio",
       }).catch((err) => console.warn("[TT_FALLBACK_AUDIO_WARN]", err.message));
     }
@@ -732,6 +740,14 @@ export async function downloadAndSendThreads(sock, m, targetUrl, { quiet = false
         }
         if (omData.slides?.length) {
           await sendSlidesFromOm(sock, m, omData, `*THREADS DOWNLOADER*\n\n_Diproses dari ${sourceLabel}._`);
+          const audioUrl = findAudioUrl(omData);
+          if (audioUrl && omData.slides.some((s) => s.type !== "video")) {
+            await sendSocialAudio(sock, m, {
+              audioUrl,
+              cookies: omData.sessionCookies,
+              title: omData.title || omData.author || "Threads Audio",
+            }).catch((err) => console.warn("[THREADS_AUDIO_WARN]", err.message));
+          }
           await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
           return true;
         }

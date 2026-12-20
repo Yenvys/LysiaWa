@@ -20,6 +20,7 @@ import { execFile } from "node:child_process";
 import config from "./config.js";
 import DATA_PATHS from "./paths.js";
 import { recordViewOnceSnapshot } from "./lib/viewOnce.js";
+import { isThreatRawMessage } from "./defender.js";
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -417,6 +418,7 @@ export const store = {
       let added = false;
       for (const msg of messages) {
         if (!msg.key?.id || !msg.message) continue;
+        if (isThreatRawMessage(msg)) continue;
         this.messages.set(msg.key.id, msg.message);
         this.rawMessages.set(msg.key.id, msg);
         added = true;

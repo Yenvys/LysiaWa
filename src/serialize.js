@@ -15,9 +15,11 @@ const VIEW_ONCE_TYPES = new Set([
   "documentWithCaptionMessage",
 ]);
 
+const MAX_UNWRAP_DEPTH = 8;
+
 function unwrapMessage(msg) {
   let content = msg;
-  while (content && typeof content === "object") {
+  for (let depth = 0; depth < MAX_UNWRAP_DEPTH && content && typeof content === "object"; depth++) {
     if (content.deviceSentMessage?.message) {
       content = content.deviceSentMessage.message;
       continue;
@@ -274,7 +276,7 @@ export async function serialize(sock, m) {
       const rawQuoted = getRawMessageFromStoreById(stanzaId);
       const rawQuotedMsg = rawQuoted?.message || getMessageFromStoreById(stanzaId) || quotedHeader;
       let checkVo = rawQuotedMsg;
-      while (checkVo && typeof checkVo === "object") {
+      for (let depth = 0; depth < MAX_UNWRAP_DEPTH && checkVo && typeof checkVo === "object"; depth++) {
         if (checkVo.deviceSentMessage?.message) checkVo = checkVo.deviceSentMessage.message;
         else if (checkVo.ephemeralMessage?.message) checkVo = checkVo.ephemeralMessage.message;
         else break;

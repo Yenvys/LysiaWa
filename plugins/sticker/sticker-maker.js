@@ -79,15 +79,11 @@ const sticker = {
         Boolean(qMsgObj?.albumMessage) ||
         Boolean(qFakeMsg?.albumMessage) ||
         Boolean(m.quoted.albumMessage) ||
-        (Array.isArray(m.quoted.messages) && m.quoted.messages.length > 1) ||
-        (Array.isArray(m.quoted.medias) && m.quoted.medias.length > 1) ||
-        (Array.isArray(m.quoted.album) && m.quoted.album.length > 1) ||
-        (Boolean(cachedAlbum?.isAlbum) &&
-          (cachedAlbum.parentId === qId || m.quoted.mtype === "albumMessage" || m.quoted.type === "albumMessage" || isExplicitSpackCmd));
+        (Boolean(cachedAlbum?.isAlbum) && cachedAlbum.parentId === qId);
 
-      const detectedAlbum = getAlbumMessages(m.from, qId, m.quoted);
-
-      if (isAlbumReply || (detectedAlbum && detectedAlbum.length > 1) || isExplicitSpackCmd) {
+      // Only expand into a sticker pack when replying directly to the albumMessage (or using .spack/.stickerpack)
+      if (isAlbumReply || isExplicitSpackCmd) {
+        const detectedAlbum = getAlbumMessages(m.from, qId, m.quoted);
         if (detectedAlbum && Array.isArray(detectedAlbum) && detectedAlbum.length > 0) {
           targetMessages = detectedAlbum;
         } else if (cachedAlbum && Array.isArray(cachedAlbum.messages) && cachedAlbum.messages.length > 0) {

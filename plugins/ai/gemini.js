@@ -214,7 +214,7 @@ async function runGemini(m, sock, command = "gemini", { isAutoReply = false } = 
         rawText = response?.text?.trim() || "";
       } catch (gemErr) {
         if (attachedMedia) throw gemErr;
-        // Seamless text failover to AI Router (Dahl / DeepSeek / Claude) if Gemini hits quota/limit
+        // Seamless text failover to AI Router (Dahl / Claude / OpenAI) if Gemini hits quota/limit
         const histContext = history
           .slice(-6)
           .map((h) => `${h.role === "user" ? "User" : "Assistant"}: ${h.parts?.[0]?.text || ""}`)

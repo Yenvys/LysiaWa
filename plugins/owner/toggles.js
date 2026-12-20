@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { res } from "../../src/response.js";
-import { getDefenseConfig } from "../../src/defender.js";
+import { getDefenseConfig, getDefenseStats } from "../../src/defender.js";
 import DATA_PATHS from "../../src/paths.js";
 import { setnamebotPlugin, setppPlugin } from "./system.js";
 
@@ -176,12 +176,17 @@ const defensePlugin = {
         return m.reply(res.success("Sistem pertahanan bot berhasil dinonaktifkan."));
       }
 
+      const stats = getDefenseStats();
+      const extraInfo = stats.blockedCount
+        ? `\n• *Serangan Diblokir:* ${stats.blockedCount} (terakhir: ${stats.lastReason || "-"})`
+        : "";
       return m.reply(
         res.format(
           m.prefix,
           `${command} <on/off>`,
           ["on", "off"],
-          `Status pertahanan saat ini: ${config.active ? "Aktif" : "Nonaktif ⚠️"}`,
+          `Status pertahanan saat ini: ${config.active ? "Aktif" : "Nonaktif ⚠️"}\n` +
+            `• Proteksi: Anti-NativeFlow/Interactive, Anti-Virtex/NullByte, Anti-Location/Order/Duration Spoof, Anti-Mention/Nesting, Anti-Flood (>60k char / spam), & Notif Owner${extraInfo}`,
           "Mengatur status sistem pertahanan (Defense) bot"
         )
       );

@@ -621,7 +621,7 @@ export function formatTimedLinesAsLrc(timedLines = []) {
 
 /**
  * Summarizes local FFmpeg audioEnergy into 0.25s buckets + detected onset peaks
- * so any text LLM in aiRouter (Dahl / DeepSeek / Claude / Gemini / OpenAI) sees
+ * so any text LLM in aiRouter (Dahl / Claude / Gemini / OpenAI) sees
  * real silences, intros, vocal entrances, and beat peaks.
  */
 export function summarizeAudioEnergyTimeline(energy, fps = LK_FPS) {
@@ -665,7 +665,7 @@ export function filterSingableLines(lines) {
 }
 
 /**
- * Fallback musical rhythm estimator via active text AI Router (Dahl / Gemini / DeepSeek / Claude)
+ * Fallback musical rhythm estimator via active text AI Router (Dahl / Gemini / Claude / OpenAI)
  * guided by real FFmpeg audio energy + onset peaks when audio-level AI is unavailable or rate-limited.
  */
 export async function estimateMusicalTimingsWithAi(plainLines, duration, energy = null) {
@@ -721,7 +721,7 @@ export async function estimateMusicalTimingsWithAi(plainLines, duration, energy 
 /**
  * Unified AI Router synced-lyrics generator & aligner (similar to .summarize, powered by aiRouter):
  * 1. Tries multimodal audio listening (`routeAudio`) to align or transcribe directly from the vocals/melody.
- * 2. Fails over cleanly to text `routeText` (Dahl / Gemini / DeepSeek / Claude / OpenAI) guided by the
+ * 2. Fails over cleanly to text `routeText` (Dahl / Gemini / Claude / OpenAI) guided by the
  *    real FFmpeg 0.25s audio-energy & onset map to align plain lyrics OR compose synced LRC for the song clip.
  */
 export async function generateSyncedLyricsWithAi({

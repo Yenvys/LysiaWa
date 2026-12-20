@@ -8,7 +8,6 @@ import util from "node:util";
 import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
 import DATA_PATHS from "../../src/paths.js";
-import deepseek from "../../src/scrape/deepseek.js";
 import { deleteConversation, ensureConfigReady, sendClaudeCompletion } from "../../src/scrape/claude.js";
 import { isCommandMessage, trackBotAiMessage } from "../../src/utils.js";
 
@@ -153,18 +152,12 @@ async function buildMediaAndQuoteContext(m, { existingThread, promptText, update
 }
 
 function readDefaultEngine() {
-  try {
-    if (fs.existsSync(AGENT_CONFIG_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(AGENT_CONFIG_PATH, "utf-8"));
-      if (parsed?.engine === "claude" || parsed?.engine === "ds") return parsed.engine;
-    }
-  } catch { }
-  return "ds";
+  return "claude";
 }
 
 function saveDefaultEngine(engine) {
   fs.mkdirSync(path.dirname(AGENT_CONFIG_PATH), { recursive: true });
-  fs.writeFileSync(AGENT_CONFIG_PATH, JSON.stringify({ engine }, null, 2));
+  fs.writeFileSync(AGENT_CONFIG_PATH, JSON.stringify({ engine: "claude" }, null, 2));
 }
 
 function resolveNearestExistingRealpath(absTarget) {
@@ -580,59 +573,26 @@ function clearAllThreads() {
   agentThreads.clear();
 }
 
-function createModelSession(engine, { thinking = false } = {}) {
-  if (engine === "claude") {
-    const convId = crypto.randomUUID();
-    let isFirst = true;
-    return {
-      engine: "claude",
-      name: "Claude",
-      async send(prompt) {
-        await ensureConfigReady({ requireChatId: false });
-        const resChat = await sendClaudeCompletion(prompt, {
-          convId,
-          isNewChat: isFirst,
-          skipPersona: true,
-          rawOutput: true,
-        });
-        isFirst = false;
-        return resChat.text;
-      },
-      async cleanup() {
-        await deleteConversation(convId).catch(() => { });
-      },
-    };
-  }
-
-  let sessionId = null;
-  let parentMessageId = null;
-
+function createModelSession() {
+  const convId = crypto.randomUUID();
+  let isFirst = true;
   return {
-    engine: "ds",
-    name: thinking ? "DeepSeek Think" : "DeepSeek",
+    engine: "claude",
+    name: "Claude",
     async send(prompt) {
-      const token = deepseek.readToken();
-      if (!token) {
-        throw new Error("Token DeepSeek belum diatur (isi via `.ds settoken <userToken>`, `.ai engine claude`, atau `.ai -claude`).");
-      }
-      if (!sessionId) sessionId = await deepseek.createSession(token);
-      try {
-        const resDs = await deepseek.chat(token, prompt, sessionId, parentMessageId, { thinking, search: false });
-        if (resDs.message_id) parentMessageId = resDs.message_id;
-        return resDs.reply || "";
-      } catch (err) {
-        // Jika session DeepSeek kedaluwarsa pada thread reply lama, buat sesi baru sekali secara transparan
-        if (parentMessageId && /session.*not found|chat_session/i.test(err?.message || "")) {
-          sessionId = await deepseek.createSession(token);
-          parentMessageId = null;
-          const resRetry = await deepseek.chat(token, prompt, sessionId, null, { thinking, search: false });
-          if (resRetry.message_id) parentMessageId = resRetry.message_id;
-          return resRetry.reply || "";
-        }
-        throw err;
-      }
+      await ensureConfigReady({ requireChatId: false });
+      const resChat = await sendClaudeCompletion(prompt, {
+        convId,
+        isNewChat: isFirst,
+        skipPersona: true,
+        rawOutput: true,
+      });
+      isFirst = false;
+      return resChat.text;
     },
-    async cleanup() { },
+    async cleanup() {
+      await deleteConversation(convId).catch(() => { });
+    },
   };
 }
 
@@ -820,11 +780,7 @@ async function runAgentTurn(m, { sock, handler, promptText, engine, thinking = f
     }
     await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => { });
     const rawErr = err?.message || String(err);
-    const errMsg =
-      thread.engine === "ds" && /invalid[_\s-]*token|expired|401|403|unauthorized/i.test(rawErr)
-        ? `Token DeepSeek tidak valid / kedaluwarsa (${rawErr}).\n\nSolusi:\n• Perbarui token: *${m.prefix}ds settoken <userToken>*\n• Atau pakai Claude: *${m.prefix}${commandName} -claude <tugas>* (ubah permanen: *${m.prefix}${commandName} engine claude*)`
-        : rawErr;
-    await sendFinalAndTrack(res.error(errMsg) + "\n_Balas pesan ini setelah perbaikan jika ingin lanjut._").catch(() => { });
+    await sendFinalAndTrack(res.error(rawErr) + "\n_Balas pesan ini setelah perbaikan jika ingin lanjut._").catch(() => { });
   } finally {
     if (handler) {
       handler._suspendPluginWatcher = false;
@@ -844,14 +800,9 @@ export default {
 
     const sub = (args[0] || "").toLowerCase();
     if (sub === "engine") {
-      const target = (args[1] || "").toLowerCase();
-      if (!["ds", "deepseek", "claude", "cl"].includes(target)) {
-        return m.reply(res.format(m.prefix, `${command} engine <ds|claude>`, ["ds", "claude"], `Engine default saat ini: *${readDefaultEngine()}*`));
-      }
-      const norm = target === "claude" || target === "cl" ? "claude" : "ds";
-      saveDefaultEngine(norm);
+      saveDefaultEngine("claude");
       await m.react("✅");
-      return m.reply(res.success(`Engine default agent diubah ke *${norm}*.`));
+      return m.reply(res.success("Engine agent yang aktif saat ini: *claude*."));
     }
 
     if (sub === "status") {
@@ -890,10 +841,6 @@ export default {
       engine = "claude";
       engineOverridden = true;
       rawPrompt = rawPrompt.replace(/(?:^|\s)(?:--?claude|--?cl)(?=\s|$)/gi, " ").trim();
-    } else if (/(?:^|\s)(?:--?deepseek|--?ds)(?=\s|$)/i.test(rawPrompt)) {
-      engine = "ds";
-      engineOverridden = true;
-      rawPrompt = rawPrompt.replace(/(?:^|\s)(?:--?deepseek|--?ds)(?=\s|$)/gi, " ").trim();
     }
 
     if (/(?:^|\s)(?:--?think|-t)(?=\s|$)/i.test(rawPrompt)) {
@@ -911,12 +858,11 @@ export default {
           `${command} <instruksi / opsi>`,
           [
             "buat plugin .pilih di plugins/tools/ buat milih 1 opsi random dipisah |",
-            "-claude tambahin command .spin di plugins/tools/",
-            "engine ds",
+            "tambahin command .spin di plugins/tools/",
             "status",
             "reset",
           ],
-          `• Engine default: *${readDefaultEngine()}* (override pakai \`-ds\` / \`-claude\`, tambah \`-think\` untuk DeepThink)\n` +
+          `• Engine: *${readDefaultEngine()}*\n` +
           "• Bisa kirim/reply *gambar, stiker, video, audio, atau file teks* agar Agent paham konteks visualnya\n" +
           "• *Reply* balasan Agent untuk lanjut ngobrol/revisi di sesi yang sama, atau pakai `-new` untuk sesi baru\n" +
           "• Hak akses AI: bebas baca `src/` & `main.js`, hanya boleh menulis/edit di `plugins/` non-owner\n" +

@@ -5,10 +5,9 @@ import path from "node:path";
 import { config } from "../config.js";
 import DATA_PATHS from "../paths.js";
 import { loadClaudeConfig, sendClaudeCompletion } from "../scrape/claude.js";
-import deepseekScraper from "../scrape/deepseek.js";
 
 const DEFAULT_CONFIG = {
-  primary: "auto", // auto | dahl | gemini | deepseek | claude | openai
+  primary: "auto", // auto | dahl | gemini | claude | openai
   dahl: {
     baseUrl: "https://inference.dahl.global/v1/chat/completions",
     model: "MiniMaxAI/MiniMax-M2.7",
@@ -17,11 +16,6 @@ const DEFAULT_CONFIG = {
   gemini: {
     model: config.geminiModel || "gemini-2.5-flash",
     audioModel: "gemini-2.5-flash",
-    apiKey: "",
-  },
-  deepseek: {
-    baseUrl: "https://api.deepseek.com/v1/chat/completions",
-    model: "deepseek-chat",
     apiKey: "",
   },
   claude: {
@@ -39,8 +33,6 @@ const DEFAULT_CONFIG = {
 export const DAHL_MODEL_SHORTCUTS = {
   minimax: "MiniMaxAI/MiniMax-M2.7",
   m27: "MiniMaxAI/MiniMax-M2.7",
-  deepseek: "deepseek-ai/DeepSeek-V4",
-  ds: "deepseek-ai/DeepSeek-V4",
   glm: "zai-org/GLM-5.3",
 };
 
@@ -71,11 +63,6 @@ export function loadRouterConfig() {
       audioModel: stored.gemini?.audioModel || process.env.GEMINI_AUDIO_MODEL || DEFAULT_CONFIG.gemini.audioModel,
       apiKey: stored.gemini?.apiKey || process.env.GEMINI_API_KEY || "",
     },
-    deepseek: {
-      baseUrl: stored.deepseek?.baseUrl || process.env.DEEPSEEK_BASE_URL || DEFAULT_CONFIG.deepseek.baseUrl,
-      model: stored.deepseek?.model || process.env.DEEPSEEK_MODEL || DEFAULT_CONFIG.deepseek.model,
-      apiKey: stored.deepseek?.apiKey || process.env.DEEPSEEK_API_KEY || "",
-    },
     claude: {
       baseUrl: stored.claude?.baseUrl || DEFAULT_CONFIG.claude.baseUrl,
       model: stored.claude?.model || process.env.CLAUDE_MODEL || DEFAULT_CONFIG.claude.model,
@@ -104,7 +91,6 @@ export async function saveRouterConfig(mutator) {
 
 export function getRouterStatus() {
   const cfg = loadRouterConfig();
-  const hasDeepseekSession = Boolean(deepseekScraper.readToken?.());
   const claudeStored = (() => {
     try {
       return loadClaudeConfig();
@@ -116,12 +102,10 @@ export function getRouterStatus() {
   const ready = {
     dahl: Boolean(cfg.dahl.apiKey),
     gemini: Boolean(cfg.gemini.apiKey),
-    deepseek: Boolean(cfg.deepseek.apiKey || hasDeepseekSession),
     claude: Boolean(cfg.claude.apiKey || hasClaudeSession),
     openai: Boolean(cfg.openai.apiKey && cfg.openai.baseUrl),
   };
   const modeNote = {
-    deepseek: cfg.deepseek.apiKey ? "API key" : hasDeepseekSession ? "sesi .ds" : "belum diset",
     claude: cfg.claude.apiKey ? "API key" : hasClaudeSession ? "sesi .claude" : "belum diset",
   };
   const order = resolveProviderOrder(cfg, null);
@@ -129,17 +113,17 @@ export function getRouterStatus() {
 }
 
 function resolveProviderOrder(cfg, forcedProvider) {
-  const all = ["dahl", "gemini", "deepseek", "claude", "openai"];
+  const all = ["dahl", "gemini", "claude", "openai"];
   if (forcedProvider && all.includes(forcedProvider)) {
     return [forcedProvider, ...all.filter((p) => p !== forcedProvider)];
   }
   if (cfg.primary && cfg.primary !== "auto" && all.includes(cfg.primary)) {
     return [cfg.primary, ...all.filter((p) => p !== cfg.primary)];
   }
-  // Auto: prefer Dahl when configured (huge cheap token pool), then Gemini, DeepSeek, Claude, OpenAI-compat
+  // Auto: prefer Dahl when configured (huge cheap token pool), then Gemini, Claude, OpenAI-compat
   return cfg.dahl.apiKey
-    ? ["dahl", "gemini", "deepseek", "claude", "openai"]
-    : ["gemini", "dahl", "deepseek", "claude", "openai"];
+    ? ["dahl", "gemini", "claude", "openai"]
+    : ["gemini", "dahl", "claude", "openai"];
 }
 
 async function callOpenAiCompat({ baseUrl, apiKey, model, prompt, system, json, temperature = 0.4, timeoutMs = 45000 }) {
@@ -309,31 +293,6 @@ export async function routeText({
           temperature,
         });
         return { text: out.text, provider: "gemini", model: out.model };
-      }
-
-      if (p === "deepseek") {
-        if (cfg.deepseek.apiKey) {
-          const chosenModel = model || cfg.deepseek.model;
-          const text = await callOpenAiCompat({
-            baseUrl: cfg.deepseek.baseUrl,
-            apiKey: cfg.deepseek.apiKey,
-            model: chosenModel,
-            prompt,
-            system,
-            json,
-            temperature,
-            timeoutMs,
-          });
-          return { text, provider: "deepseek", model: chosenModel };
-        }
-        const dsToken = deepseekScraper.readToken?.();
-        if (!dsToken) continue;
-        const sessionId = await deepseekScraper.createSession(dsToken);
-        const fullPrompt = system ? `[Instruksi:\n${system}]\n\n${prompt}` : prompt;
-        const dsRes = await deepseekScraper.chat(dsToken, fullPrompt, sessionId, null, { thinking: false, search: false });
-        const text = String(dsRes?.reply || "").trim();
-        if (!text) throw new Error("Respons kosong dari sesi DeepSeek.");
-        return { text, provider: "deepseek", model: "deepseek-session" };
       }
 
       if (p === "claude") {

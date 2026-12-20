@@ -468,7 +468,7 @@ export default {
 
       // Unified AI Router synchronization & synced LRC generation:
       // Uses routeAudio (multimodal audio) first when available, then fails over seamlessly
-      // across Dahl / Gemini / DeepSeek / Claude / OpenAI via routeText guided by real FFmpeg audio energy & onsets.
+      // across Dahl / Gemini / Claude / OpenAI via routeText guided by real FFmpeg audio energy & onsets.
       if (!timedLines.length) {
         if (opts.sync !== "rata") {
           await editStatus(

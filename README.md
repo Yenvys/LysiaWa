@@ -6,7 +6,7 @@ Lysia adalah bot WhatsApp multi-fitur berbasis Node.js (ESM) menggunakan **Baile
 
 | Kategori | Fitur |
 |----------|-------|
-| **AI** | Google Gemini (`.gemini`), DeepSeek (`.deepseek`), Claude AI (`.claude`), Web/Text Summarizer (`.summarize`) |
+| **AI** | Google Gemini (`.gemini`), Claude AI (`.claude`), AI Router (`.airoute`), Web/Text Summarizer (`.summarize`) |
 | **Downloader** | YouTube (`ytdl` & `play` dengan `yt-dlp` + `yt-search` + fallback), Auto-Downloader (`autodl`), TikTok, Instagram, Threads, Facebook, Twitter/X, MediaFire, Pixeldrain, Krakenfiles, Mp4Upload |
 | **Search** | Google News, Google Image, Google Scholar, Google Lens, Wikipedia, Pinterest, Spotify, Apple Music, Sticker.ly, iQIYI, WeTV, LK21, Loklok |
 | **Grup** | Direktori Web (`.webgc`), Revoke Link (`.revoke`), Autoclose, Antilink, Antidelete, Antiraid, Welcome & Goodbye, Leaderboard, Mute/Unmute |
@@ -53,7 +53,7 @@ WEB_ENABLED=true
 WEB_PORT=3000
 ```
 
-*(Kredensial opsional seperti token DeepSeek (`.ds settoken`), cookie Claude (`.claude setcookie`), dan `GITHUB_TOKEN` (`.git settoken`) juga dapat diatur langsung lewat WhatsApp.)*
+*(Kredensial opsional seperti cookie Claude (`.claude setcookie`) dan `GITHUB_TOKEN` (`.git settoken`) juga dapat diatur langsung lewat WhatsApp.)*
 
 ### 3. Jalankan & Verifikasi Bot
 
@@ -79,7 +79,7 @@ Saat bot aktif, halaman direktori web otomatis berjalan di `http://localhost:300
 ```
 ├── main.js              # Entry point, watchdog socket & inisialisasi web server
 ├── plugins/             # Semua command/fitur bot
-│   ├── ai/              # Claude, DeepSeek, Gemini, Summarize
+│   ├── ai/              # AI Router, Claude, Gemini, Summarize
 │   ├── class/           # Manajemen PR & Alert jadwal
 │   ├── downloader/      # YouTube, AutoDL, Sosmed & Filehost
 │   ├── general/         # Menu (Lysia Menu), info, ping
@@ -106,7 +106,7 @@ Saat bot aktif, halaman direktori web otomatis berjalan di `http://localhost:300
 │   ├── web/             # Server HTTP & tampilan web direktori grup (public/)
 │   ├── lib/             # WebP, Sticker.ly, StickerPack, Blacklist helpers
 │   ├── rpg/             # RPG core & schema SQLite
-│   └── scrape/          # Claude, DeepSeek, YTMusic, yt-dlp, RemoveBG scrapers
+│   └── scrape/          # Claude, YTMusic, yt-dlp, RemoveBG scrapers
 └── data/                # Runtime data (gitignored, auto-managed via src/paths.js)
     ├── config/          # settings, agent_config, defense, token & cookie AI/GitHub
     ├── core/            # session_*/ WA, database.db (+ backups), store.json

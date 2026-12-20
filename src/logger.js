@@ -1,3 +1,5 @@
+import { sanitizeDisplayText } from "./defender.js";
+
 const originLog = console.log;
 
 const getWIB = () =>
@@ -53,23 +55,23 @@ export class Logger {
   }
 
   _formatMsg(m) {
-    const body = typeof m?.body === "string" ? m.body : "";
-    return body
-      ? body.replace(/\n/g, " ").slice(0, 100)
-      : this.color(90, `[${m?.type || "unknown"}]`);
+    const body = typeof m?.body === "string" ? sanitizeDisplayText(m.body, 100) : "";
+    return body || this.color(90, `[${m?.type || "unknown"}]`);
   }
 
   universal(m) {
     const time = this.color(90, `[${this.getTime()}]`);
     const tag = this.color(35, `<${this.prefix}>`);
+    const safeGroup = sanitizeDisplayText(m.groupName, 60);
+    const safePushName = sanitizeDisplayText(m.pushName, 40) || "Unknown";
 
     let header = this.color(92, "PRIVATE CHAT");
     if (m.from === "status@broadcast") {
       header = this.color(93, "STATUS");
     } else if (m.isNewsletter) {
-      header = this.color(94, `CHANNEL: ${m.groupName || "Unknown"} (${m.from})`);
+      header = this.color(94, `CHANNEL: ${safeGroup || "Unknown"} (${m.from})`);
     } else if (m.isGroup) {
-      header = this.color(96, m.groupName || "Unknown Group");
+      header = this.color(96, safeGroup || "Unknown Group");
     }
 
     const typeMsg =
@@ -77,7 +79,7 @@ export class Logger {
 
     console.log(`${time} ${tag} ${header}`);
     console.log(
-      `           ${this.color(90, "╰──〉")}${this.color(33, m.pushName || "Unknown")} : ${this.color(90, `[${typeMsg}]`)} ${this._formatMsg(m)}`,
+      `           ${this.color(90, "╰──〉")}${this.color(33, safePushName)} : ${this.color(90, `[${typeMsg}]`)} ${this._formatMsg(m)}`,
     );
   }
 

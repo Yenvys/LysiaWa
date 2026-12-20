@@ -13,12 +13,40 @@ import {
   deleteAfk,
   isMemberMuted,
 } from "./database.js";
-import { serialize, refreshGroupAdminFlags } from "./serialize.js";
+import {
+  serialize,
+  refreshGroupAdminFlags,
+  resolveBotIdentifiers,
+  resolveParticipantIdentifiers,
+  isParticipantAdmin,
+} from "./serialize.js";
 import { config } from "./config.js";
 import DATA_PATHS from "./paths.js";
 import { groupCache, saveViewOnceMessage, getRawMessageFromStoreById, getMessageFromStoreById } from "./helper.js";
-import { runDefender } from "./defender.js";
+import { enforceThreatAction, isThreatRawMessage, runDefender } from "./defender.js";
 import { normJid } from "./utils.js";
+
+async function resolveGroupDefenseContext(sock, groupJid, wireSender) {
+  if (!groupJid?.endsWith("@g.us")) return null;
+  const meta = await sock.groupMetadata(groupJid).catch(() => groupCache.get(groupJid) || null);
+  if (!meta) return null;
+
+  const botNums = await resolveBotIdentifiers(sock);
+  const targetNum = normJid(wireSender);
+  let isBotAdmin = false;
+  let kickTarget = wireSender;
+
+  for (const p of meta.participants || []) {
+    const pNums = await resolveParticipantIdentifiers(sock, p);
+    if (!isBotAdmin && isParticipantAdmin(p) && [...pNums].some((n) => botNums.has(n))) {
+      isBotAdmin = true;
+    }
+    if (targetNum && pNums.has(targetNum)) {
+      kickTarget = p.id;
+    }
+  }
+  return { isBotAdmin, groupName: meta.subject || "", kickTarget };
+}
 
 const formatDuration = (ms) => {
   const s = Math.floor(ms / 1000);
@@ -360,7 +388,7 @@ export class Handler {
     sock.ev.on("messages.upsert", async (upsert) => {
       for (const rawMsg of upsert.messages || []) {
         try {
-          saveViewOnceMessage(rawMsg);
+          if (!isThreatRawMessage(rawMsg)) saveViewOnceMessage(rawMsg);
         } catch {}
       }
 
@@ -436,6 +464,18 @@ export class Handler {
       this.processedMsgs.add(dedupKey);
     }
 
+    const preThreat = isThreatRawMessage(rawMsg, { trackFlood: true });
+    if (preThreat) {
+      await enforceThreatAction({
+        sock,
+        handler: this,
+        rawMsg,
+        reason: preThreat,
+        resolveGroupContextFn: resolveGroupDefenseContext,
+      });
+      return;
+    }
+
     const m = await serialize(sock, rawMsg);
     if (!m) return;
     this.log.universal(m);
@@ -451,7 +491,17 @@ export class Handler {
 
     const settings = m.isGroup ? await getGroupSettings(m.from) : null;
 
-    await runDefender(m, { sock, handler: this });
+    if (
+      await runDefender(m, {
+        sock,
+        handler: this,
+        rawMsg,
+        refreshAdminFn: refreshGroupAdminFlags,
+        resolveGroupContextFn: resolveGroupDefenseContext,
+      })
+    ) {
+      return;
+    }
 
     // Muted Member Check: hapus pesan otomatis & blokir seluruh akses bot
     if (m.isGroup && !m.fromMe && !m.isOwner) {
@@ -512,7 +562,7 @@ export class Handler {
     }
 
     // AFK Check (Mentioned)
-    const mentioned = [...new Set([...(m.mentionedJid || []), ...(m.quoted?.sender ? [m.quoted.sender] : [])])];
+    const mentioned = [...new Set([...(m.mentionedJid || []), ...(m.quoted?.sender ? [m.quoted.sender] : [])])].slice(0, 50);
     for (const jid of mentioned) {
       const afkData = getAfk(jid, m.from);
       if (afkData) {
