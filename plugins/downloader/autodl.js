@@ -30,7 +30,7 @@ const AUTO_DL_ROUTES = [
   },
   {
     name: "Facebook",
-    pattern: /^https?:\/\/(?:(?:www|m|web)\.)?(?:facebook\.com\/\S*(?:videos|reel|watch|share|posts)\S*|fb\.watch\/\S+)/i,
+    pattern: /^https?:\/\/(?:(?:www|m|web)\.)?(?:facebook\.com\/\S*(?:videos|reel|watch|share|posts)\S*|fb\.watch\/\S+|fb\.(?:com|gg)\/\S+)/i,
     run: (sock, m, url) => downloadAndSendFacebook(sock, m, url, { quiet: true }),
   },
   {
