@@ -19,6 +19,8 @@ export const DATA_PATHS = {
   settingsFile: path.join(CONFIG_DIR, "settings.json"),
   defenseFile: path.join(CONFIG_DIR, "defense.json"),
   claudeConfig: path.join(CONFIG_DIR, "claude_config.json"),
+  rfrStateFile: path.join(CONFIG_DIR, "rfr_state.json"),
+  xCookiesFile: path.join(CONFIG_DIR, "x_cookies.json"),
   aiRouterConfig: path.join(CONFIG_DIR, "ai_router.json"),
   githubToken: path.join(CONFIG_DIR, "github_token.txt"),
   agentConfig: path.join(CONFIG_DIR, "agent_config.json"),
