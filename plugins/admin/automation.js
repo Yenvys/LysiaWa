@@ -18,7 +18,8 @@ function createGreetingPlugin({ key, cmd, desc, title, defaultExample, variables
       if (sub === "on" || sub === "off") {
         updateGroupSettings(m.from, key, sub === "on" ? 1 : 0);
         await m.react("✅");
-        return m.reply(res.success(`Notifikasi pesan *${key.toUpperCase()}* grup telah diubah menjadi: *${sub.toUpperCase()}*`));
+        const note = sub === "on" && !current.isWhitelist ? `\n> Belum akan terkirim: owner harus memasukkan grup ini ke whitelist dulu lewat \`${m.prefix}wl add\`.` : "";
+        return m.reply(res.success(`Notifikasi pesan *${key.toUpperCase()}* grup telah diubah menjadi: *${sub.toUpperCase()}*${note}`));
       }
 
       if (sub === "set") {

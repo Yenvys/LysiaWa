@@ -6,8 +6,9 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
-import { downloadMediaMessage } from "baileys";
+import { enqueueHeavy } from "../../src/helper.js";
 import { res } from "../../src/response.js";
+import { Tools } from "../../src/utils.js";
 
 const execFileAsync = promisify(execFile);
 const ffmpegPath = ffmpegInstaller.path || "ffmpeg";
@@ -19,25 +20,9 @@ const USER_AGENTS = [
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
 ];
 
+const runFfmpeg = (args, options) => enqueueHeavy(() => execFileAsync(ffmpegPath, args, options));
 const pickUA = () => USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function downloadVideoBuffer(m, q) {
-  return (
-    (await q.download?.()) ||
-    (await downloadMediaMessage(
-      { key: m.quoted ? { id: m.quoted.id, remoteJid: m.from } : m.key, message: q.message || q },
-      "buffer"
-    ).catch(() => null))
-  );
-}
-
-const formatBytes = (bytes) => {
-  if (!bytes || bytes === 0) return "0 B";
-  const sizes = ["B", "KB", "MB", "GB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(1024));
-  return `${(bytes / Math.pow(1024, i)).toFixed(2)} ${sizes[i]}`;
-};
 
 const formatDuration = (seconds) => {
   const m = Math.floor(seconds / 60);
@@ -198,7 +183,7 @@ async function enhanceVideoLocal(videoBuffer, resolution = "2k") {
       "-movflags", "+faststart", outputPath,
     ];
 
-    await execFileAsync(ffmpegPath, ffmpegArgs);
+    await runFfmpeg(ffmpegArgs, { timeout: 600000 });
     const outputBuffer = await fsp.readFile(outputPath);
 
     return {
@@ -230,7 +215,7 @@ async function enhanceVideoFast(videoBuffer) {
       "-c:a", "copy", outputPath,
     ];
 
-    await execFileAsync(ffmpegPath, ffmpegArgs, { timeout: 120000 });
+    await runFfmpeg(ffmpegArgs, { timeout: 120000 });
     const outputBuffer = await fsp.readFile(outputPath);
 
     return { buffer: outputBuffer, engine: "V1 Fast HD Enhancer", resolution: "HD 720p/1080p" };
@@ -286,7 +271,7 @@ const hdvid = {
     );
 
     try {
-      const mediaBuffer = await downloadVideoBuffer(m, q);
+      const mediaBuffer = await q.download();
       if (!mediaBuffer?.length) {
         return sock.sendMessage(m.from, {
           text: "_Gagal mengunduh berkas video, silakan kirim ulang._",
@@ -382,7 +367,7 @@ const stabilize = {
     const tmpOut = path.join(tmpDir, `stab_out_${id}.mp4`);
 
     try {
-      const media = await downloadVideoBuffer(m, q);
+      const media = await q.download();
       if (!media || !Buffer.isBuffer(media)) throw new Error("Gagal mengunduh video.");
 
       if (media.length > 50 * 1024 * 1024) {
@@ -413,14 +398,14 @@ const stabilize = {
 
       const escapedTrf = trfFile.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
 
-      await execFileAsync(ffmpegPath, [
+      await runFfmpeg([
         "-y", "-loglevel", "error", "-i", tmpIn,
         "-vf", `vidstabdetect=stepsize=6:shakiness=${shakiness}:accuracy=${accuracy}:result='${escapedTrf}'`,
         "-f", "null", "-",
       ], { maxBuffer: 10 * 1024 * 1024, timeout: 180000 });
 
       if (!fs.existsSync(trfFile)) {
-        await execFileAsync(ffmpegPath, [
+        await runFfmpeg([
           "-y", "-loglevel", "error", "-i", tmpIn,
           "-vf", "deshake=edge=mirror",
           "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
@@ -431,7 +416,7 @@ const stabilize = {
           ? `vidstabtransform=input='${escapedTrf}':tripod=1:crop=keep:optzoom=0:zoom=${zoom}:interpol=bilinear`
           : `vidstabtransform=input='${escapedTrf}':smoothing=${smoothing}:optalgo=gauss:maxshift=${maxshift}:maxangle=${maxangle}:crop=keep:optzoom=0:zoom=${zoom}:interpol=bilinear`;
 
-        await execFileAsync(ffmpegPath, [
+        await runFfmpeg([
           "-y", "-loglevel", "error", "-i", tmpIn,
           "-vf", transformFilter,
           "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
@@ -450,7 +435,7 @@ const stabilize = {
         `> *Smoothing:* ${isTripod ? "Tripod" : smoothing}\n` +
         `> *Zoom Crop:* ${zoom}%\n` +
         (duration > 0 ? `> *Durasi:* ${formatDuration(duration)}\n` : "") +
-        `> *Ukuran:* ${formatBytes(media.length)} ➔ ${formatBytes(outBuffer.length)}\n\n` +
+        `> *Ukuran:* ${Tools.formatSize(media.length)} ➔ ${Tools.formatSize(outBuffer.length)}\n\n` +
         `_Video berhasil distabilkan._`;
 
       await sock.sendMessage(m.from, { video: outBuffer, mimetype: "video/mp4", caption }, { quoted: m });

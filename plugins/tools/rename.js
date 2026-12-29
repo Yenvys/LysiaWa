@@ -72,7 +72,7 @@ export default {
         return m.reply(res.noMedia("file (gambar, video, audio, stiker, atau dokumen)"));
       }
 
-      const { buffer } = await getMedia(m, sock);
+      const { buffer } = await getMedia(m);
       if (!buffer || !buffer.length) {
         return m.reply(res.error("Gagal mengunduh file, silakan coba lagi."));
       }

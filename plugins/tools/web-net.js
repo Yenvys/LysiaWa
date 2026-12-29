@@ -50,16 +50,10 @@ const fetchTool = {
       const response = await safeFetch(safeUrl, {
         headers: { "User-Agent": BROWSER_UA },
         timeoutMs: 25000,
+        maxBytes: MAX_FETCH_BYTES,
       });
-      const contentLength = Number(response.headers.get("content-length") || 0);
-      if (contentLength > MAX_FETCH_BYTES) {
-        throw new Error("Ukuran respons melebihi batas maksimal 30 MB.");
-      }
       const contentType = response.headers.get("content-type") || "";
       const buffer = Buffer.from(await response.arrayBuffer());
-      if (buffer.length > MAX_FETCH_BYTES) {
-        throw new Error("Ukuran respons melebihi batas maksimal 30 MB.");
-      }
 
       if (/image/.test(contentType)) {
         await sock.sendMessage(m.from, { image: buffer, caption: `*Sumber:* ${safeUrl}` }, { quoted: m });
@@ -307,10 +301,9 @@ const getweb = {
         assets.map(async (assetHref, idx) => {
           try {
             const absoluteUrl = await assertSafePublicUrl(new URL(assetHref, targetUrl).href);
-            const assetRes = await safeFetch(absoluteUrl, { headers: { "User-Agent": BROWSER_UA }, timeoutMs: 8000 });
+            const assetRes = await safeFetch(absoluteUrl, { headers: { "User-Agent": BROWSER_UA }, timeoutMs: 8000, maxBytes: 5 * 1024 * 1024 });
             if (!assetRes.ok) return;
             const buf = Buffer.from(await assetRes.arrayBuffer());
-            if (buf.length > 5 * 1024 * 1024) return;
             let cleanPath = new URL(absoluteUrl).pathname
               .replace(/\\/g, "/")
               .split("/")

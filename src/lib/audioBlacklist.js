@@ -4,9 +4,10 @@
  */
 
 import crypto from "node:crypto";
-import { downloadContentFromMessage, downloadMediaMessage } from "baileys";
+import { downloadContentFromMessage } from "baileys";
 import db from "../database.js";
 import { getMessageFromStoreById } from "../helper.js";
+import { readLimited } from "../utils.js";
 
 // Inisialisasi Tabel Blacklist di SQLite
 db.exec(`
@@ -217,11 +218,8 @@ export async function downloadAudioFromMessage(audioMsg) {
   if (!audioMsg) return null;
   if (audioMsg.mediaKey || audioMsg.directPath || audioMsg.url) {
     try {
-      const stream = await downloadContentFromMessage(audioMsg, "audio");
-      const chunks = [];
-      for await (const chunk of stream) chunks.push(chunk);
-      const buf = Buffer.concat(chunks);
-      if (buf && buf.length > 0) return buf;
+      const buf = await readLimited(await downloadContentFromMessage(audioMsg, "audio"));
+      if (buf.length > 0) return buf;
     } catch (e) {
       console.error("[DL_AUDIO_FROM_MSG_ERR]", e.message);
     }
@@ -340,29 +338,8 @@ export async function extractAllMediaHashes(q, m, sock) {
     }
   }
 
-  // 3. Unduh buffer media menggunakan q.download() atau downloadMediaMessage
-  let mediaBuf = null;
-  try {
-    if (typeof q?.download === "function") {
-      mediaBuf = await q.download().catch(() => null);
-    }
-    if (!mediaBuf && q) {
-      const realMsg = q.fakeObj || {
-        key: { remoteJid: m?.from, id: stanzaId, participant: rootContext?.participant },
-        message: q.message || q.msg || rootContext?.quotedMessage,
-      };
-      mediaBuf = await downloadMediaMessage(
-        realMsg,
-        "buffer",
-        {},
-        {
-          reuploadRequest: sock?.updateMediaMessage,
-          logger: { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} },
-        }
-      ).catch(() => null);
-    }
-  } catch {}
-
+  // 3. Unduh buffer media
+  const mediaBuf = await q?.download?.();
   if (mediaBuf && Buffer.isBuffer(mediaBuf) && mediaBuf.length > 0) {
     addHashVariant(hashBuffer(mediaBuf));
   }

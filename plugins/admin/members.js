@@ -1,4 +1,3 @@
-import { downloadContentFromMessage } from "baileys";
 import { getGroupMessages } from "../../src/database.js";
 import { res } from "../../src/response.js";
 
@@ -116,10 +115,8 @@ const swgcPlugin = {
 
       if (isMedia) {
         const downloadType = mime.split("/")[0];
-        const stream = await downloadContentFromMessage(q.msg || q, downloadType);
-        const chunks = [];
-        for await (const chunk of stream) chunks.push(chunk);
-        const buffer = Buffer.concat(chunks);
+        const buffer = await q.download();
+        if (!buffer?.length) throw new Error("Media gagal diunduh.");
 
         if (downloadType === "audio") {
           content.audio = buffer;

@@ -5,7 +5,6 @@ import WebP from "node-webpmux";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";

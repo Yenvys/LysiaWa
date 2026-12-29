@@ -161,7 +161,7 @@ function launchFromStore(replyJid, { sock, handler, dryRun = false }) {
         console.error("[SPONSOR_NOTIFY_FINISH_ERR]", err?.message || err);
         try {
           await liveSock.sendMessage(replyJid, { text: summary });
-        } catch {}
+        } catch { }
       }
     },
   });
@@ -266,8 +266,8 @@ const sponsor = {
       if (!rest) {
         return m.reply(
           `*♯ PENGATURAN JEDA WA*\n` +
-            `> Jeda acak : *${cfg.delays.waDelayMinSec}–${cfg.delays.waDelayMaxSec} detik*\n\n` +
-            `_Tip: Ubah dengan \`${pfx}sponsor delay <min> <max>\` (contoh: \`${pfx}sponsor delay 12 25\`)._`
+          `> Jeda acak : *${cfg.delays.waDelayMinSec}–${cfg.delays.waDelayMaxSec} detik*\n\n` +
+          `_Tip: Ubah dengan \`${pfx}sponsor delay <min> <max>\` (contoh: \`${pfx}sponsor delay 12 25\`)._`
         );
       }
       const tokens = rest.split(/\s+/).filter((t) => !["wa", "whatsapp"].includes(t.toLowerCase()));
@@ -296,8 +296,8 @@ const sponsor = {
       if (!rest) {
         return m.reply(
           `*♯ PENGATURAN BATCH WA*\n` +
-            `> Setiap *${cfg.delays.waBatchSize} pesan WA*, istirahat *${cfg.delays.waBatchPauseSec} detik*.\n\n` +
-            `_Tip: Ubah dengan \`${pfx}sponsor batch <jumlah> <istirahatDetik>\` (contoh: \`${pfx}sponsor batch 20 120\`)._`
+          `> Setiap *${cfg.delays.waBatchSize} pesan WA*, istirahat *${cfg.delays.waBatchPauseSec} detik*.\n\n` +
+          `_Tip: Ubah dengan \`${pfx}sponsor batch <jumlah> <istirahatDetik>\` (contoh: \`${pfx}sponsor batch 20 120\`)._`
         );
       }
       const [sizeRaw, pauseRaw] = rest.split(/\s+/);
@@ -476,10 +476,10 @@ const spkontak = {
             if (media.fileLength > MAX_CONTACTS_FILE_BYTES) {
               return m.reply(res.tooLarge("Berkas kontak terlalu besar (maksimal 10 MB)."));
             }
-            await m.react("⏳").catch(() => {});
+            await m.react("⏳").catch(() => { });
             const buf = await media.download();
             if (!buf?.length) {
-              await m.react("❌").catch(() => {});
+              await m.react("❌").catch(() => { });
               return m.reply(res.error("Gagal mengunduh berkas kontak."));
             }
             rawContactsText = buf.toString("utf-8");
@@ -500,22 +500,22 @@ const spkontak = {
       }
 
       if (!parsed.length) {
-        await m.react("❌").catch(() => {});
+        await m.react("❌").catch(() => { });
         return m.reply(res.warn("Tidak ada nomor WhatsApp valid pada input tersebut. Cek kembali format nomornya."));
       }
 
       const saved = setStoredContacts(parsed, { append });
-      await m.react("✅").catch(() => {});
+      await m.react("✅").catch(() => { });
       return m.reply(
         res.success(
           `${append ? "Kontak berhasil ditambahkan!" : "Daftar kontak berhasil diganti!"}\n` +
-            `> Baru ditambahkan : ${saved.added} kontak (dari ${parsed.length} terbaca)\n` +
-            `> Total tersimpan : *${saved.total} kontak WA*\n` +
-            `> Cek daftar dengan \`${pfx}${command} lihat\` atau preview dengan \`${pfx}sponsor preview\`.`
+          `> Baru ditambahkan : ${saved.added} kontak (dari ${parsed.length} terbaca)\n` +
+          `> Total tersimpan : *${saved.total} kontak WA*\n` +
+          `> Cek daftar dengan \`${pfx}${command} lihat\` atau preview dengan \`${pfx}sponsor preview\`.`
         )
       );
     } catch (err) {
-      await m.react("❌").catch(() => {});
+      await m.react("❌").catch(() => { });
       return m.reply(res.error(`Gagal memproses kontak: ${err?.message || err}`));
     }
   },
@@ -526,15 +526,15 @@ async function handleSaveAttachment(m, media) {
   if (media.fileLength > MAX_ATTACHMENT_BYTES) {
     return m.reply(res.tooLarge("Ukuran lampiran melebihi batas maksimal 25 MB."));
   }
-  await m.react("⏳").catch(() => {});
+  await m.react("⏳").catch(() => { });
   try {
     const buffer = await media.download();
     if (!buffer?.length) {
-      await m.react("❌").catch(() => {});
+      await m.react("❌").catch(() => { });
       return m.reply(res.error("Gagal mengunduh berkas lampiran."));
     }
     if (buffer.length > MAX_ATTACHMENT_BYTES) {
-      await m.react("❌").catch(() => {});
+      await m.react("❌").catch(() => { });
       return m.reply(res.tooLarge("Ukuran lampiran melebihi batas maksimal 25 MB."));
     }
     const saved = saveAttachmentFile({
@@ -542,17 +542,17 @@ async function handleSaveAttachment(m, media) {
       fileName: media.fileName,
       mimetype: media.mimetype,
     });
-    await m.react("✅").catch(() => {});
+    await m.react("✅").catch(() => { });
     return m.reply(
       res.success(
         `Lampiran sponsor berhasil disimpan!\n` +
-          `> Berkas : ${saved.fileName}\n` +
-          `> Tipe : ${saved.mimetype}\n` +
-          `> Ukuran : ${Tools.formatSize(saved.size)}`
+        `> Berkas : ${saved.fileName}\n` +
+        `> Tipe : ${saved.mimetype}\n` +
+        `> Ukuran : ${Tools.formatSize(saved.size)}`
       )
     );
   } catch (err) {
-    await m.react("❌").catch(() => {});
+    await m.react("❌").catch(() => { });
     return m.reply(res.error(`Gagal menyimpan lampiran: ${err?.message || err}`));
   }
 }
@@ -618,10 +618,10 @@ const spkonten = {
         }
         return m.reply(
           `*♯ LAMPIRAN SPONSOR AKTIF*\n` +
-            `> Berkas : ${cur.fileName}\n` +
-            `> Tipe : ${cur.mimetype}\n` +
-            `> Ukuran : ${Tools.formatSize(cur.size)}\n\n` +
-            `_Tip: Ketik \`${pfx}spkonten lampiran hapus\` untuk melepas lampiran._`
+          `> Berkas : ${cur.fileName}\n` +
+          `> Tipe : ${cur.mimetype}\n` +
+          `> Ukuran : ${Tools.formatSize(cur.size)}\n\n` +
+          `_Tip: Ketik \`${pfx}spkonten lampiran hapus\` untuk melepas lampiran._`
         );
       }
       return handleSaveAttachment(m, media);
@@ -790,7 +790,8 @@ const spblast = {
         return m.reply(
           res.success(
             `Pengiriman bertahap dimulai untuk *${cmp.totalJobs} kontak WA*!\n` +
-              `> Pantau dengan \`${pfx}sponsor\`, jeda dengan \`${pfx}spblast pause\`, atau hentikan dengan \`${pfx}spblast stop\`.`
+            (cmp.skippedCount ? `> Kampanye terputus dilanjutkan: ${cmp.skippedCount} kontak yang sudah terkirim dilewati.\n` : "") +
+            `> Pantau dengan \`${pfx}sponsor\`, jeda dengan \`${pfx}spblast pause\`, atau hentikan dengan \`${pfx}spblast stop\`.`
           )
         );
       } catch (err) {
@@ -829,12 +830,12 @@ const spblast = {
     }
 
     if (action === "log" || action === "laporan" || action === "export") {
-      await m.react("⏳").catch(() => {});
+      await m.react("⏳").catch(() => { });
       try {
         await sendCampaignCsv(sock, m.from, "*♯ LAPORAN KAMPANYE SPONSOR (CSV)*", m);
-        await m.react("✅").catch(() => {});
+        await m.react("✅").catch(() => { });
       } catch (err) {
-        await m.react("❌").catch(() => {});
+        await m.react("❌").catch(() => { });
         return m.reply(res.error(`Gagal mengirim laporan CSV: ${err?.message || err}`));
       }
       return;

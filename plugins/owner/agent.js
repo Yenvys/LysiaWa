@@ -1,5 +1,4 @@
 import { GoogleGenAI } from "@google/genai";
-import { downloadContentFromMessage } from "baileys";
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -9,7 +8,7 @@ import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
 import DATA_PATHS from "../../src/paths.js";
 import { deleteConversation, ensureConfigReady, sendClaudeCompletion } from "../../src/scrape/claude.js";
-import { isCommandMessage, trackBotAiMessage } from "../../src/utils.js";
+import { isCommandMessage } from "../../src/utils.js";
 
 const execFileAsync = util.promisify(execFile);
 const WORKSPACE_DIR = process.cwd();
@@ -38,12 +37,6 @@ function getVisionClient() {
   return cachedVisionAi;
 }
 
-async function streamToBuffer(stream) {
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return Buffer.concat(chunks);
-}
-
 function getTargetMediaSource(m) {
   const selfData = m.msg || m;
   const selfMime = selfData.mimetype || m.mimetype || selfData.mediaType || "";
@@ -55,21 +48,6 @@ function getTargetMediaSource(m) {
     if (MEDIA_MIME_RE.test(qMime)) return { target: m.quoted, msgData: qData, mime: qMime };
   }
   return null;
-}
-
-async function downloadMediaBuffer(target, msgData, mime) {
-  let buffer = null;
-  if (typeof target?.download === "function") {
-    buffer = await target.download().catch(() => null);
-  }
-  if (!buffer && (msgData?.url || msgData?.directPath || msgData?.mediaKey)) {
-    let type = "document";
-    if (mime.startsWith("image/") || mime.includes("webp")) type = "image";
-    else if (mime.startsWith("video/")) type = "video";
-    else if (mime.startsWith("audio/")) type = "audio";
-    buffer = await streamToBuffer(await downloadContentFromMessage(msgData, type)).catch(() => null);
-  }
-  return buffer;
 }
 
 async function describeMediaForAgent(buffer, mime, userPrompt = "") {
@@ -138,7 +116,7 @@ async function buildMediaAndQuoteContext(m, { existingThread, promptText, update
   const mediaSrc = getTargetMediaSource(m);
   if (mediaSrc) {
     await updateStream("⏳ *Step 0:* membaca konteks media/gambar...", { force: true });
-    const buffer = await downloadMediaBuffer(mediaSrc.target, mediaSrc.msgData, mediaSrc.mime);
+    const buffer = await mediaSrc.target.download();
     if (buffer?.length) {
       const analysis = await describeMediaForAgent(buffer, mediaSrc.mime, promptText);
       sections.push(`KONTEKS MEDIA (${mediaSrc.mime.split(";")[0]}):\n${analysis}`);
@@ -547,7 +525,6 @@ function rememberAgentThread(msgId, thread) {
   if (!msgId || !thread) return;
   thread.updatedAt = Date.now();
   agentThreads.set(msgId, thread);
-  trackBotAiMessage(msgId);
   pruneThreads();
 }
 

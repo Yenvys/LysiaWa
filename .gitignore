@@ -12,9 +12,6 @@ data/
 tmp/
 scratch/
 
-# Build
-package-lock.json
-
 # Backup files
 *.bak
 

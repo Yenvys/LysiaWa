@@ -1,5 +1,5 @@
 import UserRPG from "../../src/rpg/schema.js";
-import { checkLevelUp } from "../../src/rpg/core.js";
+import { applyLevelUps } from "../../src/rpg/core.js";
 
 const sessions = new Map();
 const pendingInvites = new Map();
@@ -70,13 +70,7 @@ async function handleWin(m, sock, session, winner) {
     if (user) {
       user.exp += xp;
       user.yen += uang;
-      const up = checkLevelUp(user.exp, user.level);
-      if (up.isNaik) {
-        user.level = up.levelBaru;
-        user.exp = up.sisaXp;
-        user.yen += up.hadiah;
-        levelUpMsg = `\n🎉 *LEVEL UP!* Naik ke level ${user.level} (Hadiah: ¥${up.hadiah})`;
-      }
+      levelUpMsg = applyLevelUps(user);
       await user.save();
     }
   }

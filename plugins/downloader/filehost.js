@@ -1,7 +1,7 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
 import { res } from "../../src/response.js";
-import { assertSafePublicUrl, getInputText, safeFetch } from "../../src/utils.js";
+import { assertSafePublicUrl, getInputText, safeFetch, Tools } from "../../src/utils.js";
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -25,13 +25,6 @@ const EXT_MIME_MAP = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xls: "application/vnd.ms-excel",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-};
-
-const formatBytes = (bytes) => {
-  if (!bytes || bytes === 0) return "0 B";
-  const sizes = ["B", "KB", "MB", "GB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(1024));
-  return `${(bytes / Math.pow(1024, i)).toFixed(2)} ${sizes[i]}`;
 };
 
 function extractUrl(m, { query, text }, preferredPattern) {
@@ -157,7 +150,7 @@ const pixeldrain = {
       }
 
       const fileName = data.name || `pixeldrain_${fileId}`;
-      const fileSize = formatBytes(data.size);
+      const fileSize = Tools.formatSize(data.size);
       const mimeType = data.mime_type || "application/octet-stream";
       const directUrl = `https://pixeldrain.com/api/file/${fileId}?download`;
 
@@ -451,7 +444,7 @@ async function fetchGoogleDriveInfo(url) {
     downloadUrl: safeDownloadUrl,
     fileName: finalName,
     sizeBytes,
-    fileSize: sizeBytes ? formatBytes(sizeBytes) : "-",
+    fileSize: sizeBytes ? Tools.formatSize(sizeBytes) : "-",
     mimetype,
   };
 }

@@ -1,0 +1,807 @@
+// Uji perilaku memakai kode asli. Datanya di folder sementara dan internetnya diganti tiruan,
+// jadi data/ milik bot tidak tersentuh. Jalankan: npm run check
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { after, beforeEach } from "node:test";
+import { fileURLToPath } from "node:url";
+import axios from "axios";
+import { proto } from "baileys";
+import sharp from "sharp";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "cel-uji-"));
+// Harus sebelum kode bot dimuat: src/paths.js mengunci lokasi data/ dari folder kerja.
+process.chdir(TMP);
+process.env.NODE_ENV = "production"; // tanpa pemantau perubahan plugin
+process.env.PATH = ""; // yt-dlp yang terpasang di komputer tidak ikut dipakai
+delete process.env.OWNER_NUMBERS;
+for (const level of ["log", "info", "warn", "error"]) console[level] = () => {};
+
+const load = (file) => import(new URL(`../${file}`, import.meta.url));
+
+// ---------- Internet tiruan ----------
+let requested = [];
+let respond = () => null; // (url) => { status, headers, body }
+
+async function fakeNet(url, onRedirect) {
+  requested.push(String(url));
+  const hit = respond(String(url));
+  if (!hit) throw new Error(`Uji tanpa internet: ${url}`);
+  const next = hit.headers?.location;
+  if (!next || !onRedirect) return hit;
+  onRedirect(new URL(next));
+  return fakeNet(next, onRedirect);
+}
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, opts = {}) => {
+  const hit = await fakeNet(url, opts.redirect !== "manual" && (() => {}));
+  const body = hit.body && !Buffer.isBuffer(hit.body) ? JSON.stringify(hit.body) : hit.body;
+  return new Response(body, { status: hit.status ?? 200, headers: hit.headers });
+};
+axios.defaults.adapter = async (config) => {
+  const hit = await fakeNet(axios.getUri(config), config.maxRedirects !== 0 && (config.beforeRedirect ?? (() => {})));
+  return { data: hit.body, status: hit.status ?? 200, statusText: "", headers: hit.headers ?? {}, config, request: {} };
+};
+
+// ---------- WhatsApp tiruan ----------
+const GROUP = "120363000000000001@g.us";
+const OTHER_GROUP = "120363000000000002@g.us";
+const USER = "620000000001@s.whatsapp.net";
+const BOT = "620000000500@s.whatsapp.net";
+const OWNER = "620000000099";
+const OWNER_LID = "99000000000099@lid";
+
+function fakeSock(extra = {}) {
+  const calls = [];
+  const spy = (name, result) => async (...args) => {
+    calls.push({ name, args });
+    return result;
+  };
+  return {
+    calls,
+    did: (name) => calls.filter((c) => c.name === name).map((c) => c.args),
+    ev: new EventEmitter(),
+    ws: { isOpen: true },
+    user: { id: BOT },
+    sendMessage: spy("sendMessage", { key: { id: "TERKIRIM", remoteJid: GROUP, fromMe: true } }),
+    relayMessage: spy("relayMessage", "TERKIRIM"),
+    updateBlockStatus: spy("updateBlockStatus"),
+    groupParticipantsUpdate: spy("groupParticipantsUpdate", []),
+    chatModify: spy("chatModify"),
+    updateProfileName: spy("updateProfileName"),
+    groupMetadata: async (id) => ({
+      id,
+      subject: "Grup Uji",
+      participants: [
+        { id: BOT, admin: "admin" },
+        { id: USER, admin: null },
+      ],
+    }),
+    ...extra,
+  };
+}
+
+function fakeMsg(extra = {}) {
+  const replies = [];
+  return {
+    from: GROUP,
+    sender: USER,
+    isGroup: true,
+    isOwner: false,
+    isAdmin: false,
+    isBotAdmin: true,
+    prefix: ".",
+    key: { id: "PESAN", remoteJid: GROUP, participant: USER },
+    text: "",
+    body: "",
+    mentionedJid: [],
+    quoted: null,
+    replies,
+    reply: async (text) => {
+      replies.push(String(text));
+      return { key: { id: "BALASAN" } };
+    },
+    react: async () => {},
+    ...extra,
+  };
+}
+
+const plugin = async (file, cmd) =>
+  [].concat((await load(file)).default).find((p) => [].concat(p.cmd ?? []).includes(cmd));
+
+async function run(file, cmd, m, { sock = fakeSock(), input = "", handler } = {}) {
+  const args = input.split(" ").filter(Boolean);
+  Object.assign(m, { args, query: input });
+  await (await plugin(file, cmd)).exec(m, { sock, handler, command: cmd, args, query: input, text: input });
+  return m.replies.join("\n");
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 30));
+const quietLog = { info() {}, warn() {}, error() {}, cmd() {}, universal() {}, color: (_code, text) => text };
+const newHandler = async () => new (await load("src/handler.js")).Handler({ pluginDir: TMP, logger: quietLog });
+
+const { config } = await load("src/config.js");
+const { getGroupSettings, updateGroupSettings, getWhitelistedGroups, addReminder, listReminders } = await load("src/database.js");
+const UserRPG = (await load("src/rpg/schema.js")).default;
+
+beforeEach(() => {
+  requested = [];
+  respond = () => null;
+  config.ownerNumbers = [OWNER];
+  config.botName = "Lysia";
+});
+
+after(async () => {
+  (await load("src/database.js")).default.close();
+  process.chdir(ROOT);
+  fs.rmSync(TMP, { recursive: true, force: true });
+});
+
+// ---------- .rvo ----------
+const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest();
+
+// Foto sekali lihat yang disandikan seperti di server WhatsApp.
+function viewOncePhoto(text) {
+  const plain = Buffer.from(text);
+  const mediaKey = crypto.randomBytes(32);
+  const keys = Buffer.from(crypto.hkdfSync("sha256", mediaKey, Buffer.alloc(0), "WhatsApp Image Keys", 112));
+  const iv = keys.subarray(0, 16);
+  const cipher = crypto.createCipheriv("aes-256-cbc", keys.subarray(16, 48), iv);
+  const enc = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const mac = crypto.createHmac("sha256", keys.subarray(48, 80)).update(iv).update(enc).digest().subarray(0, 10);
+  const body = Buffer.concat([enc, mac]);
+  const imageMessage = {
+    mimetype: "image/jpeg",
+    directPath: `/v/${sha256(plain).toString("hex")}`,
+    mediaKey,
+    fileSha256: sha256(plain),
+    fileEncSha256: sha256(body),
+    fileLength: plain.length,
+    viewOnce: true,
+  };
+  return { plain, body, directPath: imageMessage.directPath, message: { viewOnceMessageV2: { message: { imageMessage } } } };
+}
+
+const emptyViewOnce = { viewOnceMessageV2: { message: { imageMessage: { viewOnce: true, mimetype: "image/jpeg" } } } };
+const quoteViewOnce = (id) => ({
+  id,
+  sender: "620000000002@s.whatsapp.net",
+  isViewOnce: true,
+  message: emptyViewOnce,
+  key: { id, remoteJid: GROUP, participant: "620000000002@s.whatsapp.net" },
+});
+const sentImages = (sock) => sock.did("sendMessage").map(([, content]) => content.image).filter(Boolean).map(String);
+
+test(".rvo tidak mengirim foto sekali lihat dari obrolan lain", async () => {
+  const secret = viewOncePhoto("foto rahasia dari obrolan lain");
+  respond = (url) => (url.includes(secret.directPath) ? { body: secret.body } : null);
+  const sock = fakeSock();
+  await (await plugin("plugins/tools/misc.js", "rvo")).attach(sock);
+  proto.Message.decode(proto.Message.encode(secret.message).finish());
+
+  await run("plugins/tools/misc.js", "rvo", fakeMsg({ quoted: quoteViewOnce("TAK-PERNAH-SAMPAI") }), { sock });
+  assert.deepEqual(sentImages(sock), []);
+});
+
+test(".rvo mengirim foto sekali lihat yang dibalas", async () => {
+  const photo = viewOncePhoto("foto yang dibalas");
+  respond = (url) => (url.includes(photo.directPath) ? { body: photo.body } : null);
+  const sock = fakeSock();
+  (await load("src/helper.js")).store.bind(sock.ev, sock);
+  await (await plugin("plugins/tools/misc.js", "rvo")).attach(sock);
+  sock.ev.emit("messages.upsert", {
+    type: "notify",
+    messages: [{ key: { id: "VO-1", remoteJid: GROUP, participant: "620000000002@s.whatsapp.net" }, message: photo.message }],
+  });
+
+  await run("plugins/tools/misc.js", "rvo", fakeMsg({ quoted: quoteViewOnce("VO-1") }), { sock });
+  assert.deepEqual(sentImages(sock), ["foto yang dibalas"]);
+});
+
+// ---------- .claude ----------
+const UUID = "11111111-1111-4111-8111-111111111111";
+
+test(".claude menolak selain owner tanpa menghubungi akun Claude", async () => {
+  fs.writeFileSync("data/config/claude_config.json", JSON.stringify({ cookie: "sessionKey=uji", orgId: UUID, chatId: UUID }));
+  assert.match(await run("plugins/ai/claude.js", "claude", fakeMsg(), { input: "halo" }), /khusus untuk Owner/);
+  assert.deepEqual(requested, []);
+});
+
+test("Claude tidak memakai obrolan terakhir owner saat obrolan bot belum diatur", async () => {
+  fs.writeFileSync("data/config/claude_config.json", JSON.stringify({ cookie: "sessionKey=uji", orgId: UUID }));
+  respond = () => ({ body: [{ uuid: "22222222-2222-4222-8222-222222222222", name: "Obrolan pribadi" }] });
+  const { ensureConfigReady } = await load("src/scrape/claude.js");
+  await assert.rejects(ensureConfigReady(), /CHAT_ID Claude belum diatur/);
+});
+
+// ---------- Alamat dalam jaringan ----------
+const INSIDE = "http://127.0.0.1:8080/a.png";
+const PUBLIC = "http://93.184.216.34/a.png";
+const inside = () => requested.filter((url) => url.startsWith("http://127.0.0.1"));
+const redirect = (location) => ({ status: 302, headers: { location } });
+const newPhoto = () => sharp({ create: { width: 40, height: 30, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 40 } } }).jpeg().toBuffer();
+
+for (const [file, cmd, input] of [
+  ["plugins/downloader/social.js", "fb", `${INSIDE}?facebook.com`],
+  ["plugins/downloader/social.js", "fb", `${INSIDE}/share/?facebook.com`],
+  ["plugins/downloader/social.js", "fb", "https://www.facebook.com/reel/1"],
+  ["plugins/admin/profile.js", "tema", INSIDE],
+  ["plugins/admin/profile.js", "tema", PUBLIC],
+  ["plugins/media/image-enhancer.js", "swhd", PUBLIC],
+  ["plugins/media/musicvid.js", "musicvid", `lagu media=${PUBLIC}`],
+]) {
+  test(`.${cmd} ${input} tidak membuka alamat dalam jaringan`, async () => {
+    respond = (url) => (url === PUBLIC || url === "https://www.facebook.com/reel/1" ? redirect(INSIDE) : null);
+    await run(file, cmd, fakeMsg({ isAdmin: true }), { input });
+    assert.deepEqual(inside(), []);
+  });
+}
+
+test("paket stiker tidak membuka alamat dalam jaringan", async () => {
+  const { downloadStickerPack } = await load("src/lib/stickerpack.js");
+  await assert.rejects(downloadStickerPack(fakeSock(), { url: INSIDE }));
+  assert.deepEqual(inside(), []);
+});
+
+test(".fb tetap mengikuti tautan pendek Facebook", async () => {
+  const photo = await newPhoto();
+  respond = (url) =>
+    ({
+      "https://fb.watch/abc": redirect("https://www.facebook.com/watch?v=1"),
+      "https://www.facebook.com/watch?v=1": redirect("https://m.facebook.com/watch?v=1"),
+      "https://m.facebook.com/watch?v=1": { body: '<meta property="og:image" content="https://scontent.xx.fbcdn.net/a.jpg">' },
+      "https://scontent.xx.fbcdn.net/a.jpg": { body: photo },
+    })[url];
+  const sock = fakeSock();
+  await run("plugins/downloader/social.js", "fb", fakeMsg(), { sock, input: "https://fb.watch/abc" });
+  assert.deepEqual(sock.did("sendMessage").map(([, c]) => c.image).filter(Boolean), [photo]);
+});
+
+test(".swhd memproses foto dari tautan umum dan menolak yang di atas 100 MB", async () => {
+  const photo = await newPhoto();
+  respond = (url) => (url === PUBLIC ? { body: photo, headers: { "content-type": "image/jpeg" } } : null);
+  const sock = fakeSock();
+  await run("plugins/media/image-enhancer.js", "swhd", fakeMsg(), { sock, input: PUBLIC });
+  assert.ok(sock.did("sendMessage").some(([, c]) => c.document), "foto HD tidak terkirim");
+
+  respond = (url) => (url === PUBLIC ? { body: Buffer.alloc(101 * 1024 * 1024), headers: { "content-type": "image/jpeg" } } : null);
+  assert.match(await run("plugins/media/image-enhancer.js", "swhd", fakeMsg(), { input: PUBLIC }), /melebihi batas 100 MB/);
+});
+
+test(".remini memperbesar foto sendiri dan tidak mengunggahnya ke tempat umum", async () => {
+  const photo = await newPhoto();
+  const sock = fakeSock();
+  await run("plugins/media/image-enhancer.js", "remini", fakeMsg({ quoted: { mimetype: "image/jpeg", download: async () => photo } }), { sock });
+  assert.ok(!requested.some((url) => url.includes("catbox")), "foto diunggah ke catbox");
+  const { width } = await sharp(sock.did("sendMessage").map(([, c]) => c.image).find(Boolean)).metadata();
+  assert.equal(width, 80);
+});
+
+test("poster yang gagal digambar memberi tahu pengguna dan tidak menyumbat antrean", async () => {
+  const quoted = { mimetype: "image/jpeg", download: async () => Buffer.from("bukan foto") };
+  for (const sender of [USER, "620000000002@s.whatsapp.net"]) {
+    const sock = fakeSock();
+    await run("plugins/media/musicvid.js", "pm3", fakeMsg({ sender, quoted }), { sock, input: "Teks | Lagu" });
+    assert.match(sock.did("sendMessage").map(([, c]) => c.text).join("\n"), /Foto tidak valid/);
+  }
+});
+
+// ---------- Defender ----------
+let msgCount = 0;
+const incoming = (message, extra = {}) => ({
+  key: { id: `MASUK-${++msgCount}`, remoteJid: GROUP, participant: extra.sender ?? USER, ...extra.key },
+  pushName: "Anggota",
+  messageTimestamp: Math.floor(Date.now() / 1000),
+  message,
+});
+const deletedMessages = (sock) => sock.did("sendMessage").filter(([, content]) => content.delete);
+
+test("album 30 foto tidak dihapus, dan pengirimnya tidak diblokir atau dikeluarkan", async () => {
+  const handler = await newHandler();
+  const sock = fakeSock();
+  for (let i = 0; i < 30; i++) {
+    const association = { associationType: 1, parentMessageKey: { id: "ALBUM", remoteJid: GROUP } };
+    await handler._handleIncomingMessage(
+      sock,
+      incoming({ imageMessage: { mimetype: "image/jpeg" }, messageContextInfo: { messageAssociation: association } }, { sender: "620000000010@s.whatsapp.net" })
+    );
+  }
+  assert.deepEqual([sock.did("updateBlockStatus"), sock.did("groupParticipantsUpdate"), deletedMessages(sock)], [[], [], []]);
+});
+
+test("8 foto yang diteruskan sekaligus dianggap wajar", async () => {
+  const handler = await newHandler();
+  const sock = fakeSock();
+  for (let i = 0; i < 8; i++) {
+    await handler._handleIncomingMessage(
+      sock,
+      incoming({ imageMessage: { mimetype: "image/jpeg", jpegThumbnail: Buffer.alloc(3000, 200) } }, { sender: "620000000013@s.whatsapp.net" })
+    );
+  }
+  assert.deepEqual([sock.did("updateBlockStatus"), deletedMessages(sock)], [[], []]);
+});
+
+test("15 pesan cepat dianggap wajar", async () => {
+  const handler = await newHandler();
+  const sock = fakeSock();
+  for (let i = 0; i < 15; i++) await handler._handleIncomingMessage(sock, incoming({ conversation: `halo ${i}` }, { sender: "620000000011@s.whatsapp.net" }));
+  assert.deepEqual([sock.did("updateBlockStatus"), deletedMessages(sock)], [[], []]);
+});
+
+test("banjir pesan hanya dihapus, pengirimnya tidak diblokir atau dikeluarkan", async () => {
+  const handler = await newHandler();
+  const sock = fakeSock();
+  for (let i = 0; i < 40; i++) await handler._handleIncomingMessage(sock, incoming({ conversation: `spam ${i}` }, { sender: "620000000012@s.whatsapp.net" }));
+  assert.ok(deletedMessages(sock).length > 0, "pesan banjir tidak dihapus");
+  assert.deepEqual([sock.did("updateBlockStatus"), sock.did("groupParticipantsUpdate")], [[], []]);
+});
+
+test("status dengan jenis baru cukup diabaikan, pembuatnya tidak diblokir", async () => {
+  const handler = await newHandler();
+  const sock = fakeSock();
+  await handler._handleIncomingMessage(sock, incoming({ pollCreationMessageV3: { name: "Makan apa?" } }, { key: { remoteJid: "status@broadcast" } }));
+  assert.deepEqual(sock.calls, []);
+});
+
+test("pesan perusak WhatsApp tetap diblokir dan dikeluarkan", async () => {
+  const handler = await newHandler();
+  const sock = fakeSock();
+  await handler._handleIncomingMessage(sock, incoming({ conversation: "ꦾ".repeat(80) }, { sender: USER }));
+  assert.deepEqual(sock.did("updateBlockStatus"), [[USER, "block"]]);
+  assert.deepEqual(sock.did("groupParticipantsUpdate"), [[GROUP, [USER], "remove"]]);
+});
+
+test("anti-link membiarkan tautan grup sendiri dan menghapus tautan grup lain sekali saja", async () => {
+  const chat = "120363000000000007@g.us";
+  getGroupSettings(chat);
+  updateGroupSettings(chat, "whitelist", 1);
+  updateGroupSettings(chat, "antilink", 1);
+  const handler = await newHandler();
+  handler.plugins.set("antilink", await plugin("plugins/admin/automation.js", "antilink"));
+  const deletions = async (link) => {
+    const sock = fakeSock({ groupInviteCode: async () => "KODEGRUP" });
+    await handler._handleIncomingMessage(sock, incoming({ conversation: `https://chat.whatsapp.com/${link}` }, { sender: USER, key: { remoteJid: chat } }));
+    return deletedMessages(sock).length;
+  };
+  assert.equal(await deletions("invite/KODEGRUP"), 0);
+  assert.equal(await deletions("GRUPLAIN"), 1);
+});
+
+// ---------- Anti-kudeta & kickall ----------
+async function antiKudetaRemovals(event) {
+  getGroupSettings(GROUP);
+  updateGroupSettings(GROUP, "antikudeta", 1);
+  const sock = fakeSock();
+  await (await plugin("plugins/admin/automation.js", "antikudeta")).attach(sock);
+  sock.ev.emit("group-participants.update", { id: GROUP, participants: [{ id: "620000000020@s.whatsapp.net" }], action: "remove", ...event });
+  await settle();
+  return sock.did("groupParticipantsUpdate").filter(([, , action]) => action === "remove").map(([, targets]) => targets[0]);
+}
+
+test("anti-kudeta mengenali owner yang nomornya disamarkan WhatsApp (LID)", async () => {
+  assert.deepEqual(await antiKudetaRemovals({ author: OWNER_LID, authorPn: `${OWNER}@s.whatsapp.net` }), []);
+});
+
+test("anti-kudeta tetap mengeluarkan admin lain yang mengeluarkan anggota", async () => {
+  assert.deepEqual(await antiKudetaRemovals({ author: "88000000000088@lid", authorPn: "620000000088@s.whatsapp.net" }), ["88000000000088@lid"]);
+});
+
+test(".kickall tidak mengeluarkan owner, bot, dan admin", async () => {
+  const sock = fakeSock({
+    groupMetadata: async () => ({
+      subject: "Grup Uji",
+      participants: [
+        { id: "50000000000500@lid", phoneNumber: BOT, admin: null },
+        { id: OWNER_LID, phoneNumber: `${OWNER}@s.whatsapp.net`, admin: null },
+        { id: "70000000000070@lid", phoneNumber: "620000000070@s.whatsapp.net", admin: "admin" },
+        { id: "60000000000060@lid", phoneNumber: "620000000060@s.whatsapp.net", admin: null },
+      ],
+    }),
+  });
+  await run("plugins/admin/moderation.js", "kickall", fakeMsg({ isAdmin: true }), { sock });
+  assert.deepEqual(sock.did("groupParticipantsUpdate"), [[GROUP, ["60000000000060@lid"], "remove"]]);
+});
+
+test(".kick menolak owner yang nomornya disamarkan WhatsApp (LID)", async () => {
+  const from = "120363000000000006@g.us";
+  const sock = fakeSock({
+    groupMetadata: async () => ({ subject: "Grup Uji", participants: [{ id: "91000000000091@lid", phoneNumber: `${OWNER}@s.whatsapp.net`, admin: null }] }),
+  });
+  await run("plugins/admin/moderation.js", "kick", fakeMsg({ from, isAdmin: true, mentionedJid: ["91000000000091@lid"] }), { sock });
+  assert.deepEqual(sock.did("groupParticipantsUpdate"), []);
+});
+
+// ---------- Pengingat ----------
+test("pengingat tidak hilang saat gagal terkirim", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const tick = async () => {
+    t.mock.timers.tick(10_000);
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  };
+  const remind = await plugin("plugins/tools/assistant.js", "remind");
+  const due = (chatJid) => addReminder({ chatJid, userJid: USER, message: "minum obat", dueAt: Date.now() - 1000 });
+  let online = false;
+  let sent = 0;
+  const sock = {
+    ws: { isOpen: true },
+    sendMessage: async (jid) => {
+      if (!online || jid === OTHER_GROUP) throw new Error("Connection Closed");
+      sent++;
+    },
+  };
+  await remind.attach(sock);
+
+  due(GROUP);
+  await tick();
+  assert.equal(listReminders(GROUP).length, 1, "pengingat terhapus padahal gagal terkirim");
+
+  online = true;
+  await tick();
+  await tick();
+  assert.deepEqual([sent, listReminders(GROUP).length], [1, 0]);
+
+  // Grup yang sudah tidak bisa dikirimi tidak dicoba selamanya.
+  due(OTHER_GROUP);
+  for (let i = 0; i < 30; i++) await tick();
+  assert.equal(listReminders(OTHER_GROUP).length, 0);
+
+  // Bot sedang terputus: tunggu, jangan dihitung gagal.
+  sock.ws.isOpen = false;
+  due(GROUP);
+  for (let i = 0; i < 30; i++) await tick();
+  assert.deepEqual([sent, listReminders(GROUP).length], [1, 1]);
+});
+
+test("pengingat berulang di bawah 1 jam dan pengingat ke-11 ditolak", async () => {
+  const chat = "120363000000000003@g.us";
+  const remind = (input, extra) => run("plugins/tools/assistant.js", "remind", fakeMsg({ from: chat, ...extra }), { input });
+  await remind("tiap 59 menit spam");
+  assert.equal(listReminders(chat).length, 0);
+  for (let i = 0; i < 11; i++) await remind("tiap 1 jam minum");
+  assert.equal(listReminders(chat).length, 10);
+  await remind("tiap 1 jam makan", { sender: "620000000002@s.whatsapp.net" });
+  assert.equal(listReminders(chat).length, 11);
+});
+
+test("catatan dan pengingat hanya bisa diubah pembuatnya, admin, atau owner", async () => {
+  const chat = "120363000000000006@g.us";
+  const other = { sender: "620000000002@s.whatsapp.net" };
+  const act = (cmd, input, extra) => run("plugins/tools/assistant.js", cmd, fakeMsg({ from: chat, ...extra }), { input });
+  const { getNote } = await load("src/database.js");
+
+  await act("note", "save aturan asli");
+  await act("note", "save aturan palsu", other);
+  await act("note", "del aturan", other);
+  assert.equal(getNote(chat, "aturan")?.content, "asli");
+  await act("note", "save aturan baru", { ...other, isAdmin: true });
+  assert.equal(getNote(chat, "aturan")?.content, "baru");
+
+  await act("remind", "tiap 1 jam minum");
+  const { id } = listReminders(chat)[0];
+  assert.match(await act("remind", `del ${id}`, other), /Hanya pembuat/);
+  assert.equal(listReminders(chat).length, 1);
+  await act("remind", `del ${id}`);
+  assert.equal(listReminders(chat).length, 0);
+});
+
+// ---------- Anti-delete ----------
+test("anti-delete memunculkan pesan yang ditarik penulisnya, bukan yang dihapus admin", async () => {
+  const { store } = await load("src/helper.js");
+  updateGroupSettings(GROUP, "antidelete", 1);
+  const handler = await newHandler();
+  const restored = async (deleter) => {
+    const sock = fakeSock();
+    const original = incoming({ conversation: "isi rahasia" });
+    await handler._handleIncomingMessage(sock, original);
+    store.rawMessages.set(original.key.id, original);
+    const key = { id: original.key.id, remoteJid: GROUP, participant: USER };
+    await handler._handleIncomingMessage(sock, incoming({ protocolMessage: { type: 0, key } }, deleter));
+    return sock.did("sendMessage").some(([, c]) => c.text?.includes("PESAN TERHAPUS"));
+  };
+  assert.equal(await restored({ sender: USER }), true);
+  assert.equal(await restored({ sender: "620000000003@s.whatsapp.net" }), false);
+  // Penghapusnya sama, tetapi WhatsApp menampilkan nomor samaran.
+  assert.equal(await restored({ sender: "11111@lid", key: { participantAlt: USER } }), true);
+  updateGroupSettings(GROUP, "antidelete", 0);
+});
+
+// ---------- Sponsor ----------
+async function campaignTargets({ log, waMessage }) {
+  const { startCampaign, getCampaignState } = await load("src/lib/sponsor/campaign.js");
+  fs.rmSync("data/storage/sponsor/logs", { recursive: true, force: true });
+  fs.mkdirSync("data/storage/sponsor/logs", { recursive: true });
+  fs.writeFileSync("data/storage/sponsor/logs/cmp_1.json", JSON.stringify(log));
+  const sent = [];
+  const sock = { user: { id: BOT }, onWhatsApp: async (jid) => [{ exists: true, jid }], sendMessage: async (jid) => sent.push(jid) };
+  const contacts = [{ whatsapp: "620000000031" }, { whatsapp: "620000000032" }];
+  startCampaign({ getSock: sock, contacts, waMessage });
+  await settle();
+  const { stopCampaign } = await load("src/lib/sponsor/campaign.js");
+  stopCampaign();
+  while (["running", "paused"].includes(getCampaignState().status)) await settle();
+  return sent;
+}
+const crashedLog = {
+  status: "running",
+  dryRun: false,
+  waMessage: "Halo, mau jadi sponsor?",
+  entries: [{ target: "620000000031", status: "sent" }],
+};
+
+test("kampanye sponsor yang terputus dilanjutkan tanpa mengirim ulang", async () => {
+  assert.deepEqual(await campaignTargets({ log: crashedLog, waMessage: crashedLog.waMessage }), ["620000000032@s.whatsapp.net"]);
+});
+
+test("kampanye sponsor dengan pesan baru dimulai dari kontak pertama", async () => {
+  assert.deepEqual(await campaignTargets({ log: crashedLog, waMessage: "Tawaran lain" }), ["620000000031@s.whatsapp.net"]);
+});
+
+// ---------- Pengaturan owner ----------
+test(".setnamebot dan .owner add tersimpan tanpa mengubah kode bot", async () => {
+  const code = 'export const config = { ownerNumbers: ["1"], botName: "Lysia" };';
+  fs.mkdirSync("src", { recursive: true });
+  fs.writeFileSync("src/config.js", code);
+  const handler = await newHandler();
+  await handler.initGlobalSettings();
+  const { setnamebotPlugin } = await load("plugins/owner/system.js");
+  await setnamebotPlugin.exec(fakeMsg({ isOwner: true }), { sock: fakeSock(), handler, command: "setnamebot", args: ["Mawar"], query: "Mawar", text: "Mawar" });
+  await run("plugins/owner/system.js", "owner", fakeMsg({ isOwner: true }), { handler, input: "add 620000000077" });
+  assert.equal(fs.readFileSync("src/config.js", "utf8"), code);
+
+  // Bot dinyalakan ulang.
+  Object.assign(config, { botName: "Lysia", ownerNumbers: [OWNER] });
+  await (await newHandler()).initGlobalSettings();
+  assert.deepEqual([config.botName, config.ownerNumbers], ["Mawar", [OWNER, "620000000077"]]);
+  fs.rmSync("data/config/settings.json");
+});
+
+test(".owner del tidak mengaku berhasil untuk nomor yang tertulis di .env", async (t) => {
+  t.after(() => delete process.env.OWNER_NUMBERS);
+  process.env.OWNER_NUMBERS = "620000000088";
+  const handler = await newHandler();
+  const reply = await run("plugins/owner/system.js", "owner", fakeMsg({ isOwner: true, sender: `${OWNER}@s.whatsapp.net` }), { handler, input: "del 620000000088" });
+  assert.match(reply, /OWNER_NUMBERS/);
+  assert.doesNotMatch(reply, /dicabut/i);
+});
+
+test("pengaturan yang rusak tidak ditimpa, dan kegagalan menyimpan diberitahukan", async (t) => {
+  t.after(() => fs.rmSync("data/config/settings.json"));
+  fs.mkdirSync("data/config", { recursive: true });
+  fs.writeFileSync("data/config/settings.json", '{"botName": "Maw');
+  await assert.rejects((await newHandler()).changeConfig({ botName: "Mawar" }), /Pengaturan gagal disimpan/);
+  assert.equal(fs.readFileSync("data/config/settings.json", "utf8"), '{"botName": "Maw');
+});
+
+test(".update batal memulai ulang bila pemasangan paket gagal", async (t) => {
+  const bin = path.join(TMP, "bin");
+  fs.mkdirSync(bin);
+  const fake = (name, win, sh) => {
+    fs.writeFileSync(path.join(bin, `${name}.cmd`), `@echo off\r\n${win}\r\n`);
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${sh}\n`, { mode: 0o755 });
+  };
+  fake("git", "echo package.json", "echo package.json");
+  fake("npm", "exit /b 1", "exit 1");
+  process.env.PATH = bin;
+  const exit = t.mock.method(process, "exit", () => {});
+  t.after(() => {
+    process.env.PATH = "";
+    delete globalThis.__celInstallPending;
+  });
+  const sock = fakeSock();
+  const update = () => run("plugins/owner/system.js", "update", fakeMsg({ isOwner: true }), { sock });
+  await update();
+  fake("git", "echo Already up to date.", "echo Already up to date.");
+  await update(); // paketnya masih belum terpasang
+  await new Promise((r) => setTimeout(r, 1300));
+  assert.equal(exit.mock.callCount(), 0);
+  assert.equal(sock.did("sendMessage").filter(([, c]) => /Restart dibatalkan/.test(c.text)).length, 2);
+});
+
+test(".eval menjalankan kode sekali saja walau kodenya gagal", async () => {
+  globalThis.evalRuns = 0;
+  await run("plugins/owner/devtools.js", "eval", fakeMsg({ isOwner: true }), { input: "globalThis.evalRuns++; throw new Error('x')" });
+  assert.equal(globalThis.evalRuns, 1);
+  assert.equal(await run("plugins/owner/devtools.js", "eval", fakeMsg({ isOwner: true }), { input: "return await Promise.resolve(7)" }), "7");
+});
+
+test(".sablacklist ditolak untuk admin grup yang bukan owner", async () => {
+  assert.match(await run("plugins/owner/access.js", "sablacklist", fakeMsg({ isAdmin: true }), { input: "list" }), /khusus untuk Owner/);
+});
+
+test(".wl add menyimpan grup yang belum pernah dikenal bot", async () => {
+  const jid = "120363000000000004@g.us";
+  await run("plugins/owner/access.js", "wl", fakeMsg({ isOwner: true }), { input: `add ${jid}` });
+  assert.ok(getWhitelistedGroups().some((g) => g.jid === jid));
+});
+
+test(".welcome on memberi tahu bila sambutan belum akan terkirim", async () => {
+  const chat = "120363000000000005@g.us";
+  const turnOn = () => run("plugins/admin/automation.js", "welcome", fakeMsg({ from: chat, isAdmin: true }), { input: "on" });
+  assert.match(await turnOn(), /whitelist/i);
+  updateGroupSettings(chat, "whitelist", 1);
+  assert.doesNotMatch(await turnOn(), /whitelist/i);
+});
+
+test(".bcgc batal bila medianya gagal diunduh", async () => {
+  const sock = fakeSock({ groupFetchAllParticipating: async () => ({ [OTHER_GROUP]: { id: OTHER_GROUP, subject: "Lain" } }) });
+  const quoted = { id: "FOTO", mimetype: "image/jpeg", message: { imageMessage: { mimetype: "image/jpeg" } } };
+  await run("plugins/owner/broadcast.js", "bcgc", fakeMsg({ isOwner: true, quoted }), { sock, input: "Pengumuman" });
+  assert.deepEqual(sock.did("sendMessage").filter(([jid]) => jid === OTHER_GROUP), []);
+});
+
+// ---------- RPG ----------
+async function newPlayer(data) {
+  const player = new UserRPG(data);
+  await player.save();
+  return async () => UserRPG.findOne({ noWa: data.noWa });
+}
+
+test(".jajan ke diri sendiri tidak menambah uang", async () => {
+  const player = await newPlayer({ noWa: "620000000041@s.whatsapp.net", yen: 5000 });
+  (await load("src/rpg/family.js")).createMarriage("620000000041@s.whatsapp.net", "620000000042@s.whatsapp.net");
+  const m = fakeMsg({ sender: "620000000041@s.whatsapp.net", mentionedJid: ["620000000041@s.whatsapp.net"] });
+  await run("plugins/rpg/family.js", "jajan", m, { input: "@620000000041 5000" });
+  assert.equal((await player()).yen, 5000);
+});
+
+for (const [file, cmd, input] of [
+  ["plugins/rpg/economy.js", "buy", "constructor"],
+  ["plugins/rpg/invest.js", "bisnis", "buka constructor"],
+  ["plugins/rpg/character.js", "use", "constructor"],
+]) {
+  test(`.${cmd} ${input} tidak mengosongkan uang atau stamina`, async () => {
+    const noWa = `6200000000${50 + cmd.length}@s.whatsapp.net`;
+    const player = await newPlayer({ noWa, yen: 5000, stamina: 60 });
+    await run(file, cmd, fakeMsg({ sender: noWa }), { input });
+    const { yen, stamina } = await player();
+    assert.deepEqual({ yen, stamina }, { yen: 5000, stamina: 60 });
+  });
+}
+
+test("nominal bertitik terbaca utuh dan nominal negatif ditolak", async () => {
+  const noWa = "620000000061@s.whatsapp.net";
+  const player = await newPlayer({ noWa, yen: 8000, bank: 0 });
+  const deposit = (input) => run("plugins/rpg/economy.js", "deposit", fakeMsg({ sender: noWa }), { input });
+  await deposit("-500");
+  await deposit("abc");
+  assert.equal((await player()).bank, 0);
+  await deposit("5.000");
+  assert.equal((await player()).bank, 5000);
+  await deposit("all");
+  assert.equal((await player()).bank, 8000);
+});
+
+test("batas waktu .kerja yang lama tidak membatalkan tugas berikutnya", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const { jobs } = await load("src/rpg/jobs.js");
+  const noWa = "620000000062@s.whatsapp.net";
+  await newPlayer({ noWa, pekerjaan: Object.values(jobs)[0].nama, stamina: 100 });
+  const sock = fakeSock();
+  const work = () => run("plugins/rpg/career.js", "kerja", fakeMsg({ sender: noWa }), { sock });
+  await work();
+  t.mock.timers.tick(6000);
+  await work();
+  t.mock.timers.tick(7000);
+  assert.ok(sock.workSession[noWa], "tugas kedua ikut dibatalkan");
+  t.mock.timers.tick(6000);
+  assert.equal(sock.workSession[noWa], undefined);
+});
+
+test("XP berlebih menaikkan beberapa level sekaligus", async () => {
+  const { applyLevelUps } = await load("src/rpg/core.js");
+  const player = { level: 1, exp: 350, yen: 0 };
+  assert.match(applyLevelUps(player), /\*1\* ➔ \*3\*/);
+  assert.deepEqual(player, { level: 3, exp: 50, yen: 2500 });
+});
+
+// ---------- Media ----------
+test("unduhan tanpa ukuran dihentikan saat melewati batas", async () => {
+  const { safeFetch } = await load("src/utils.js");
+  respond = () => ({ body: Buffer.alloc(2 * 1024 * 1024) });
+  await assert.rejects((await safeFetch(PUBLIC, { maxBytes: 1024 * 1024 })).arrayBuffer(), /melebihi batas 1 MB/);
+});
+
+test("nama situs yang mengarah ke jaringan dalam ditolak saat menyambung", async () => {
+  const { publicOnlyAgent } = await load("src/utils.js");
+  const err = await realFetch("http://localhost:8099/", { dispatcher: publicOnlyAgent }).then(() => null, (e) => e);
+  assert.match(String(err?.cause?.message), /lokal|private|privat|internal|dilarang|diblokir/i);
+});
+
+test("pekerjaan video antre satu per satu dan yang gagal tidak menyumbat", async () => {
+  const { enqueueHeavy } = await load("src/helper.js");
+  let active = 0;
+  let peak = 0;
+  const job = (fail) => enqueueHeavy(async () => {
+    peak = Math.max(peak, ++active);
+    await settle();
+    active--;
+    if (fail) throw new Error("gagal");
+  });
+  const results = await Promise.allSettled([job(), job(true), job()]);
+  assert.deepEqual([peak, results.map((r) => r.status)], [1, ["fulfilled", "rejected", "fulfilled"]]);
+});
+
+test(".compress mengembalikan foto dokumen sebagai dokumen", async () => {
+  const photo = await newPhoto();
+  const sock = fakeSock();
+  const quoted = { type: "documentMessage", msg: { mimetype: "image/jpeg", fileName: "scan ktp.jpeg" }, download: async () => photo };
+  await run("plugins/media/compress.js", "compress", fakeMsg({ quoted }), { sock });
+  const sent = sock.did("sendMessage").map(([, c]) => c).find((c) => c.document || c.image);
+  assert.deepEqual([sent.fileName, sent.mimetype, sent.image], ["scan ktp.jpg", "image/jpeg", undefined]);
+});
+
+test(".convert -totxt menolak PDF dan tetap membaca berkas teks", async () => {
+  const read = (body, mimetype) =>
+    run("plugins/media/convert.js", "convert", fakeMsg({ quoted: { mimetype, msg: { mimetype }, download: async () => Buffer.from(body) } }), { input: "-totxt" });
+  assert.match(await read("%PDF-1.7 abc", "application/pdf"), /Hanya berkas teks/);
+  assert.match(await read("halo dunia ✨", "text/plain"), /halo dunia ✨/);
+});
+
+// ---------- Lagu ----------
+test(".song dengan judul berakhiran angka dicari utuh, dan pilihannya tetap berlaku", async () => {
+  respond = (url) => (url.includes("action=search") ? { body: { success: true, data: { results: [{ title: "Dammit", artist: "Blink", url: "u" }] } } } : null);
+  const song = (input) => run("plugins/search/media.js", "song", fakeMsg(), { input }).catch(() => {});
+  await song("Blink 182");
+  assert.match(requested[0], /query=Blink%20182/);
+  requested = [];
+  await song("Blink 182 1");
+  assert.match(requested[0], /action=download&query=Blink%20182&/);
+});
+
+test("audio YouTube memakai sumber berikutnya bila berkas pertama rusak", async (t) => {
+  t.mock.method((await load("src/omdown.js")).OmDownloader.prototype, "resolve", async () => ({ formats: [{ kind: "audio", dl: "x" }] }));
+  t.mock.method((await load("src/omdown.js")).OmDownloader.prototype, "downloadBuffer", async () => Buffer.from("<html>"));
+  t.mock.method((await load("src/scrape/ytmusic.js")).default, "download", async () => ({ title: "Lagu", buffer: Buffer.alloc(5000) }));
+  const { downloadYoutubeAudio } = await load("src/scrape/youtubeAudio.js");
+  assert.equal((await downloadYoutubeAudio("https://youtu.be/aaaaaaaaaaa")).title, "Lagu");
+});
+
+const ytSearchResult = {
+  contents: {
+    twoColumnSearchResultsRenderer: {
+      primaryContents: {
+        sectionListRenderer: {
+          contents: [{ itemSectionRenderer: { contents: [{ videoRenderer: { videoId: "aaaaaaaaaaa", title: { runs: [{ text: "Lagu Satu" }] } } }] } }],
+        },
+      },
+    },
+  },
+};
+test("sesi tautan .yt yang kedaluwarsa hanya diberitahukan saat formatnya dipilih", async () => {
+  const sock = fakeSock({ ytdlLinkSession: { [`${GROUP}|${USER}`]: { url: "https://youtu.be/aaaaaaaaaaa", expired: 0 } } });
+  const { after: onChat } = await plugin("plugins/downloader/yt.js", "yt");
+  const answer = async (extra) => {
+    const m = fakeMsg(extra);
+    await onChat(m, { sock });
+    return m.replies.join("");
+  };
+  assert.equal(await answer({ text: "mp3 player saya rusak" }), "");
+  assert.equal(await answer({ text: "mp3", from: OTHER_GROUP }), "");
+  assert.match(await answer({ text: "mp3" }), /kedaluwarsa/);
+});
+
+const spotifyResult = { tracks: [{ id: "satu", title: "Lagu Satu", artist: "Penyanyi", durationMs: 1000 }] };
+
+for (const [file, cmd, choice] of [
+  ["plugins/downloader/yt.js", "yt", "1 -mp3"],
+  ["plugins/search/spotify.js", "spotify", "1"],
+]) {
+  test(`pilihan nomor .${cmd} hanya berlaku di obrolan yang sama dan untuk angka saja`, async () => {
+    respond = (url) => (url.includes("youtubei/v1/search") ? { body: ytSearchResult } : url.includes("Search/Spotify") ? { body: spotifyResult } : null);
+    const sock = fakeSock();
+    await run(file, cmd, fakeMsg(), { sock, input: "lagu satu" });
+    const { after: onChat } = await plugin(file, cmd);
+    const startsDownload = async (extra) => {
+      sock.calls.length = 0;
+      await onChat(fakeMsg(extra), { sock });
+      return sock.calls.length > 0;
+    };
+    assert.equal(await startsDownload({ text: "1 jam lagi ya" }), false);
+    assert.equal(await startsDownload({ text: choice, from: OTHER_GROUP }), false);
+    assert.equal(await startsDownload({ text: choice }), true);
+  });
+}

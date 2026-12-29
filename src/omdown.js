@@ -1,7 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Readable } from "node:stream";
-import { finished } from "node:stream/promises";
 
 const BASE_URL = "https://www.omdown.site";
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -299,36 +297,6 @@ export class OmDownloader {
     return Buffer.from(arrayBuffer);
   }
 
-  async download(downloadUrl, outputPath, options = {}) {
-    if (!downloadUrl) throw new Error("downloadUrl is required");
-    if (!outputPath) throw new Error("outputPath is required");
-
-    if (!this.cachedCookies) await this.initSession();
-    const cookies = options.cookies || this.cachedCookies;
-
-    const res = await fetch(downloadUrl, {
-      headers: {
-        "User-Agent": this.userAgent,
-        Referer: `${BASE_URL}/id`,
-        Cookie: cookies,
-        "Sec-Fetch-Site": "same-origin",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Dest": "document",
-        Accept: "*/*"
-      }
-    });
-
-    if (!res.ok) throw new Error(`Download failed with status ${res.status}`);
-
-    const fileDir = path.dirname(outputPath);
-    if (!fs.existsSync(fileDir)) fs.mkdirSync(fileDir, { recursive: true });
-
-    const fileStream = fs.createWriteStream(outputPath);
-    const bodyStream = Readable.fromWeb(res.body);
-    await finished(bodyStream.pipe(fileStream));
-    return outputPath;
-  }
-
   static mimeFor(name) {
     const ext = path.extname(String(name)).toLowerCase();
     const map = {
@@ -394,11 +362,6 @@ export class OmDownloader {
     }
     return data;
   }
-}
-
-export async function scrapeOmdown(url, options = {}) {
-  const downloader = new OmDownloader(options);
-  return downloader.resolve(url, options);
 }
 
 export default OmDownloader;

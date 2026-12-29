@@ -60,12 +60,11 @@ async function runGit(args = [], { extraConfigs = [], timeout = 45000 } = {}) {
 }
 
 async function runCiVerification() {
-  const { stdout, stderr } = await execFileAsync(process.execPath, [path.join("scripts", "ci-check.mjs")], {
-    cwd: WORKSPACE_DIR,
-    timeout: 90000,
-    maxBuffer: 1024 * 1024,
-  });
-  return `${stdout || ""}\n${stderr || ""}`.trim();
+  const opts = { cwd: WORKSPACE_DIR, timeout: 90000, maxBuffer: 1024 * 1024 };
+  await Promise.all([
+    execFileAsync(process.execPath, [path.join("scripts", "ci-check.mjs")], opts),
+    execFileAsync(process.execPath, ["--test", "--test-force-exit", path.join("scripts", "behavior-check.mjs")], opts),
+  ]);
 }
 
 async function getCurrentBranch() {
@@ -156,7 +155,6 @@ export default {
             "log 5",
             "commit feat: tambah fitur baru",
             "push feat: update fitur",
-            "pull",
             "discard",
             "remote",
             "setremote https://github.com/...",
@@ -233,19 +231,6 @@ export default {
         }
         const current = await runGit(["remote", "get-url", "origin"]).then((r) => r.stdout.trim()).catch(() => "-");
         return m.reply(`*GIT REMOTE*\n> *origin aktif:* \`${current}\`\n> *Target config:* \`${getTargetRepoUrl() || "-"}\``);
-      }
-
-      if (sub === "pull") {
-        await m.react("⏳");
-        await ensureOriginRemote();
-        const branch = await getCurrentBranch();
-        const { stdout, stderr } = await runGit(["pull", "origin", branch]);
-        const output = (stdout || stderr || "").trim();
-        if (output.includes("package.json")) {
-          await execFileAsync("npm", ["install", "--no-audit", "--no-fund"], { cwd: WORKSPACE_DIR, timeout: 120000 }).catch(() => {});
-        }
-        await m.react("✅");
-        return m.reply(res.success(`Pull \`origin/${branch}\` selesai.\n\`\`\`\n${output.slice(0, 2000)}\n\`\`\``));
       }
 
       if (sub === "commit") {

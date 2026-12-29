@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 
-const API_BASE = 'https://api.tebakgambar.com';
 const APIS_BASE = 'https://apis.tebakgambar.com';
 const AES_KEY = 'c670c13c2af975f1f72e19692cd70998';
 const AES_IV = 'fedcba3450126789';
@@ -237,85 +236,3 @@ export async function getRegularLevel(levelNumber, options = {}) {
     questions
   };
 }
-
-export async function getRegularLevels(options = {}) {
-  if (options.level) return (await getRegularLevel(options.level, options)).questions;
-
-  const levelNumbers = Array.isArray(options.levels)
-    ? options.levels.map((l) => parseInt(l, 10)).filter((l) => l > 0)
-    : Array.from(
-        { length: Math.max(0, (options.maxLevel || 10) - (options.minLevel || 1) + 1) },
-        (_, i) => (options.minLevel || 1) + i
-      );
-
-  const concurrency = Math.max(1, Math.min(10, parseInt(options.concurrency || 5, 10)));
-  const all = [];
-  for (let i = 0; i < levelNumbers.length; i += concurrency) {
-    const chunk = await Promise.all(levelNumbers.slice(i, i + concurrency).map((l) => getRegularLevel(l, options)));
-    for (const r of chunk) all.push(...r.questions);
-  }
-  return all.sort((a, b) => a.id - b.id);
-}
-
-export async function getEvents() {
-  const res = await fetch(`${API_BASE}/v1/game/event`, { headers: HEADERS });
-  if (!res.ok) throw new Error(`Events HTTP ${res.status}`);
-  const payload = await res.json();
-  return (payload?.data?.event || []).map((ev) => ({
-    id: ev.id,
-    title: ev.title_event,
-    subtitle: ev.sub_title_event,
-    startDate: ev.date_event_start,
-    endDate: ev.date_event_end,
-    mascotImageUrl: ev.mascot_image_url || null
-  }));
-}
-
-export async function getEventQuestions(eventId, options = {}) {
-  const numericId = parseInt(eventId, 10);
-  if (isNaN(numericId) || numericId <= 0) throw new Error(`Invalid eventId: ${eventId}`);
-
-  const maxQuestions = options.maxQuestions || 200;
-  const collected = [];
-  const seen = new Set();
-  const orderedIds = [];
-  const base = `${API_BASE}/v1/game/event/${numericId}/questions`;
-
-  while (collected.length < maxQuestions) {
-    const res = await fetch(orderedIds.length ? `${base}/${orderedIds.join(',')}` : base, { headers: HEADERS });
-    if (!res.ok) throw new Error(`Event ${numericId} HTTP ${res.status}`);
-    const q = (await res.json())?.data?.[0];
-    if (!q || typeof q.id !== 'number' || seen.has(q.id)) break;
-
-    seen.add(q.id);
-    orderedIds.push(q.id);
-    const numMatch = decodeURIComponent(q.soal_image_url || '').split('/').pop()?.match(/^(\d+)\./);
-    collected.push({
-      id: q.id,
-      number: numMatch ? parseInt(numMatch[1], 10) : null,
-      answer: (q.jawaban || '').trim(),
-      imageUrl: q.soal_image_url || '',
-      type: q.type || 'REGULAR',
-      points: q.default_point ?? 100
-    });
-  }
-
-  return collected.sort((a, b) => (a.number !== null && b.number !== null ? a.number - b.number : a.id - b.id));
-}
-
-export async function getAllEventsWithQuestions(options = {}) {
-  const events = await getEvents();
-  const entries = await Promise.all(events.map(async (ev) => [ev.id, await getEventQuestions(ev.id, options).catch(() => [])]));
-  const questionsByEvent = Object.fromEntries(entries);
-  const totalQuestions = entries.reduce((sum, [, qs]) => sum + qs.length, 0);
-  return { events, questionsByEvent, totalQuestions };
-}
-
-export default {
-  getRegularLevelsCatalog,
-  getRegularLevel,
-  getRegularLevels,
-  getEvents,
-  getEventQuestions,
-  getAllEventsWithQuestions
-};

@@ -10,7 +10,7 @@ Lysia adalah bot WhatsApp multi-fitur berbasis Node.js (ESM) menggunakan **Baile
 | **Downloader** | YouTube (`ytdl` & `play` dengan `yt-dlp` + `yt-search` + fallback), Auto-Downloader (`autodl`), TikTok, Instagram, Threads, Facebook, Twitter/X, MediaFire, Pixeldrain, Krakenfiles, Mp4Upload |
 | **Search** | Google News, Google Image, Google Scholar, Google Lens, Wikipedia, Pinterest, Spotify, Apple Music, Sticker.ly, iQIYI, WeTV, LK21, Loklok |
 | **Grup** | Direktori Web (`.webgc`), Revoke Link (`.revoke`), Autoclose, Antilink, Antidelete, Antiraid, Welcome & Goodbye, Leaderboard, Mute/Unmute |
-| **Games** | Chess, Math Quiz, Tebak Gambar, Tebak Kata, Tetris, TicTacToe |
+| **Games** | Math Quiz, Tebak Gambar, Tebak Kata, TicTacToe |
 | **RPG** | Profil, Wallet & Bank, Market & Inventory, Bursa Kerja, Interview & Kerja |
 | **Tools** | Reminder (`remind`), Catatan/Vault (`note`), Sticker/StickerPack/Crop, Audio Sticker (`saudio`), Brat/QC/SMeme, HD Img/Vid, RemoveBG, OCR, Transcribe, TTS, Translate, Compress/Convert Media, Speedtest |
 | **Owner** | AI Coding Agent streaming + lanjut chat via reply (`ai`/`agent`), Git Manager (`git`), Eval, Exec (Sandbox Read-Only), File Manager (`data/storage/doc`), Broadcast, Mode, Prefix, Whitelist |
@@ -58,7 +58,7 @@ WEB_PORT=3000
 ### 3. Jalankan & Verifikasi Bot
 
 ```bash
-# Cek syntax, import plugin, duplikasi command, & schema DB
+# Cek syntax, import plugin, duplikasi command, schema DB, & tes perilaku
 npm run check
 
 # Development (auto-restart)
@@ -80,7 +80,6 @@ Saat bot aktif, halaman direktori web otomatis berjalan di `http://localhost:300
 ├── main.js              # Entry point, watchdog socket & inisialisasi web server
 ├── plugins/             # Semua command/fitur bot
 │   ├── ai/              # AI Router, Claude, Gemini, Summarize
-│   ├── class/           # Manajemen PR & Alert jadwal
 │   ├── downloader/      # YouTube, AutoDL, Sosmed & Filehost
 │   ├── general/         # Menu (Lysia Menu), info, ping
 │   ├── group/           # Moderasi, revoke link, webgc, automasi & profil grup
@@ -88,7 +87,7 @@ Saat bot aktif, halaman direktori web otomatis berjalan di `http://localhost:300
 │   ├── rpg/             # Sistem game RPG
 │   ├── search/          # Search & streaming engines
 │   └── tools/           # Reminder, Note, Sticker, Media & AI tools
-├── scripts/             # Skrip verifikasi (ci-check.mjs)
+├── scripts/             # Skrip verifikasi (ci-check.mjs, behavior-check.mjs)
 ├── src/                 # Core library
 │   ├── paths.js         # Pusat path folder data/ & auto-migrasi
 │   ├── config.js        # Konfigurasi bot (nama, prefix, mode, grup utama)
@@ -110,7 +109,7 @@ Saat bot aktif, halaman direktori web otomatis berjalan di `http://localhost:300
 └── data/                # Runtime data (gitignored, auto-managed via src/paths.js)
     ├── config/          # settings, agent_config, defense, token & cookie AI/GitHub
     ├── core/            # session_*/ WA, database.db (+ backups), store.json
-    ├── storage/         # history/, notes_media/, tugas/, doc/
+    ├── storage/         # history/, notes_media/, doc/
     └── cache/           # tmp/, bin/ (binary yt-dlp)
 ```
 

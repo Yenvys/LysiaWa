@@ -1,6 +1,6 @@
-import { getRegularLevel, getRegularLevelsCatalog } from "../../src/lib/tebakgambar.js";
+import { getRegularLevel } from "../../src/lib/tebakgambar.js";
 import UserRPG from "../../src/rpg/schema.js";
-import { checkLevelUp } from "../../src/rpg/core.js";
+import { applyLevelUps } from "../../src/rpg/core.js";
 import { res } from "../../src/response.js";
 
 const sessions = new Map();
@@ -264,13 +264,7 @@ export default {
           if (user) {
             user.exp = (user.exp || 0) + session.xp;
             user.yen = (user.yen || 0) + session.uang;
-            const up = checkLevelUp(user.exp, user.level);
-            if (up?.isNaik) {
-              user.level = up.levelBaru;
-              user.exp = up.sisaXp;
-              user.yen += up.hadiah;
-              levelUpMsg = `\n🎉 *LEVEL UP!* Naik ke level *${user.level}* (Bonus Hadiah: ¥${up.hadiah.toLocaleString("id-ID")})`;
-            }
+            levelUpMsg = applyLevelUps(user);
             await user.save().catch(() => {});
           }
         } catch (err) {

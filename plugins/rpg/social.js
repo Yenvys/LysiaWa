@@ -1,4 +1,4 @@
-import UserRPG, { getContactDisplayName, resolveRpgJid } from "../../src/rpg/schema.js";
+import UserRPG, { getContactDisplayName, parseAmountArg, resolveRpgJid, resolveSingleTarget } from "../../src/rpg/schema.js";
 import { formatYen, getCooldown, getRandom, refreshUser } from "../../src/rpg/core.js";
 import { ROB_TACTICS, getPortfolioSummary, getStockMarket } from "../../src/rpg/marketData.js";
 import { areSameFamily } from "../../src/rpg/family.js";
@@ -20,33 +20,6 @@ function formatMinutes(seconds) {
   const m = Math.floor(s / 60);
   const rem = s % 60;
   return rem ? `${m} menit ${rem} detik` : `${m} menit`;
-}
-
-function resolveSingleTarget(m, args = []) {
-  if (m.quoted?.sender) return resolveRpgJid(m.quoted.sender);
-  if (m.mentionedJid?.length) return resolveRpgJid(m.mentionedJid[0]);
-  const numArg = args.find((a) => /^@?\d{7,}$/.test(String(a || "").replace(/[^0-9@]/g, "")));
-  if (numArg) {
-    const digits = numArg.replace(/[^0-9]/g, "");
-    if (digits.length >= 7) return `${digits}@s.whatsapp.net`;
-  }
-  return "";
-}
-
-function parseAmountArg(args = [], targetJid = "") {
-  const targetNum = normJid(targetJid);
-  for (const raw of args) {
-    const clean = String(raw || "").trim().toLowerCase();
-    if (!clean) continue;
-    if (clean === "all") return "all";
-    if (clean.startsWith("@")) continue;
-    const digits = clean.replace(/[^0-9]/g, "");
-    if (!digits) continue;
-    if (targetNum && digits === targetNum) continue;
-    const n = parseInt(digits, 10);
-    if (Number.isFinite(n) && n > 0) return n;
-  }
-  return null;
 }
 
 const leaderboard = {

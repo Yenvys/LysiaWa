@@ -1,18 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
 import axios from "axios";
 import sharp from "sharp";
 import {
-  downloadContentFromMessage,
-  downloadMediaMessage,
   generateWAMessageFromContent,
   jidNormalizedUser,
   prepareWAMessageMedia,
   proto,
 } from "baileys";
 import { config } from "../../src/config.js";
-import { audioStickerCache, ensureAudioStickerPatched, getRawMessageFromStoreById, store } from "../../src/helper.js";
+import { getRawMessageFromStoreById, store, unwrapContainerMessage } from "../../src/helper.js";
 import {
   downloadAudioStickerBuffers,
   resolveStickerPackMessage,
@@ -169,7 +166,10 @@ const broadcastgcPlugin = {
       let mediaBuffer = null;
       let mediaType = "";
       if (isMedia && q) {
-        mediaBuffer = await downloadMediaMessage({ key: { id: q.id, remoteJid: m.from }, message: q.message || q }, "buffer").catch(() => null);
+        mediaBuffer = await q.download?.();
+        if (!mediaBuffer?.length) {
+          return sock.sendMessage(m.from, { text: res.error("Media gagal diunduh, jadi siaran dibatalkan. Kirim ulang medianya lalu coba lagi."), edit: waitMsg.key });
+        }
         if (/image/.test(mime)) mediaType = "image";
         else if (/video/.test(mime)) mediaType = "video";
         else if (/audio/.test(mime)) mediaType = "audio";
@@ -206,29 +206,6 @@ const broadcastgcPlugin = {
       return sock.sendMessage(m.from, { text: res.error(`Terjadi kesalahan saat broadcast: ${e.message}`), edit: waitMsg.key });
     }
   },
-};
-
-const unwrapMessage = (obj) => {
-  let cur = obj;
-  for (let i = 0; i < 6 && cur; i++) {
-    const next =
-      cur.ephemeralMessage?.message ||
-      cur.viewOnceMessageV2?.message ||
-      cur.viewOnceMessageV2Extension?.message ||
-      cur.viewOnceMessage?.message ||
-      cur.documentWithCaptionMessage?.message ||
-      cur.editedMessage?.message;
-    if (!next) break;
-    cur = next;
-  }
-  return cur || {};
-};
-
-const dlStream = async (msgNode, type) => {
-  const stream = await downloadContentFromMessage(msgNode, type);
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return Buffer.concat(chunks);
 };
 
 const tochannelPlugin = {
@@ -297,7 +274,7 @@ const tochannelPlugin = {
     try {
       const q = m.quoted;
       const rawMessage = q.message || {};
-      const unwrapped = unwrapMessage(rawMessage);
+      const unwrapped = unwrapContainerMessage(rawMessage);
       const qMsg = q.msg || unwrapped[q.type] || unwrapped;
 
       // 1. Sticker Pack (stickerPackMessage)

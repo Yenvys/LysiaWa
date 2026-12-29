@@ -1,7 +1,8 @@
-import { createTemp, cleanup, toGif, toMp3, stickerToImage, convertToMp4 } from "../../src/helper.js";
+import { createTemp, cleanup, enqueueHeavy, FFMPEG_LIMIT, toGif, toMp3, stickerToImage, convertToMp4 } from "../../src/helper.js";
 import { downloadAudioStickerBuffers, resolveStickerAndAudioMeta } from "../../src/lib/audioSticker.js";
 import { addExif } from "../../src/lib/webp.js";
 import { config } from "../../src/config.js";
+import { isUtf8 } from "node:buffer";
 import fs from "node:fs";
 import axios from "axios";
 import FormData from "form-data";
@@ -388,8 +389,8 @@ export default {
               if (audioStickerMeta?.isAnimated) {
                 const gifBuffer = await sharp(buffer, { animated: true }).gif().toBuffer();
                 fs.writeFileSync(tmpVisual, gifBuffer);
-                await new Promise((resolve, reject) => {
-                  ffmpeg()
+                await enqueueHeavy(() => new Promise((resolve, reject) => {
+                  ffmpeg(FFMPEG_LIMIT)
                     .input(tmpVisual)
                     .inputOptions(["-stream_loop", "-1"])
                     .input(tmpAudio)
@@ -412,12 +413,12 @@ export default {
                     .on("end", resolve)
                     .on("error", reject)
                     .save(tmpOut);
-                });
+                }));
               } else {
                 const pngBuffer = await sharp(buffer).png().toBuffer();
                 fs.writeFileSync(tmpVisual, pngBuffer);
-                await new Promise((resolve, reject) => {
-                  ffmpeg()
+                await enqueueHeavy(() => new Promise((resolve, reject) => {
+                  ffmpeg(FFMPEG_LIMIT)
                     .input(tmpVisual)
                     .inputOptions(["-loop", "1"])
                     .input(tmpAudio)
@@ -442,20 +443,20 @@ export default {
                     .on("end", resolve)
                     .on("error", reject)
                     .save(tmpOut);
-                });
+                }));
               }
             } else {
               const gifBuffer = await sharp(buffer, { animated: true }).gif().toBuffer();
               fs.writeFileSync(tmpVisual, gifBuffer);
 
-              await new Promise((resolve, reject) => {
-                ffmpeg(tmpVisual)
+              await enqueueHeavy(() => new Promise((resolve, reject) => {
+                ffmpeg(tmpVisual, FFMPEG_LIMIT)
                   .outputOptions(["-vf", "scale=480:trunc(ow/a/2)*2:flags=lanczos", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
                   .toFormat("mp4")
                   .on("end", resolve)
                   .on("error", reject)
                   .save(tmpOut);
-              });
+              }));
             }
 
             await sock.sendMessage(m.from, { video: fs.readFileSync(tmpOut), mimetype: "video/mp4" }, { quoted: m });
@@ -497,14 +498,14 @@ export default {
             const gifBuffer = await sharp(buffer, { animated: true }).gif().toBuffer();
             fs.writeFileSync(tmpIn, gifBuffer);
 
-            await new Promise((resolve, reject) => {
-              ffmpeg(tmpIn)
+            await enqueueHeavy(() => new Promise((resolve, reject) => {
+              ffmpeg(tmpIn, FFMPEG_LIMIT)
                 .outputOptions(["-vf", "scale=480:-1:flags=lanczos,fps=12", "-loop", "0", "-pix_fmt", "yuv420p"])
                 .toFormat("mp4")
                 .on("end", resolve)
                 .on("error", reject)
                 .save(tmpOut);
-            });
+            }));
 
             await sock.sendMessage(m.from, { video: fs.readFileSync(tmpOut), gifPlayback: true }, { quoted: m });
             await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
@@ -723,6 +724,10 @@ export default {
         try {
           const buffer = await q.download?.();
           if (!buffer || !buffer.length) throw new Error("Gagal mengunduh berkas.");
+
+          if (!isUtf8(buffer) || buffer.includes(0) || buffer.toString("latin1", 0, 5) === "%PDF-") {
+            throw new Error("Hanya berkas teks (misalnya .txt, .csv, .json) yang bisa dibaca, bukan PDF, Word, atau gambar.");
+          }
 
           let extractedText = buffer.toString("utf-8");
           if (extractedText.length > 3000) {

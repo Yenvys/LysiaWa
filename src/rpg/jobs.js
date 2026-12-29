@@ -1,4 +1,5 @@
 export const jobs = {
+  __proto__: null, // supaya kata seperti "constructor" tidak dianggap pekerjaan
   kuli: {
     nama: "Kuli Bangunan",
     reqLevel: 1,

@@ -1,8 +1,6 @@
-import { renderMode1Float } from "./mode1-float.js";
-import { renderMode2Widget } from "./mode2-widget.js";
-import { renderMode3Typo } from "./mode3-typo.js";
-import { renderMode4Orbit } from "./mode4-orbit.js";
+import { Worker } from "node:worker_threads";
 import { clamp, downloadMediaSource, resolveMediaSource } from "./shared.js";
+import { enqueueHeavy } from "../../helper.js";
 import { res } from "../../response.js";
 
 const MODE_ALIASES = {
@@ -19,7 +17,34 @@ const MODE_LABELS = {
   4: "Mode 4 (Orbit Spotify/Apple 1–9 Lagu)",
 };
 
+const RENDER_TIMEOUT_MS = 10 * 60 * 1000;
 const activeLocks = new Set();
+
+function startRender(mode, onProgress, options) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./worker.js", import.meta.url), { workerData: { mode, options } });
+    const finish = (settle, value) => {
+      clearTimeout(timer);
+      worker.terminate();
+      settle(value);
+    };
+    const timer = setTimeout(() => finish(reject, new Error("Proses gambar terlalu lama, coba lagi nanti.")), RENDER_TIMEOUT_MS);
+
+    worker.on("message", ({ progress, result }) => {
+      if (progress) return onProgress(progress);
+      finish(resolve, {
+        ...result,
+        buffer: Buffer.from(result.buffer),
+        pngBuffer: result.pngBuffer && Buffer.from(result.pngBuffer),
+      });
+    });
+    worker.on("error", (err) => finish(reject, err));
+    worker.on("exit", (code) => finish(reject, new Error(`Proses gambar berhenti mendadak (kode ${code}).`)));
+  });
+}
+
+// Menggambar memakai CPU penuh: di jalur utama seluruh bot ikut berhenti.
+const renderInWorker = (mode, { onProgress, ...options }) => enqueueHeavy(() => startRender(mode, onProgress, options));
 
 function parsePosterInput(rawInput, usedCmd, hasVideoSource) {
   let mode = null;
@@ -220,10 +245,10 @@ const postermusic = {
       let result;
       if (mode === 1) {
         await editStatus("_⏳ Merender poster kartu 3D & pencahayaan..._");
-        result = await renderMode1Float({ queries: segments.slice(0, 4), photoBuffer });
+        result = await renderInWorker(1, { queries: segments.slice(0, 4), photoBuffer });
       } else if (mode === 2) {
         await editStatus(output === "video" ? "_⏳ Merender animasi video kartu + widget..._" : "_⏳ Merender poster kartu + widget..._");
-        result = await renderMode2Widget({
+        result = await renderInWorker(2, {
           queries: segments.slice(0, 5),
           photoBuffer,
           videoBuffer,
@@ -235,7 +260,7 @@ const postermusic = {
         });
       } else if (mode === 3) {
         await editStatus(output === "video" ? "_⏳ Merender video tipografi & kartu kaca..._" : "_⏳ Merender poster tipografi HD..._");
-        result = await renderMode3Typo({
+        result = await renderInWorker(3, {
           posterText: clamp ? segments[0].slice(0, 140) : segments[0],
           songQuery: segments.slice(1).join(" - ").slice(0, 80),
           photoBuffer,
@@ -244,7 +269,7 @@ const postermusic = {
         });
       } else {
         await editStatus(output === "video" ? "_⏳ Merender animasi orbit Spotify/Apple..._" : "_⏳ Merender poster orbit HD..._");
-        result = await renderMode4Orbit({
+        result = await renderInWorker(4, {
           queries: segments.slice(0, 9),
           photoBuffer,
           videoBuffer,

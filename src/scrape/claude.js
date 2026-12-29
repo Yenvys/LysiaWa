@@ -241,14 +241,9 @@ export async function ensureConfigReady({ requireChatId = true } = {}) {
     }
   }
   if (requireChatId && (!loadClaudeConfig().chatId || !UUID_RE.test(loadClaudeConfig().chatId))) {
-    const list = await fetchConversations(10).catch(() => []);
-    if (list.length && list[0]?.uuid) {
-      saveClaudeConfig({ chatId: list[0].uuid });
-    } else {
-      throw new Error(
-        "CHAT_ID Claude belum diatur.\nBuat baru dengan `.genobclaude` atau set manual via `.claude setchat <chat_id/link>`."
-      );
-    }
+    throw new Error(
+      "CHAT_ID Claude belum diatur.\nBuat baru dengan `.claude new` atau set manual via `.claude setchat <chat_id/link>`."
+    );
   }
   return loadClaudeConfig();
 }
@@ -492,7 +487,6 @@ export async function uploadFileToClaude(convId, buffer, fileName, mimeType) {
       `/chat/${convId}`
     ),
     maxBodyLength: Infinity,
-    maxContentLength: Infinity,
   });
 
   const fileUuid = res.data?.file_uuid || res.data?.uuid;

@@ -497,12 +497,6 @@ export async function download(urlOrId, options = {}) {
   const ext = wantMp3 ? "mp3" : "m4a";
   const filename = `${cleanAuthor} - ${cleanTitle}.${ext}`;
 
-  const formatSize = (bytes) => {
-    if (!bytes) return null;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(2)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  };
-
   let buffer = null;
   let savedPath = null;
 
@@ -536,7 +530,6 @@ export async function download(urlOrId, options = {}) {
     mimeType: wantMp3 ? "audio/mpeg" : audio.mimeType,
     bitrate: audio.bitrate,
     size: buffer ? buffer.length : audio.contentLength,
-    formattedSize: formatSize(buffer ? buffer.length : audio.contentLength),
     downloadUrl: audio.url,
     ...(savedPath ? { savedPath } : {}),
     ...(options.buffer || options.whatsapp ? { buffer } : {}),

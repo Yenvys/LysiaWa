@@ -22,6 +22,8 @@ import DATA_PATHS from "../../src/paths.js";
 const WIB_OFFSET_MS = 7 * 3600 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
 const NOTES_MEDIA_DIR = DATA_PATHS.notesMediaDir;
+const MAX_REMINDERS = 10;
+const canManage = (m, creatorJid) => creatorJid === m.sender || m.isAdmin || m.isOwner;
 const DURATION_MULTIPLIERS = {
   s: 1000,
   dtk: 1000,
@@ -148,27 +150,41 @@ function parseReminderInput(rawInput, now = Date.now()) {
   return null;
 }
 
+const MAX_SEND_TRIES = 10;
+const sendTries = new Map();
+let sending = false;
+
 async function processDueReminders() {
   const sock = globalThis.__celRemindSock;
-  if (!sock) return;
+  if (sending || !sock?.ws?.isOpen) return;
 
-  const now = Date.now();
-  const dueList = getDueReminders(now);
-  for (const r of dueList) {
-    if (r.repeat_ms > 0) {
-      let nextDue = r.due_at + r.repeat_ms;
-      while (nextDue <= now) nextDue += r.repeat_ms;
-      rescheduleReminder(r.id, nextDue);
-    } else {
-      deleteReminder(r.id);
+  sending = true;
+  try {
+    const now = Date.now();
+    for (const r of getDueReminders(now)) {
+      const userTag = normJid(r.user_jid);
+      const repeatNote = r.repeat_ms > 0 ? "\n_Pengingat berulang dijadwalkan otomatis berikutnya._" : "";
+      const text = `⏰ *PENGINGAT*\n\n@${userTag}, waktunya: *${r.message}*${repeatNote}`;
+      try {
+        await sock.sendMessage(r.chat_jid, { text, mentions: [r.user_jid] });
+      } catch (err) {
+        console.error("[REMIND_SEND_ERR]", err.message);
+        const tries = (sendTries.get(r.id) || 0) + 1;
+        sendTries.set(r.id, tries);
+        if (tries < MAX_SEND_TRIES) continue;
+      }
+
+      sendTries.delete(r.id);
+      if (r.repeat_ms > 0) {
+        let nextDue = r.due_at + r.repeat_ms;
+        while (nextDue <= now) nextDue += r.repeat_ms;
+        rescheduleReminder(r.id, nextDue);
+      } else {
+        deleteReminder(r.id);
+      }
     }
-
-    const userTag = normJid(r.user_jid);
-    const repeatNote = r.repeat_ms > 0 ? "\n_Pengingat berulang dijadwalkan otomatis berikutnya._" : "";
-    const text = `⏰ *PENGINGAT*\n\n@${userTag}, waktunya: *${r.message}*${repeatNote}`;
-    await sock.sendMessage(r.chat_jid, { text, mentions: [r.user_jid] }).catch((err) => {
-      console.error("[REMIND_SEND_ERR]", err.message);
-    });
+  } finally {
+    sending = false;
   }
 }
 
@@ -209,8 +225,10 @@ const remind = {
       if (!Number.isInteger(id) || id <= 0) {
         return m.reply(res.format(m.prefix, `${command} del <id>`, "1"));
       }
-      const deleted = deleteReminder(id, m.from);
-      if (!deleted) return m.reply(res.empty(`Pengingat #${id} tidak ditemukan di chat ini.`));
+      const target = listReminders(m.from).find((r) => r.id === id);
+      if (!target) return m.reply(res.empty(`Pengingat #${id} tidak ditemukan di chat ini.`));
+      if (!canManage(m, target.user_jid)) return m.reply(res.warn("Hanya pembuat pengingat, admin, atau owner yang bisa menghapusnya."));
+      deleteReminder(id, m.from);
       await m.react("🗑️");
       return m.reply(res.success(`Pengingat *#${id}* dibatalkan.`));
     }
@@ -242,6 +260,13 @@ const remind = {
           "Pengingat Otomatis (WIB)"
         )
       );
+    }
+
+    if (parsed.repeatMs > 0 && parsed.repeatMs < 3_600_000) {
+      return m.reply(res.warn("Pengingat berulang paling cepat tiap 1 jam."));
+    }
+    if (listReminders(m.from).filter((r) => r.user_jid === m.sender).length >= MAX_REMINDERS) {
+      return m.reply(res.warn(`Maksimal ${MAX_REMINDERS} pengingat aktif per orang di tiap chat. Hapus salah satu dulu.`));
     }
 
     const finalMsg = parsed.message || getQuotedText(m);
@@ -320,6 +345,7 @@ const note = {
 
       const existing = getNote(m.from, targetName);
       if (!existing) return m.reply(res.empty(`Catatan *"${targetName}"* tidak ditemukan.`));
+      if (!canManage(m, existing.created_by)) return m.reply(res.warn("Hanya pembuat catatan, admin, atau owner yang bisa menghapusnya."));
 
       removeMediaFile(existing.media_path);
       deleteNote(m.from, targetName);
@@ -354,6 +380,11 @@ const note = {
         );
       }
 
+      const old = getNote(m.from, noteName);
+      if (old && !canManage(m, old.created_by)) {
+        return m.reply(res.warn(`Catatan *${old.name}* sudah ada. Hanya pembuatnya, admin, atau owner yang bisa menimpanya.`));
+      }
+
       const q = m.quoted || m;
       const qMime = (q.msg || q).mimetype || q.mimetype || "";
       const hasMedia = /image|video|audio|application|document/i.test(qMime);
@@ -363,7 +394,7 @@ const note = {
       let mediaMime = "";
 
       if (hasMedia) {
-        const { mime: fetchedMime, buffer } = await getMedia(m, sock);
+        const { mime: fetchedMime, buffer } = await getMedia(m);
         if (buffer?.length) {
           fs.mkdirSync(NOTES_MEDIA_DIR, { recursive: true });
           const cleanMime = (fetchedMime || qMime).split(";")[0] || "application/octet-stream";
@@ -379,7 +410,6 @@ const note = {
         return m.reply(res.warn("Isi teks atau reply pesan/media yang ingin disimpan!"));
       }
 
-      const old = getNote(m.from, noteName);
       if (old?.media_path) removeMediaFile(old.media_path);
 
       saveNote({

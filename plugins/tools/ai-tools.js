@@ -1,6 +1,4 @@
 import axios from "axios";
-import fetch from "node-fetch";
-import { downloadMediaMessage } from "baileys";
 import { GoogleGenAI } from "@google/genai";
 import { convertToOpus } from "../../src/helper.js";
 import { res } from "../../src/response.js";
@@ -30,16 +28,6 @@ const LANGUAGES = {
   hi: "Hindi",
   ms: "Melayu",
 };
-
-async function downloadQuotedOrSelfBuffer(m, q) {
-  return (
-    (await q.download?.()) ||
-    (await downloadMediaMessage(
-      { key: m.quoted ? { id: m.quoted.id, remoteJid: m.from } : m.key, message: q.message || q },
-      "buffer"
-    ).catch(() => null))
-  );
-}
 
 async function ocrSpace(buffer, mime = "image/jpeg", lang = "eng") {
   try {
@@ -83,7 +71,7 @@ const ocr = {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const buffer = await downloadQuotedOrSelfBuffer(m, q);
+      const buffer = await q.download();
       if (!buffer) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
         return sock.sendMessage(m.from, {
@@ -170,7 +158,7 @@ const transcribe = {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const buffer = await downloadQuotedOrSelfBuffer(m, q);
+      const buffer = await q.download();
       if (!buffer) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
         return sock.sendMessage(m.from, {

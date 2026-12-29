@@ -2,21 +2,21 @@
  * main.js
  */
 import "dotenv/config";
+import axios from "axios";
 import DATA_PATHS from "./src/paths.js";
 import path from "path";
 import fs from "fs";
-import os from "os";
 import { startSock, getActiveSock, getConnectionHealth, forceReconnect } from "./src/client.js";
 import { Handler } from "./src/handler.js";
 import { Logger } from "./src/logger.js";
 import { store, ensureAudioStickerPatched } from "./src/helper.js";
-import { listenAlertSchedule } from "./plugins/class/alert.js";
 import { backupDatabase } from "./src/database.js";
-import { suppressNoisyLogs } from "./src/utils.js";
+import { MAX_DOWNLOAD_BYTES, suppressNoisyLogs } from "./src/utils.js";
 import { startWebServer } from "./src/web/server.js";
 import { startCloudflareTunnel } from "./src/web/tunnel.js";
 
 suppressNoisyLogs();
+axios.defaults.maxContentLength = MAX_DOWNLOAD_BYTES;
 
 const customTemp = DATA_PATHS.tmpDir;
 if (!fs.existsSync(customTemp)) {
@@ -92,7 +92,6 @@ async function main() {
   try {
     const onSocketReady = async (sock, { isOpenEvent = true } = {}) => {
       await handler.attach(sock, { reloadCron: Boolean(isOpenEvent) });
-      listenAlertSchedule(sock);
     };
 
     await startSock(sessionId, log, onSocketReady);

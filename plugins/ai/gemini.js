@@ -1,5 +1,4 @@
 import { GoogleGenAI } from "@google/genai";
-import { downloadContentFromMessage } from "baileys";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "../../src/config.js";
@@ -7,7 +6,7 @@ import { store } from "../../src/helper.js";
 import { loadRouterConfig, routeText } from "../../src/lib/aiRouter.js";
 import DATA_PATHS from "../../src/paths.js";
 import { res } from "../../src/response.js";
-import { formatToWhatsApp, normJid, trackBotAiMessage, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
+import { formatToWhatsApp, normJid, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
 
 const HISTORY_DIR = DATA_PATHS.historyDir;
 const MAX_HISTORY = 18;
@@ -43,12 +42,6 @@ function getFallbackModels() {
     ].filter((m) => m && m !== "gemini-3.5-flash-lite")),
   ];
 }
-
-const streamToBuffer = async (stream) => {
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return Buffer.concat(chunks);
-};
 
 async function loadHistory(id) {
   try {
@@ -167,17 +160,7 @@ async function runGemini(m, sock, command = "gemini", { isAutoReply = false } = 
     let attachedMedia = false;
 
     if (isMedia) {
-      let buffer = null;
-      if (typeof q.download === "function") {
-        buffer = await q.download().catch(() => null);
-      }
-      if (!buffer && (msgData.url || msgData.directPath || msgData.mediaKey)) {
-        let type = "document";
-        if (mime.startsWith("image/") || mime.includes("webp") || mtype === "imageMessage" || mtype === "stickerMessage") type = "image";
-        else if (mime.startsWith("video/") || mtype === "videoMessage") type = "video";
-        else if (mime.startsWith("audio/") || mtype === "audioMessage") type = "audio";
-        buffer = await streamToBuffer(await downloadContentFromMessage(msgData, type)).catch(() => null);
-      }
+      const buffer = await q.download?.();
 
       if (buffer?.length) {
         attachedMedia = true;
@@ -243,7 +226,6 @@ async function runGemini(m, sock, command = "gemini", { isAutoReply = false } = 
     if (waitMsg?.key?.id) {
       if (sentBotMsgIds.size >= 500) sentBotMsgIds.clear();
       sentBotMsgIds.add(waitMsg.key.id);
-      trackBotAiMessage(waitMsg.key.id);
     }
     await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
 

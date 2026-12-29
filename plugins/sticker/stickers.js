@@ -4,7 +4,6 @@ import crypto from "node:crypto";
 import { tmpdir } from "node:os";
 import axios from "axios";
 import sharp from "sharp";
-import { downloadMediaMessage } from "baileys";
 import db from "../../src/database.js";
 import { config } from "../../src/config.js";
 import { convertToStickerWebp, cleanup } from "../../src/helper.js";
@@ -384,7 +383,7 @@ const smeme = {
 
       await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
-      const buffer = await downloadMediaMessage(quoted, "buffer", {}, { logger: console, reconnectMode: "always" });
+      const buffer = await quoted.download();
       if (!buffer) throw new Error("Gagal mengunduh gambar.");
 
       let topText = "";

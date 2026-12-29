@@ -1,4 +1,3 @@
-import { downloadMediaMessage } from "baileys";
 import { res } from "../../src/response.js";
 import { removeWatermark } from "../../src/scrape/unwatermark.js";
 
@@ -16,23 +15,6 @@ function getImageTarget(m) {
     if (isImg) return { target, mime: mime || "image/jpeg" };
   }
   return null;
-}
-
-async function downloadBuffer(sock, target) {
-  if (typeof target.download === "function") {
-    const b = await target.download().catch(() => null);
-    if (Buffer.isBuffer(b) && b.length) return b;
-  }
-  const real = target.fakeObj || (target.message ? target : { message: target.msg || target, key: target.key || {} });
-  return downloadMediaMessage(
-    real,
-    "buffer",
-    {},
-    {
-      reuploadRequest: sock?.updateMediaMessage,
-      logger: { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} },
-    }
-  ).catch(() => null);
 }
 
 export default {
@@ -69,7 +51,7 @@ export default {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } }).catch(() => {});
 
     try {
-      const imgBuf = await downloadBuffer(sock, found.target);
+      const imgBuf = await found.target.download();
       if (!imgBuf?.length) throw new Error("Gagal mengunduh gambar.");
 
       const out = await removeWatermark(imgBuf, {

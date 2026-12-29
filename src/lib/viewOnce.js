@@ -6,6 +6,7 @@ import {
   normalizeMessageContent,
   proto,
 } from "baileys";
+import { readLimited } from "../utils.js";
 
 const STORE_LIMIT = 2000;
 const VIEW_ONCE_KEYS = new Set([
@@ -367,10 +368,7 @@ function prepareMediaNode(mediaObj) {
 
 async function attemptDownloadOnce(cleanNode, hkdfType, targetProtoKey, msgKey, sock) {
   try {
-    const stream = await downloadContentFromMessage(cleanNode, hkdfType);
-    const chunks = [];
-    for await (const chunk of stream) chunks.push(chunk);
-    const buf = Buffer.concat(chunks);
+    const buf = await readLimited(await downloadContentFromMessage(cleanNode, hkdfType));
     if (buf.length > 0) return buf;
   } catch {}
 
@@ -379,16 +377,18 @@ async function attemptDownloadOnce(cleanNode, hkdfType, targetProtoKey, msgKey, 
     message: { [targetProtoKey]: cleanNode },
   };
 
-  const buf = await downloadMediaMessage(
-    syntheticMsg,
-    "buffer",
-    {},
-    {
-      logger: silentLogger,
-      reuploadRequest: sock?.updateMediaMessage,
-    }
+  const buf = await readLimited(
+    await downloadMediaMessage(
+      syntheticMsg,
+      "stream",
+      {},
+      {
+        logger: silentLogger,
+        reuploadRequest: sock?.updateMediaMessage,
+      }
+    )
   );
-  if (Buffer.isBuffer(buf) && buf.length > 0) return buf;
+  if (buf.length > 0) return buf;
 
   throw new Error("Buffer hasil dekripsi kosong.");
 }

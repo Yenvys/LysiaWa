@@ -1,5 +1,35 @@
 import dns from "node:dns/promises";
+import { lookup as dnsLookup } from "node:dns";
+import fs from "node:fs";
 import net from "node:net";
+import path from "node:path";
+import { Agent } from "undici";
+
+export const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
+
+async function* limitBytes(stream, maxBytes) {
+  let size = 0;
+  for await (const chunk of stream) {
+    size += chunk.length;
+    if (size > maxBytes) throw new Error(`Ukuran unduhan melebihi batas ${Math.round(maxBytes / 1024 / 1024)} MB.`);
+    yield chunk;
+  }
+}
+
+export const readLimited = async (stream, maxBytes = MAX_DOWNLOAD_BYTES) =>
+  Buffer.concat(await Array.fromAsync(limitBytes(stream, maxBytes)));
+
+export function writeFileAtomic(filePath, content, mode) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, content, "utf-8");
+  if (mode && process.platform !== "win32") {
+    try {
+      fs.chmodSync(tmpPath, mode);
+    } catch {}
+  }
+  fs.renameSync(tmpPath, filePath);
+}
 
 export const Tools = {
   delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -7,7 +37,7 @@ export const Tools = {
   formatSize: (bytes) => {
     if (!bytes) return "0 B";
     const i = Math.floor(Math.log(bytes) / Math.log(1024));
-    return `${(bytes / 1024 ** i).toFixed(2)} ${["B", "KB", "MB", "GB"][i]}`;
+    return `${(bytes / 1024 ** i).toFixed(2)} ${["B", "KB", "MB", "GB", "TB"][i]}`;
   },
 
   runtime: (seconds = 0) => {
@@ -18,13 +48,6 @@ export const Tools = {
     const sec = s % 60;
     return `${d ? d + "d " : ""}${h ? h + "h " : ""}${m ? m + "m " : ""}${sec}s`;
   },
-};
-
-export const Midware = {
-  isOwner: (m) => !!m.isOwner,
-  isGroup: (m) => !!m.isGroup,
-  isAdmin: (m) => !!m.isAdmin,
-  isBotAdmin: (m) => !!m.isBotAdmin,
 };
 
 export const normJid = (jid) => String(jid || "").split("@")[0].split(":")[0];
@@ -79,18 +102,6 @@ export function formatToWhatsApp(text = "") {
 
   out = out.replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_, idx) => codeBlocks[Number(idx)] || "");
   return out;
-}
-
-const botAiMsgIds = new Set();
-
-export function trackBotAiMessage(id) {
-  if (!id) return;
-  if (botAiMsgIds.size >= 1000) botAiMsgIds.clear();
-  botAiMsgIds.add(id);
-}
-
-export function isBotAiMessage(id) {
-  return Boolean(id && botAiMsgIds.has(id));
 }
 
 export function isCommandMessage(handler, body = "") {
@@ -196,27 +207,44 @@ export async function assertSafePublicUrl(rawUrl, { allowedHosts = null } = {}) 
   return parsed.href;
 }
 
+// DNS bisa berubah setelah assertSafePublicUrl, jadi alamat yang benar-benar dipakai diperiksa lagi saat koneksi.
+export const publicOnlyAgent = new Agent({
+  connect: {
+    lookup: (host, opts, cb) =>
+      dnsLookup(host, { ...opts, all: true }, (err, records) => {
+        if (err) return cb(err);
+        if (!records.length || records.some((r) => isPrivateIp(r.address))) {
+          return cb(new Error("Akses ke alamat jaringan lokal/privat diblokir demi keamanan."));
+        }
+        return opts.all ? cb(null, records) : cb(null, records[0].address, records[0].family);
+      }),
+  },
+});
+
+const limitResponse = (res, maxBytes) => (res.body ? new Response(limitBytes(res.body, maxBytes), res) : res);
+
 export async function safeFetch(rawUrl, options = {}) {
-  const { allowedHosts = null, maxRedirects = 5, timeoutMs = 20000, ...fetchOpts } = options;
+  const { allowedHosts = null, maxRedirects = 5, timeoutMs = 20000, maxBytes = MAX_DOWNLOAD_BYTES, ...fetchOpts } = options;
   let currentUrl = await assertSafePublicUrl(rawUrl, { allowedHosts });
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const res = await fetch(currentUrl, {
       ...fetchOpts,
+      dispatcher: publicOnlyAgent,
       redirect: "manual",
       signal: fetchOpts.signal || AbortSignal.timeout(timeoutMs),
     });
 
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("location");
-      if (!loc) return res;
+      if (!loc) return limitResponse(res, maxBytes);
       if (hop === maxRedirects) throw new Error("Terlalu banyak redirect.");
       const nextUrl = new URL(loc, currentUrl).href;
       currentUrl = await assertSafePublicUrl(nextUrl, { allowedHosts });
       continue;
     }
 
-    return res;
+    return limitResponse(res, maxBytes);
   }
   throw new Error("Terlalu banyak redirect.");
 }

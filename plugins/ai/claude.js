@@ -3,7 +3,7 @@ import path from "node:path";
 import mime from "mime-types";
 import { getMedia } from "../../src/helper.js";
 import { res } from "../../src/response.js";
-import { getQuotedText, isCommandMessage, trackBotAiMessage } from "../../src/utils.js";
+import { getQuotedText, isCommandMessage } from "../../src/utils.js";
 import {
   cleanModelDisplayId,
   DEFAULT_NEW_CHAT_PROMPT,
@@ -34,7 +34,6 @@ function rememberClaudeMsg(keyId) {
   if (!keyId) return;
   if (sentBotMsgIds.size >= 500) sentBotMsgIds.clear();
   sentBotMsgIds.add(keyId);
-  trackBotAiMessage(keyId);
 }
 
 async function resolveAttachment(m, sock) {
@@ -49,8 +48,8 @@ async function resolveAttachment(m, sock) {
   if (!isMedia) return null;
 
   const buffer = isSelfMedia
-    ? (await m.download?.()) || (await getMedia({ ...m, quoted: null }, sock)).buffer
-    : (await getMedia(m, sock)).buffer;
+    ? await m.download()
+    : (await getMedia(m)).buffer;
   if (!buffer?.length) throw new Error("Gagal mengunduh lampiran dari WhatsApp.");
 
   const cleanMime = rawMime.split(";")[0].trim() || "application/octet-stream";
@@ -249,15 +248,16 @@ async function runClaudeChat(m, sock, rawInput, command = "claude") {
 const claude = {
   cmd: ["claude", "cl"],
   category: "ai",
-  desc: "Chat dengan Claude AI (multi-model, effort level, upload file/ZIP, quote-reply)",
+  desc: "Chat dengan Claude AI, khusus owner (multi-model, effort level, upload file/ZIP, quote-reply)",
   exec: async (m, { sock, args, query, text, command }) => {
+    if (!m.isOwner) return m.reply(res.owner);
+
     const raw = (query || text || args?.join(" ") || "").trim();
     const sub = (args[0] || "").toLowerCase();
     const restVal = args.slice(1).join(" ").trim();
 
     try {
       if (sub === "setcookie") {
-        if (!m.isOwner) return m.reply(res.owner);
         if (!restVal) {
           return m.reply(
             res.format(
@@ -279,7 +279,6 @@ const claude = {
       }
 
       if (sub === "setorg") {
-        if (!m.isOwner) return m.reply(res.owner);
         const orgId = extractUuid(restVal);
         if (!orgId) return m.reply(res.format(m.prefix, `${command} setorg <org_uuid>`, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"));
         saveClaudeConfig({ orgId });
@@ -288,7 +287,6 @@ const claude = {
       }
 
       if (sub === "setchat" || sub === "use") {
-        if (!m.isOwner) return m.reply(res.owner);
         const chatId = extractUuid(restVal);
         if (!chatId) return m.reply(res.format(m.prefix, `${command} ${sub} <chat_id/link>`, "https://claude.ai/chat/..."));
         saveClaudeConfig({ chatId });
@@ -298,7 +296,6 @@ const claude = {
       }
 
       if (sub === "setmodel") {
-        if (!m.isOwner) return m.reply(res.owner);
         if (!restVal) return m.reply(res.format(m.prefix, `${command} setmodel <model_id>`, "claude-haiku-5-5"));
         saveClaudeConfig({ defaultModel: restVal });
         await m.react("✅");
@@ -306,7 +303,6 @@ const claude = {
       }
 
       if (sub === "seteffort") {
-        if (!m.isOwner) return m.reply(res.owner);
         const eff = restVal.toLowerCase();
         if (!VALID_EFFORTS.includes(eff)) {
           return m.reply(res.format(m.prefix, `${command} seteffort <level>`, VALID_EFFORTS.join(" | ")));
@@ -317,7 +313,6 @@ const claude = {
       }
 
       if (sub === "setthinking") {
-        if (!m.isOwner) return m.reply(res.owner);
         const val = restVal.toLowerCase();
         if (!["on", "off", "true", "false", "1", "0"].includes(val)) {
           return m.reply(res.format(m.prefix, `${command} setthinking <on/off>`, ["on", "off"]));
@@ -333,12 +328,10 @@ const claude = {
       }
 
       if (sub === "list" || sub === "chats") {
-        if (!m.isOwner) return m.reply(res.owner);
         return await handleConversationsList(m);
       }
 
       if (sub === "new" || sub === "reset") {
-        if (!m.isOwner) return m.reply(res.owner);
         await ensureConfigReady({ requireChatId: false });
         await m.react("⏳");
         const keepCurrent = sub === "new" && !/(?:^|\s)-use(?=\s|$)/i.test(restVal) && Boolean(loadClaudeConfig().chatId);
@@ -363,7 +356,6 @@ const claude = {
       }
 
       if (sub === "rename" || sub === "ren") {
-        if (!m.isOwner) return m.reply(res.owner);
         const cfg = loadClaudeConfig();
         if (!restVal) {
           await ensureActiveMetaLoaded();
@@ -390,7 +382,6 @@ const claude = {
       }
 
       if (sub === "pin" || sub === "unpin") {
-        if (!m.isOwner) return m.reply(res.owner);
         const isUnpin = sub === "unpin" || /^(unpin|off|false|batal)\b/i.test(restVal);
         const rawTarget = restVal.replace(/^(unpin|off|false|batal)\s*/i, "").trim();
         const targetId = rawTarget ? extractUuid(rawTarget) || rawTarget : loadClaudeConfig().chatId;
@@ -402,7 +393,6 @@ const claude = {
       }
 
       if (sub === "del" || sub === "delete" || sub === "hapus") {
-        if (!m.isOwner) return m.reply(res.owner);
         if (!restVal) {
           return m.reply(res.format(m.prefix, `${command} del <id/link>`, "https://claude.ai/chat/..."));
         }
@@ -421,7 +411,7 @@ const claude = {
   },
 
   after: async (m, { sock, handler }) => {
-    if (!m.quoted?.id || !sentBotMsgIds.has(m.quoted.id)) return;
+    if (!m.isOwner || !m.quoted?.id || !sentBotMsgIds.has(m.quoted.id)) return;
     if (isCommandMessage(handler, m.body)) return;
 
     const input = (m.text || m.body || "").trim();

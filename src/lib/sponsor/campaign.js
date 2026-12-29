@@ -19,6 +19,7 @@ const current = {
   currentAction: "Siap memulai kampanye.",
   nextSendInSec: 0,
   logFile: "",
+  waMessage: "",
   entries: [],
 };
 
@@ -35,8 +36,9 @@ function saveCampaignLog() {
   if (!current.logFile) return;
   try {
     fs.mkdirSync(LOGS_DIR, { recursive: true });
+    const tmpPath = `${current.logFile}.tmp`;
     fs.writeFileSync(
-      current.logFile,
+      tmpPath,
       JSON.stringify(
         {
           id: current.id,
@@ -49,15 +51,33 @@ function saveCampaignLog() {
           successCount: current.successCount,
           failedCount: current.failedCount,
           skippedCount: current.skippedCount,
+          waMessage: current.waMessage,
           entries: current.entries,
         },
         null,
         2
       )
     );
+    fs.renameSync(tmpPath, current.logFile);
   } catch (err) {
     console.error("[SPONSOR_LOG_ERR]", err.message);
   }
+}
+
+// Kampanye terakhir terputus karena bot mati: kontak yang sudah terkirim jangan dikirimi dua kali.
+function loadSentBeforeCrash(waMessage) {
+  try {
+    const files = fs.readdirSync(LOGS_DIR).filter((f) => /^cmp_\d+\.json$/.test(f)).sort().reverse();
+    for (const file of files) {
+      const log = JSON.parse(fs.readFileSync(path.join(LOGS_DIR, file), "utf-8"));
+      if (log.dryRun) continue;
+      const interrupted = ["running", "paused"].includes(log.status) && log.waMessage === waMessage;
+      return interrupted ? log.entries.filter((e) => e.status === "sent") : [];
+    }
+  } catch (err) {
+    if (err.code !== "ENOENT") console.error("[SPONSOR_RESUME_ERR]", err.message);
+  }
+  return [];
 }
 
 async function waitInterruptible(totalMs, labelPrefix) {
@@ -184,13 +204,16 @@ export function startCampaign({
     throw new Error("Masih ada kampanye yang sedang berjalan. Hentikan dulu sebelum memulai yang baru.");
   }
 
-  const jobs = contacts
-    .filter((c) => c.whatsapp)
-    .map((c) => ({ target: c.whatsapp, contact: c }));
-
-  if (!jobs.length) {
+  const reachable = contacts.filter((c) => c.whatsapp);
+  if (!reachable.length) {
     throw new Error("Tidak ada nomor WhatsApp valid pada daftar kontak.");
   }
+
+  const alreadySent = dryRun ? [] : loadSentBeforeCrash(waMessage);
+  const sentTargets = new Set(alreadySent.map((e) => e.target));
+  const jobs = reachable
+    .filter((c) => !sentTargets.has(c.whatsapp))
+    .map((c) => ({ target: c.whatsapp, contact: c }));
 
   const id = `cmp_${Date.now()}`;
   cancelRequested = false;
@@ -205,11 +228,12 @@ export function startCampaign({
   current.completedJobs = 0;
   current.successCount = 0;
   current.failedCount = 0;
-  current.skippedCount = 0;
+  current.skippedCount = reachable.length - jobs.length;
   current.currentAction = "Memulai antrean pengiriman...";
   current.nextSendInSec = 0;
   current.logFile = path.join(LOGS_DIR, `${id}.json`);
-  current.entries = [];
+  current.waMessage = waMessage;
+  current.entries = alreadySent;
 
   saveCampaignLog();
 

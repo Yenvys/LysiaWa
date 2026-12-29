@@ -2,6 +2,7 @@ import os from "node:os";
 import net from "node:net";
 import { performance } from "node:perf_hooks";
 import { isSponsorAuthorized } from "../../src/lib/sponsor/store.js";
+import { Tools } from "../../src/utils.js";
 
 const getGreeting = () => {
   const hour = parseInt(
@@ -61,12 +62,6 @@ const groupPluginsByCategory = (plugins) => {
     map[cat].push(p);
   }
   return map;
-};
-
-const formatBytes = (bytes) => {
-  if (!bytes) return "0 B";
-  const i = Math.floor(Math.log(bytes) / Math.log(1024));
-  return `${(bytes / 1024 ** i).toFixed(2)} ${["B", "KB", "MB", "GB", "TB"][i]}`;
 };
 
 const formatUptime = (seconds) => {
@@ -174,9 +169,9 @@ const info = {
 *♯ CPU & MEMORY*
 > CPU Model : ${cpus[0]?.model?.trim() || "Unknown"}
 > CPU Cores : ${cpus.length} core(s)
-> RAM Total : ${formatBytes(totalMem)}
-> RAM Used : ${formatBytes(usedMem)}
-> Mem Usage : ${formatBytes(process.memoryUsage().rss)}
+> RAM Total : ${Tools.formatSize(totalMem)}
+> RAM Used : ${Tools.formatSize(usedMem)}
+> Mem Usage : ${Tools.formatSize(process.memoryUsage().rss)}
 *♯ RUNTIME*
 > Node.js : ${process.version}
 > V8 Engine : ${process.versions.v8}

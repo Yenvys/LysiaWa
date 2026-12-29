@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import UserRPG from "../../src/rpg/schema.js";
-import { checkLevelUp } from "../../src/rpg/core.js";
+import { applyLevelUps } from "../../src/rpg/core.js";
 import { res } from "../../src/response.js";
 
 const sessions = new Map();
@@ -143,13 +143,7 @@ export default {
         if (user) {
           user.exp += session.xp;
           user.yen += session.uang;
-          const up = checkLevelUp(user.exp, user.level);
-          if (up.isNaik) {
-            user.level = up.levelBaru;
-            user.exp = up.sisaXp;
-            user.yen += up.hadiah;
-            levelUpMsg = `\n🎉 *LEVEL UP!* Naik ke level ${user.level} (Hadiah: ¥${up.hadiah})`;
-          }
+          levelUpMsg = applyLevelUps(user);
           await user.save();
         }
 

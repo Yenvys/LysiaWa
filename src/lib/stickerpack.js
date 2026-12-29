@@ -10,6 +10,7 @@ import {
   generateMessageIDV2,
   downloadContentFromMessage,
 } from "baileys";
+import { readLimited, safeFetch } from "../utils.js";
 import { sendNewsletterStanza, uploadNewsletterMedia } from "./audioSticker.js";
 
 // Daftarkan endpoint dan mapping HKDF untuk media type sticker-pack di Baileys
@@ -161,14 +162,11 @@ export async function downloadStickerPack(sock, packMsg) {
 
   let zipBuffer = null;
   try {
-    const stream = await downloadContentFromMessage(packMsg, "sticker-pack");
-    const chunks = [];
-    for await (const chunk of stream) chunks.push(chunk);
-    if (chunks.length) zipBuffer = Buffer.concat(chunks);
+    zipBuffer = await readLimited(await downloadContentFromMessage(packMsg, "sticker-pack"));
   } catch (err) {
     if (packMsg.directPath || packMsg.url) {
       const targetUrl = packMsg.url || `https://mmg.whatsapp.net${packMsg.directPath}`;
-      const resp = await fetch(targetUrl);
+      const resp = await safeFetch(targetUrl);
       if (resp.ok) zipBuffer = Buffer.from(await resp.arrayBuffer());
     }
     if (!zipBuffer) throw err;

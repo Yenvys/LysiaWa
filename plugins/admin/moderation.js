@@ -1,5 +1,4 @@
 import { getBinaryNodeChild } from "baileys";
-import { config } from "../../src/config.js";
 import {
   clearGroupMutedMembers,
   getLidMapping,
@@ -7,15 +6,16 @@ import {
   muteGroupMember,
   unmuteGroupMember,
 } from "../../src/database.js";
+import { hasOwnerNumber } from "../../src/defender.js";
 import { groupCache } from "../../src/helper.js";
 import { res } from "../../src/response.js";
 import * as serializeMod from "../../src/serialize.js";
 import { normJid, resolveTargets } from "../../src/utils.js";
 
-const isOwnerJid = (jid) => {
-  const num = normJid(jid);
-  const owners = Array.isArray(config.ownerNumbers) ? config.ownerNumbers : [];
-  return owners.some((o) => normJid(o) === num);
+const isBotOrOwner = async (sock, participant) => {
+  const nums = await serializeMod.resolveParticipantIdentifiers(sock, participant);
+  const botNums = await serializeMod.resolveBotIdentifiers(sock);
+  return hasOwnerNumber(nums) || [...nums].some((n) => botNums.has(n));
 };
 
 function createChatAccessPlugin(mode, cmd, emoji, desc, successText, failPrefix) {
@@ -78,18 +78,10 @@ const kickPlugin = {
         const meta = await sock.groupMetadata(m.from).catch(() => null);
         if (!meta) throw new Error("Gagal mengambil metadata grup.");
 
-        const botNum = normJid(sock.user?.id);
-        const botLid = normJid(sock.user?.lid);
-
-        const targets = (meta.participants || [])
-          .filter((p) => {
-            const num = normJid(p.id);
-            const lid = normJid(p.lid);
-            const isBot = (botNum && (num === botNum || lid === botNum)) || (botLid && (num === botLid || lid === botLid));
-            const isGroupAdmin = p.admin === "admin" || p.admin === "superadmin";
-            return !isBot && !isGroupAdmin && !isOwnerJid(p.id);
-          })
-          .map((p) => p.id);
+        const targets = [];
+        for (const p of meta.participants || []) {
+          if (!serializeMod.isParticipantAdmin(p) && !(await isBotOrOwner(sock, p))) targets.push(p.id);
+        }
 
         if (targets.length === 0) {
           await sock.sendMessage(m.from, { react: { text: "ℹ️", key: m.key } });
@@ -113,8 +105,6 @@ const kickPlugin = {
       }
     }
 
-    const botNum = normJid(sock.user?.id);
-    const botLid = normJid(sock.user?.lid);
     const rawTargets = resolveTargets(m, m.query);
 
     if (!rawTargets.length) {
@@ -134,10 +124,11 @@ const kickPlugin = {
         ? await serializeMod.resolveGroupTargetJids(sock, m.from, rawTargets, { quoted: m.quoted })
         : rawTargets;
 
-    const validTargets = targets.filter((t) => {
-      const n = normJid(t);
-      return n !== botNum && n !== botLid && !isOwnerJid(t);
-    });
+    const participants = groupCache.get(m.from)?.participants || [];
+    const validTargets = [];
+    for (const t of targets) {
+      if (!(await isBotOrOwner(sock, participants.find((p) => p.id === t) || t))) validTargets.push(t);
+    }
 
     if (!validTargets.length) return m.reply(res.owner);
 
@@ -605,7 +596,7 @@ const mutePlugin = {
 
     for (const entry of entries) {
       const isBot = entry.allKnownIds.some((id) => id === botNum || id === botLid);
-      const isOwnerTarget = entry.allKnownIds.some((id) => isOwnerJid(id));
+      const isOwnerTarget = hasOwnerNumber(entry.allKnownIds);
       if (isBot || isOwnerTarget) {
         skipped.push(`@${entry.canonicalId} (bot/owner)`);
         continue;

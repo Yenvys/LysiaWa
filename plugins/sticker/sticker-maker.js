@@ -3,49 +3,14 @@ import fsp from "node:fs/promises";
 import sharp from "sharp";
 import ffmpeg from "fluent-ffmpeg";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
-import { downloadMediaMessage } from "baileys";
 import { writeExifImg, writeExifVid, addExif } from "../../src/lib/webp.js";
 import { sendCustomStickerPack, classifySticker } from "../../src/lib/stickerpack.js";
 import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
-import { getAlbumMessages, albumCache, createTemp, cleanup } from "../../src/helper.js";
+import { Tools } from "../../src/utils.js";
+import { getAlbumMessages, albumCache, createTemp, cleanup, downloadMessage, unwrapContainerMessage } from "../../src/helper.js";
 
 ffmpeg.setFfmpegPath(ffmpegInstaller?.path || "ffmpeg");
-
-const getMediaBuffer = async (sock, msgObj) => {
-  if (!msgObj) return null;
-  try {
-    if (typeof msgObj.download === "function") {
-      const b = await msgObj.download().catch(() => null);
-      if (b && Buffer.isBuffer(b) && b.length > 0) return b;
-    }
-
-    const realMsg = msgObj.fakeObj
-      ? msgObj.fakeObj
-      : msgObj.message
-        ? msgObj
-        : { message: msgObj.msg || msgObj, key: msgObj.key || {} };
-
-    const b = await downloadMediaMessage(
-      realMsg,
-      "buffer",
-      {},
-      {
-        reuploadRequest: sock?.updateMediaMessage,
-        logger: { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} },
-      }
-    ).catch(() => null);
-
-    if (b && Buffer.isBuffer(b) && b.length > 0) return b;
-
-    if (typeof sock?.downloadMediaMessage === "function") {
-      return await sock.downloadMediaMessage(msgObj).catch(() => null);
-    }
-  } catch (err) {
-    console.error("[GET MEDIA BUFFER ERROR]", err.message);
-  }
-  return null;
-};
 
 const sticker = {
   cmd: ["sticker", "stiker", "s", "spack", "stickerpack"],
@@ -107,23 +72,9 @@ const sticker = {
       targetMessages = directAlbum && directAlbum.length > 1 ? directAlbum : [m];
     }
 
-    const unwrapInner = (obj) => {
-      let cur = obj;
-      for (let d = 0; d < 6 && cur && typeof cur === "object"; d++) {
-        if (cur.deviceSentMessage?.message) cur = cur.deviceSentMessage.message;
-        else if (cur.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
-        else if (cur.viewOnceMessage?.message) cur = cur.viewOnceMessage.message;
-        else if (cur.viewOnceMessageV2?.message) cur = cur.viewOnceMessageV2.message;
-        else if (cur.viewOnceMessageV2Extension?.message) cur = cur.viewOnceMessageV2Extension.message;
-        else if (cur.documentWithCaptionMessage?.message) cur = cur.documentWithCaptionMessage.message;
-        else break;
-      }
-      return cur;
-    };
-
     const validMediaList = [];
     for (const msg of targetMessages) {
-      const msgBody = unwrapInner(msg.message || msg.msg || msg);
+      const msgBody = unwrapContainerMessage(msg.message || msg.msg || msg);
       const imgMsg = msgBody?.imageMessage || msg.imageMessage;
       const vidMsg = msgBody?.videoMessage || msg.videoMessage;
       const stcMsg = msgBody?.stickerMessage || msg.stickerMessage;
@@ -177,7 +128,7 @@ const sticker = {
         const inner = msgObj.message || msgObj.msg || msgObj;
         if (/video/.test(mime) && (inner.seconds || msgObj.seconds || 0) > 15) continue;
 
-        const buff = await getMediaBuffer(sock, msgObj);
+        const buff = await (msgObj.download ? msgObj.download() : downloadMessage(msgObj, sock));
         if (!buff || !Buffer.isBuffer(buff) || buff.length === 0) continue;
 
         let webpRes = null;
@@ -232,14 +183,6 @@ const sticker = {
     }
   },
 };
-
-function formatBytes(bytes) {
-  if (!bytes || isNaN(bytes) || bytes === 0) return "0 B";
-  const k = 1024;
-  const sizes = ["B", "KB", "MB", "GB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
-}
 
 function parseTimeToken(token) {
   if (!token) return null;
@@ -369,7 +312,7 @@ const crop = {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const buffer = await getMediaBuffer(sock, q);
+      const buffer = await q.download();
       if (!buffer || !buffer.length) throw new Error("Gagal mengunduh berkas media target.");
 
       if (isAudio) {
@@ -467,7 +410,7 @@ const crop = {
               `*CROP MEDIA SELESAI*\n` +
               `> • Tipe    : Gambar\n` +
               `> • Dimensi : ${width}x${height} ➔ ${side}x${side} (1:1)\n` +
-              `> • Ukuran  : ${formatBytes(croppedBuf.length)}`;
+              `> • Ukuran  : ${Tools.formatSize(croppedBuf.length)}`;
 
             await sock.sendMessage(m.from, { image: croppedBuf, caption }, { quoted: m });
           }

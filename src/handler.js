@@ -23,8 +23,9 @@ import {
 import { config } from "./config.js";
 import DATA_PATHS from "./paths.js";
 import { groupCache, saveViewOnceMessage, getRawMessageFromStoreById, getMessageFromStoreById } from "./helper.js";
-import { enforceThreatAction, isThreatRawMessage, runDefender } from "./defender.js";
-import { normJid } from "./utils.js";
+import { enforceThreatAction, hasOwnerNumber, isThreatRawMessage, runDefender } from "./defender.js";
+import { normJid, writeFileAtomic } from "./utils.js";
+import { res } from "./response.js";
 
 async function resolveGroupDefenseContext(sock, groupJid, wireSender) {
   if (!groupJid?.endsWith("@g.us")) return null;
@@ -63,7 +64,6 @@ export class Handler {
     this.mode = config.mode || "self";
     this.welcome = true;
     this.goodbye = true;
-    this.antilink = true;
     this.autoclose = true;
     this.autoread = false;
     this.autoreject = false;
@@ -171,8 +171,7 @@ export class Handler {
   async initGlobalSettings() {
     const settingsPath = DATA_PATHS.settingsFile;
     if (!fs.existsSync(settingsPath)) {
-      fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-      fs.writeFileSync(settingsPath, JSON.stringify({ mode: config.mode, prefix: config.prefix }, null, 2));
+      writeFileAtomic(settingsPath, JSON.stringify({ mode: config.mode, prefix: config.prefix }, null, 2));
     }
 
     try {
@@ -181,13 +180,14 @@ export class Handler {
       if (data.mode) this.mode = data.mode;
       if (typeof data.welcome === "boolean") this.welcome = data.welcome;
       if (typeof data.goodbye === "boolean") this.goodbye = data.goodbye;
-      if (typeof data.antilink === "boolean") this.antilink = data.antilink;
       if (typeof data.autoclose === "boolean") this.autoclose = data.autoclose;
       if (typeof data.autoread === "boolean") this.autoread = data.autoread;
       if (typeof data.autoreject === "boolean") this.autoreject = data.autoreject;
       if (typeof data.autoreact === "boolean") this.autoreact = data.autoreact;
       if (data.ac_closeCron) this.ac_closeCron = data.ac_closeCron;
       if (data.ac_openCron) this.ac_openCron = data.ac_openCron;
+      if (data.botName) config.botName = data.botName;
+      if (data.ownerNumbers?.length) config.ownerNumbers = data.ownerNumbers;
 
       if (this.sock) this.reloadCron();
     } catch (e) {
@@ -195,17 +195,17 @@ export class Handler {
     }
   }
 
-  async _saveSettings() {
+  async _saveSettings(extra = {}) {
     const settingsPath = DATA_PATHS.settingsFile;
     try {
       const current = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath, "utf-8")) : {};
       const data = {
         ...current,
+        ...extra,
         mode: this.mode,
         prefix: this.prefix,
         welcome: this.welcome,
         goodbye: this.goodbye,
-        antilink: this.antilink,
         autoclose: this.autoclose,
         ac_closeCron: this.ac_closeCron,
         ac_openCron: this.ac_openCron,
@@ -213,14 +213,15 @@ export class Handler {
         autoreject: this.autoreject,
         autoreact: this.autoreact,
       };
-      fs.writeFileSync(settingsPath, JSON.stringify(data, null, 2));
+      writeFileAtomic(settingsPath, JSON.stringify(data, null, 2));
     } catch (e) {
       this.log.error("GLOBAL_SETTING", `Failed to save settings: ${e.message}`);
+      throw new Error(`Pengaturan gagal disimpan, jadi perubahan ini hilang saat bot dimulai ulang. Periksa data/config/settings.json (${e.message})`);
     }
   }
 
   async changeFeature(feature, value) {
-    if (["welcome", "goodbye", "antilink", "autoclose", "autoread", "autoreject", "autoreact"].includes(feature)) {
+    if (["welcome", "goodbye", "autoclose", "autoread", "autoreject", "autoreact"].includes(feature)) {
       this[feature] = value;
       if (feature === "autoclose" && this.sock) this.reloadCron();
       await this._saveSettings();
@@ -242,6 +243,11 @@ export class Handler {
   async changePrefix(newPrefix) {
     this.prefix = Array.isArray(newPrefix) ? newPrefix : [newPrefix];
     await this._saveSettings();
+  }
+
+  async changeConfig(patch) {
+    Object.assign(config, patch);
+    await this._saveSettings(patch);
   }
 
   async initPlugins() {
@@ -416,7 +422,12 @@ export class Handler {
           if (settings?.antidelete) {
             const deletedRaw = getRawMessageFromStoreById(targetId);
             const deletedContent = deletedRaw?.message || getMessageFromStoreById(targetId);
-            if (deletedContent) {
+            const idsOf = (key) => [key?.participant, key?.participantAlt].map(normJid).filter(Boolean);
+            const deleterIds = idsOf(rawMsg.key);
+            const authorIds = idsOf(deletedRaw?.key?.participant ? deletedRaw.key : proto.key);
+            // Pesan yang dihapus admin tidak boleh dimunculkan lagi.
+            const selfDeleted = authorIds.length ? authorIds.some((id) => deleterIds.includes(id)) : Boolean(proto.key.fromMe);
+            if (deletedContent && selfDeleted) {
               const sender = deletedRaw?.key?.participant || deletedRaw?.participant || rawMsg.key?.participant || "";
               const senderNum = sender.split("@")[0].replace(/[^0-9]/g, "");
               const textContent =
@@ -480,14 +491,7 @@ export class Handler {
     if (!m) return;
     this.log.universal(m);
 
-    const envOwners = process.env.OWNER_NUMBERS
-      ? process.env.OWNER_NUMBERS.split(",").map((n) => n.replace(/\D/g, "")).filter(Boolean)
-      : [];
-    const cfgOwners = Array.isArray(config.ownerNumbers)
-      ? config.ownerNumbers.map((n) => String(n).replace(/\D/g, "")).filter(Boolean)
-      : [];
-    const ownerNumbers = [...new Set([...envOwners, ...cfgOwners])];
-    m.isOwner = ownerNumbers.includes(normJid(m.sender)) || m.fromMe;
+    m.isOwner = hasOwnerNumber([normJid(m.sender)]) || m.fromMe;
 
     const settings = m.isGroup ? await getGroupSettings(m.from) : null;
 
@@ -531,17 +535,6 @@ export class Handler {
     }
 
     if (m.isGroup && m.sender) incrementGroupMessage(m.from, m.sender);
-
-    // Antilink
-    if (this.antilink && m.isGroup && settings?.isWhitelist && settings?.antilink && !m.isAdmin && !m.isOwner) {
-      const match = m.body?.match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/i);
-      if (match) {
-        const currentCode = await sock.groupInviteCode(m.from).catch(() => null);
-        if (match[1] !== currentCode && m.isBotAdmin) {
-          await sock.sendMessage(m.from, { delete: m.key }).catch(() => {});
-        }
-      }
-    }
 
     // AFK Check (Return)
     if (m.sender) {
@@ -666,6 +659,7 @@ export class Handler {
           });
         } catch (e) {
           this.log.error("EXEC_ERROR", e?.message || String(e));
+          await m.reply(res.error(e?.message || String(e))).catch(() => {});
         }
       })();
     }

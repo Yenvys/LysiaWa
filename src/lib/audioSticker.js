@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import {
   downloadContentFromMessage,
-  downloadMediaMessage,
   encodeNewsletterMessage,
   generateMessageIDV2,
   getRawMediaUploadData,
@@ -12,10 +11,13 @@ import {
 } from "baileys";
 import {
   audioStickerCache,
+  downloadMessage,
   ensureAudioStickerPatched,
   getRawMessageFromStoreById,
   store,
+  unwrapContainerMessage,
 } from "../helper.js";
+import { readLimited } from "../utils.js";
 
 // Register dedicated WhatsApp Channel (Newsletter) CDN upload paths
 MEDIA_PATH_MAP["newsletter-image"] = "/newsletter/newsletter-image";
@@ -147,20 +149,6 @@ export function createAckWaiter(sock, msgId, timeoutMs = 8000) {
   return { wait: () => promise };
 }
 
-export function unwrapContainerMessage(msg) {
-  let curr = msg || {};
-  for (let i = 0; i < 8; i++) {
-    if (curr.deviceSentMessage?.message) curr = curr.deviceSentMessage.message;
-    else if (curr.ephemeralMessage?.message) curr = curr.ephemeralMessage.message;
-    else if (curr.viewOnceMessage?.message) curr = curr.viewOnceMessage.message;
-    else if (curr.viewOnceMessageV2?.message) curr = curr.viewOnceMessageV2.message;
-    else if (curr.viewOnceMessageV2Extension?.message) curr = curr.viewOnceMessageV2Extension.message;
-    else if (curr.documentWithCaptionMessage?.message) curr = curr.documentWithCaptionMessage.message;
-    else break;
-  }
-  return curr;
-}
-
 function toBufferSafe(val) {
   if (!val) return null;
   if (Buffer.isBuffer(val)) return val;
@@ -201,10 +189,8 @@ function reviveMediaNode(node) {
 export async function downloadStreamBuffer(node, type) {
   if (!node) return null;
   const revived = reviveMediaNode(node);
-  const stream = await downloadContentFromMessage(revived, type);
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks.length ? Buffer.concat(chunks) : null;
+  const buffer = await readLimited(await downloadContentFromMessage(revived, type));
+  return buffer.length ? buffer : null;
 }
 
 function getShaHex(sha) {
@@ -330,12 +316,7 @@ export async function downloadAudioStickerBuffers(sock, target, remoteJid, rootM
       stickerBuffer = await target.download().catch(() => null);
     }
     if (!stickerBuffer) {
-      stickerBuffer = await downloadMediaMessage(
-        { key: { remoteJid, id: msgId || "" }, message: { stickerMessage: stc } },
-        "buffer",
-        {},
-        { reuploadRequest: sock?.updateMediaMessage }
-      ).catch(() => null);
+      stickerBuffer = await downloadMessage({ key: { remoteJid, id: msgId || "" }, message: { stickerMessage: stc } }, sock);
     }
   }
 
@@ -343,12 +324,7 @@ export async function downloadAudioStickerBuffers(sock, target, remoteJid, rootM
   if (!audioBuffer && aud) {
     audioBuffer = await downloadStreamBuffer(aud, "audio").catch(() => null);
     if (!audioBuffer) {
-      audioBuffer = await downloadMediaMessage(
-        { key: { remoteJid, id: msgId || "" }, message: { audioMessage: aud } },
-        "buffer",
-        {},
-        { reuploadRequest: sock?.updateMediaMessage }
-      ).catch(() => null);
+      audioBuffer = await downloadMessage({ key: { remoteJid, id: msgId || "" }, message: { audioMessage: aud } }, sock);
     }
   }
 

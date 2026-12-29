@@ -102,7 +102,6 @@ const stmts = {
   saveContact: db.prepare("INSERT OR REPLACE INTO contacts (jid, lid, pushname, is_whitelist) VALUES (?, ?, ?, ?)"),
   saveLid: db.prepare("INSERT OR REPLACE INTO lid_mapping (lid, jid) VALUES (?, ?)"),
   getLid: db.prepare("SELECT jid FROM lid_mapping WHERE lid = ?"),
-  isBanned: db.prepare("SELECT 1 FROM contacts WHERE jid = ? AND is_whitelist = -1"),
   incrMsg: db.prepare(
     "INSERT INTO group_messages (group_jid, user_jid, count) VALUES (?, ?, 1) ON CONFLICT(group_jid, user_jid) DO UPDATE SET count = count + 1"
   ),
@@ -194,10 +193,6 @@ export function getLidMapping(lid) {
   return lid ? stmts.getLid.get(lid)?.jid || null : null;
 }
 
-export function isBanned(jid) {
-  return !!stmts.isBanned.get(jid);
-}
-
 export function incrementGroupMessage(groupJid, userJid) {
   if (groupJid && userJid) stmts.incrMsg.run(groupJid, userJid);
 }
@@ -241,6 +236,7 @@ export function getGroupSettings(jid) {
 }
 
 export function updateGroupSettings(jid, field, value) {
+  stmts.initGroup.run(jid);
   updateGroupFieldStmts[field]?.run(value, jid);
 }
 

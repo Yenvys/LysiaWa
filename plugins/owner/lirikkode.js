@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { downloadContentFromMessage } from "baileys";
 import yts from "yt-search";
 import {
   buildProportionalTimings,
@@ -26,13 +25,11 @@ import {
 } from "../../src/lib/lirikkode.js";
 import { loadRouterConfig } from "../../src/lib/aiRouter.js";
 import { audioEnergy, clamp, grab, lookupTrack, runFfmpeg, splitSongQuery, videoInfo } from "../../src/lib/postermusic/shared.js";
-import { OmDownloader } from "../../src/omdown.js";
 import DATA_PATHS from "../../src/paths.js";
 import { res } from "../../src/response.js";
-import { ytDlpDownload } from "../../src/scrape/ytdlp.js";
+import { downloadYoutubeAudio } from "../../src/scrape/youtubeAudio.js";
 import ytMusic from "../../src/scrape/ytmusic.js";
 
-const omDownloader = new OmDownloader();
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const activeLocks = new Set();
 
@@ -136,18 +133,6 @@ function getRepliedAudioSource(m) {
   return null;
 }
 
-async function downloadAudioSource(source) {
-  if (typeof source.target?.download === "function") {
-    const buf = await source.target.download();
-    if (Buffer.isBuffer(buf) && buf.length) return buf;
-    if (buf instanceof Uint8Array && buf.length) return Buffer.from(buf);
-  }
-  const stream = await downloadContentFromMessage(source.node, source.kind);
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return Buffer.concat(chunks);
-}
-
 async function fetchSongFullAudio(query, tmpDir) {
   // 1. Search YouTube Music / YouTube for full track (aligns cleanly with LRCLIB timestamps & start=)
   let title = query;
@@ -180,33 +165,11 @@ async function fetchSongFullAudio(query, tmpDir) {
   }
 
   if (ytUrl) {
-    const outPath = path.join(tmpDir, "song-full.audio");
     try {
-      const data = await omDownloader.resolve(ytUrl);
-      const fmt = data.formats?.find((f) => f.kind === "audio" && f.dl);
-      if (fmt?.dl) {
-        const buf = await omDownloader.downloadBuffer(fmt.dl, { cookies: data.sessionCookies });
-        if (buf.length > 4096 && buf.length <= MAX_AUDIO_BYTES) {
-          await fs.writeFile(outPath, buf);
-          return { audioPath: outPath, title, artist, isPreview: false };
-        }
-      }
-    } catch {}
-
-    try {
-      const ytm = await ytMusic.download(ytUrl, { format: "mp3", buffer: true });
-      if (ytm?.buffer?.length > 4096 && ytm.buffer.length <= MAX_AUDIO_BYTES) {
-        await fs.writeFile(outPath, ytm.buffer);
-        return { audioPath: outPath, title, artist, isPreview: false };
-      }
-    } catch {}
-
-    try {
-      const dl = await ytDlpDownload(ytUrl, "mp3");
-      if (dl?.buffer?.length > 4096 && dl.buffer.length <= MAX_AUDIO_BYTES) {
-        await fs.writeFile(outPath, dl.buffer);
-        return { audioPath: outPath, title, artist, isPreview: false };
-      }
+      const { buffer } = await downloadYoutubeAudio(ytUrl);
+      const outPath = path.join(tmpDir, "song-full.audio");
+      await fs.writeFile(outPath, buffer);
+      return { audioPath: outPath, title, artist, isPreview: false };
     } catch {}
   }
 
@@ -294,8 +257,8 @@ export default {
       let isPreview = false;
 
       if (audioSource) {
-        const buf = await downloadAudioSource(audioSource);
-        if (!buf.length) throw new Error("Gagal mengunduh media audio/video yang di-reply.");
+        const buf = await audioSource.target.download();
+        if (!buf?.length) throw new Error("Gagal mengunduh media audio/video yang di-reply.");
         if (buf.length > MAX_AUDIO_BYTES) throw new Error("Ukuran audio terlalu besar (maks. 25 MB).");
         rawAudioPath = path.join(tmpDir, "input-media.bin");
         await fs.writeFile(rawAudioPath, buf);

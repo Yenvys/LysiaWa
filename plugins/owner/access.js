@@ -110,12 +110,8 @@ const saBlacklistPlugin = {
   cmd: ["sablacklist", "sabl", "sablack"],
   category: "owner",
   desc: "Kelola daftar blacklist audio meresahkan untuk Audio Sticker & Auto-Delete (Khusus Owner)",
-  exec: async (m, { sock, command, args, isOwner, isAdmin }) => {
-    const isOwn = Boolean(m.isOwner || isOwner);
-    const isAdm = Boolean(m.isAdmin || isAdmin);
-
-    if (m.isGroup && !isAdm && !isOwn) return m.reply(res.admin);
-    if (!m.isGroup && !isOwn) return m.reply(res.owner);
+  exec: async (m, { sock, command, args }) => {
+    if (!m.isOwner) return m.reply(res.owner);
 
     const sub = (args[0] || "").toLowerCase();
     const query = args.slice(1).join(" ").trim();

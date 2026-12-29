@@ -241,11 +241,10 @@ export default {
       txt += `\n_📌 *Reply pesan ini dengan nomor (1 - ${tracks.length})* untuk mendownload lagu!_`;
 
       if (!sock.spotifySession) sock.spotifySession = {};
-      sock.spotifySession[m.sender] = {
+      sock.spotifySession[`${m.from}|${m.sender}`] = {
         tracks,
         messageId: sentLoading?.key?.id,
         expired: Date.now() + 120000,
-        isDone: false,
       };
 
       return await sock.sendMessage(m.from, { text: txt, edit: sentLoading.key });
@@ -256,9 +255,11 @@ export default {
   },
 
   async after(m, { sock }) {
-    const session = sock.spotifySession?.[m.sender];
-    if (!session || session.isDone || Date.now() > session.expired) {
-      if (session && Date.now() > session.expired) delete sock.spotifySession[m.sender];
+    const sessionKey = `${m.from}|${m.sender}`;
+    const session = sock.spotifySession?.[sessionKey];
+    if (!session) return;
+    if (Date.now() > session.expired) {
+      delete sock.spotifySession[sessionKey];
       return;
     }
 
@@ -266,12 +267,9 @@ export default {
     if (session.messageId && quotedId && quotedId !== session.messageId) return;
 
     const bodyText = (m.text || m.body || "").trim();
-    const index = parseInt(bodyText, 10) - 1;
-    if (isNaN(index) || index < 0 || index >= session.tracks.length) return;
-
-    const selectedTrack = session.tracks[index];
-    session.isDone = true;
-    delete sock.spotifySession[m.sender];
+    const selectedTrack = /^\d{1,2}$/.test(bodyText) && session.tracks[Number(bodyText) - 1];
+    if (!selectedTrack) return;
+    delete sock.spotifySession[sessionKey];
 
     try {
       await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } }).catch(() => {});

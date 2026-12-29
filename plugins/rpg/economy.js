@@ -1,9 +1,10 @@
-import UserRPG from "../../src/rpg/schema.js";
+import UserRPG, { parseAmountArg } from "../../src/rpg/schema.js";
 import { sendButton } from "../../src/button.js";
 import { formatYen } from "../../src/rpg/core.js";
 import { res } from "../../src/response.js";
 
 export const MARKET_ITEMS = {
+  __proto__: null, // supaya kata seperti "constructor" tidak dianggap barang
   onigiri: { name: "Onigiri", emoji: "🍙", stamina: 20, price: 100 },
   ramen: { name: "Ramen", emoji: "🍜", stamina: 50, price: 250 },
   matcha: { name: "Matcha", emoji: "🍵", stamina: 15, price: 75 },
@@ -45,8 +46,8 @@ const bank = {
       if (!user) return m.reply(`_Anda belum terdaftar. Silakan ketik ${m.prefix ?? "."}daftar terlebih dahulu._`);
 
       const action = command.toLowerCase();
-      const amount = args[0];
-      if (!amount) {
+      const amount = parseAmountArg(args);
+      if (!args[0]) {
         const isWd = ["wd", "tarik", "withdraw"].includes(action);
         return m.reply(
           res.format(
@@ -62,8 +63,8 @@ const bank = {
       }
 
       if (action === "deposit" || action === "nabung" || action === "dp") {
-        const totalDepo = amount === "all" ? user.yen : parseInt(amount, 10);
-        if (isNaN(totalDepo) || totalDepo <= 0) return m.reply("_Nominal yang Anda masukkan tidak valid._");
+        const totalDepo = amount === "all" ? user.yen : amount;
+        if (!totalDepo) return m.reply("_Nominal yang Anda masukkan tidak valid._");
         if (user.yen < totalDepo) return m.reply("_Saldo dompet Anda tidak mencukupi untuk melakukan deposit._");
 
         user.yen -= totalDepo;
@@ -73,8 +74,8 @@ const bank = {
       }
 
       if (action === "wd" || action === "tarik" || action === "withdraw") {
-        const totalWD = amount === "all" ? user.bank : parseInt(amount, 10);
-        if (isNaN(totalWD) || totalWD <= 0) return m.reply("_Nominal yang Anda masukkan tidak valid._");
+        const totalWD = amount === "all" ? user.bank : amount;
+        if (!totalWD) return m.reply("_Nominal yang Anda masukkan tidak valid._");
         if (user.bank < totalWD) return m.reply("_Saldo tabungan di bank Anda tidak mencukupi untuk melakukan penarikan._");
 
         user.bank -= totalWD;

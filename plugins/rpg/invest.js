@@ -1,4 +1,4 @@
-import UserRPG from "../../src/rpg/schema.js";
+import UserRPG, { parseAmountArg } from "../../src/rpg/schema.js";
 import { formatYen } from "../../src/rpg/core.js";
 import {
   BUSINESSES,
@@ -343,7 +343,7 @@ const saham = {
           );
         }
 
-        const qty = qtyRaw === "all" ? Math.floor(user.yen / stock.price) : parseInt(qtyRaw, 10);
+        const qty = qtyRaw === "all" ? Math.floor(user.yen / stock.price) : parseAmountArg([qtyRaw]);
         if (!Number.isFinite(qty) || qty <= 0) {
           return m.reply(
             res.warn(
@@ -403,7 +403,7 @@ const saham = {
           return m.reply(res.warn(`Kamu tidak memiliki saham *${symbol}* di portofolio.`));
         }
 
-        const qty = qtyRaw === "all" ? owned : parseInt(qtyRaw, 10);
+        const qty = qtyRaw === "all" ? owned : parseAmountArg([qtyRaw]);
         if (!Number.isFinite(qty) || qty <= 0 || qty > owned) {
           return m.reply(res.warn(`Jumlah jual tidak valid. Kamu hanya punya *${owned} lembar ${symbol}*.`));
         }

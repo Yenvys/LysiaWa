@@ -1,72 +1,9 @@
-import fs from "node:fs";
 import yts from "yt-search";
 import { res } from "../../src/response.js";
-import { OmDownloader } from "../../src/omdown.js";
-import ytMusic from "../../src/scrape/ytmusic.js";
-import { ytDlpDownload, ytDlpSearch } from "../../src/scrape/ytdlp.js";
-
-const omDownloader = new OmDownloader();
-const MAX_ORIGINAL_AUDIO_SIZE = 25 * 1024 * 1024;
+import { ytDlpSearch } from "../../src/scrape/ytdlp.js";
+import { downloadYoutubeAudio } from "../../src/scrape/youtubeAudio.js";
 
 const isYouTubeUrl = (text = "") => /(?:youtube\.com|youtu\.be)/i.test(text);
-
-async function resolveAudio(videoUrl) {
-  // Engine 1: OmDownloader
-  try {
-    const data = await omDownloader.resolve(videoUrl);
-    const audioFmt = data.formats?.find((f) => f.kind === "audio" && f.dl);
-    if (audioFmt?.dl) {
-      const buffer = await omDownloader.downloadBuffer(audioFmt.dl, { cookies: data.sessionCookies });
-      if (buffer.length > 0 && buffer.length <= MAX_ORIGINAL_AUDIO_SIZE) {
-        return {
-          buffer,
-          title: data.title,
-          duration: data.duration,
-          url: audioFmt.dl,
-        };
-      }
-    }
-  } catch (err) {
-    console.warn("[PLAY] OmDownloader resolver failed, trying YouTube Music backup:", err.message);
-  }
-
-  // Engine 2 (Backup): YouTube Music Innertube
-  try {
-    const ytm = await ytMusic.download(videoUrl, { format: "mp3", buffer: true });
-    if (ytm?.buffer?.length > 0 && ytm.buffer.length <= MAX_ORIGINAL_AUDIO_SIZE) {
-      return {
-        buffer: ytm.buffer,
-        title: ytm.title,
-        duration: ytm.duration,
-        url: ytm.downloadUrl,
-      };
-    }
-  } catch (err) {
-    console.warn("[PLAY] YouTube Music backup failed:", err.message);
-  }
-
-  // Engine 3 (Backup): yt-dlp
-  try {
-    const dl = await ytDlpDownload(videoUrl, "mp3");
-    try {
-      const buffer = fs.readFileSync(dl.filePath);
-      if (buffer.length > 0 && buffer.length <= MAX_ORIGINAL_AUDIO_SIZE) {
-        return {
-          buffer,
-          title: dl.title,
-          duration: null,
-          url: videoUrl,
-        };
-      }
-    } finally {
-      dl.cleanup();
-    }
-  } catch (err) {
-    console.warn("[PLAY] yt-dlp backup failed:", err.message);
-  }
-
-  throw new Error("Gagal mengambil audio dari YouTube. Silakan coba beberapa saat lagi.");
-}
 
 export default {
   cmd: ["play"],
@@ -118,7 +55,7 @@ export default {
         vid = detail?.videos?.[0] || detail;
       }
 
-      const audio = await resolveAudio(input);
+      const audio = await downloadYoutubeAudio(input);
       const title = audio.title || vid?.title || "YouTube Audio";
 
       await conn.sendMessage(

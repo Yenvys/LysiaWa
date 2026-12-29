@@ -20,8 +20,7 @@ async function handleAppleDownload(m, sock, query, num) {
   try {
     if (!global.db) global.db = { data: {} };
     const appleData = global.db.data.appleMusic?.[m.sender];
-    let results = appleData?.results || [];
-    let searchQuery = appleData?.query || query;
+    let results = appleData?.query === query ? appleData.results : [];
 
     if (!results.length) {
       const searchUrl = `https://api.omegatech.app/api/Search/Applemusic?action=search&query=${encodeURIComponent(query)}`;
@@ -30,7 +29,6 @@ async function handleAppleDownload(m, sock, query, num) {
         return m.reply(res.empty(`Lagu "${query}" tidak ditemukan di Apple Music.`));
       }
       results = data.data.results;
-      searchQuery = query;
       if (!global.db.data.appleMusic) global.db.data.appleMusic = {};
       global.db.data.appleMusic[m.sender] = { results, query, timestamp: Date.now() };
     }
@@ -39,7 +37,7 @@ async function handleAppleDownload(m, sock, query, num) {
     if (!selectedSong) return m.reply(res.empty(`Lagu #${num} tidak ditemukan. Silakan lakukan pencarian ulang.`));
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    const downloadUrl = `https://api.omegatech.app/api/Search/Applemusic?action=download&query=${encodeURIComponent(searchQuery)}&url=${encodeURIComponent(selectedSong.url)}`;
+    const downloadUrl = `https://api.omegatech.app/api/Search/Applemusic?action=download&query=${encodeURIComponent(query)}&url=${encodeURIComponent(selectedSong.url)}`;
     const { data: dlData } = await axios.get(downloadUrl, { timeout: 60000 });
 
     if (!dlData?.success || !dlData.data?.downloadUrl) throw new Error("Failed to get download URL");
@@ -89,10 +87,10 @@ const song = {
       );
     }
 
-    const parts = query.split(" ");
-    const lastPart = parts[parts.length - 1];
-    if (/^\d+$/.test(lastPart)) {
-      return await handleAppleDownload(m, sock, parts.slice(0, -1).join(" "), parseInt(lastPart, 10));
+    // Tombol mengirim "<judul> #2". Angka tanpa # bisa bagian judul (Blink 182), kecuali judulnya baru saja dicari.
+    const [, title, mark, num] = query.match(/^(.+) (#?)(\d+)$/) || [];
+    if (num && (mark || global.db?.data?.appleMusic?.[m.sender]?.query === title)) {
+      return await handleAppleDownload(m, sock, title, parseInt(num, 10));
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
@@ -119,7 +117,7 @@ const song = {
             sections: [{
               title: "Select to Download",
               rows: results.slice(0, 5).map((item, i) => ({
-                id: `${m.prefix ?? ""}${command} ${query} ${i + 1}`,
+                id: `${m.prefix ?? ""}${command} ${query} #${i + 1}`,
                 title: `${item.title} - ${item.artist}`,
               })),
             }],

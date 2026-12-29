@@ -296,8 +296,16 @@ function extractJsonStringField(html, key) {
   return "";
 }
 
+// Dicek juga di tiap pengalihan, supaya tautan dari pengguna tidak bisa membuka alamat dalam jaringan.
+function assertFacebookHost({ hostname }) {
+  if (!/(?:^|\.)(?:facebook\.com|fb\.(?:watch|com|gg))$/i.test(hostname)) {
+    throw new Error("Tautan bukan dari Facebook.");
+  }
+}
+
 async function resolveFbRedirectUrl(url) {
   try {
+    assertFacebookHost(new URL(url));
     const resp = await axios.get(url, {
       maxRedirects: 0,
       validateStatus: (s) => s >= 200 && s < 400,
@@ -335,7 +343,9 @@ async function ensureMp4Faststart(videoBuffer) {
 }
 
 async function resolveFbViaHtml(url) {
+  assertFacebookHost(new URL(url));
   const resp = await axios.get(url, {
+    beforeRedirect: assertFacebookHost,
     responseType: "text",
     headers: {
       "user-agent":

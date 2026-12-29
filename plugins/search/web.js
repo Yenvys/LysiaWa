@@ -1,7 +1,6 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
 import crypto from "node:crypto";
-import fetch from "node-fetch";
 import FormData from "form-data";
 import sharp from "sharp";
 import {

@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { config } from "../../src/config.js";
 import { getLidMapping } from "../../src/database.js";
+import { getOwnerNumbersSet } from "../../src/defender.js";
 import { getMedia, sendMultiContact } from "../../src/helper.js";
 import { res } from "../../src/response.js";
 import UserRPG from "../../src/rpg/schema.js";
@@ -13,27 +14,6 @@ import DATA_PATHS from "../../src/paths.js";
 
 const execPromise = promisify(exec);
 const HISTORY_DIR = DATA_PATHS.historyDir;
-
-function saveOwnerConfig(filePath, newOwnerList) {
-  const backupPath = DATA_PATHS.configBak;
-  try {
-    const content = fs.readFileSync(filePath, "utf-8");
-    const regexOwner = /(['"]?)ownerNumbers\1\s*:\s*\[[\s\S]*?\]/;
-    if (!regexOwner.test(content)) return console.error("[CONFIG_SAVE_ERR] ownerNumbers tidak ditemukan di config.js");
-
-    fs.mkdirSync(path.dirname(backupPath), { recursive: true });
-    fs.writeFileSync(backupPath, content, "utf-8");
-    const updated = content.replace(regexOwner, `"ownerNumbers": ${JSON.stringify(newOwnerList, null, 4)}`);
-    fs.writeFileSync(filePath, updated, "utf-8");
-  } catch (e) {
-    console.error("[CONFIG_WRITE_FATAL]", e.message);
-    if (fs.existsSync(backupPath)) {
-      try {
-        fs.copyFileSync(backupPath, filePath);
-      } catch {}
-    }
-  }
-}
 
 const restartPlugin = {
   cmd: ["restart", "reboot", "update", "gitpull", "pull"],
@@ -56,13 +36,26 @@ const restartPlugin = {
       } else {
         updateLog = output.slice(0, 300);
         isUpdated = true;
-        if (output.includes("package.json")) {
-          await execPromise("npm install --no-audit --no-fund").catch(() => {});
-        }
+        if (output.includes("package.json")) globalThis.__celInstallPending = true;
       }
     } catch (err) {
       console.warn("[RESTART UPDATE WARN]", err.message);
       updateLog = "Update Git dilewati (proses tetap dimulai ulang).";
+    }
+
+    // Tetap ditandai sampai berhasil: .update berikutnya melihat "Already up to date" padahal paketnya belum terpasang.
+    if (globalThis.__celInstallPending) {
+      try {
+        // --no-save: package-lock.json yang berubah sendiri akan menggagalkan git pull berikutnya.
+        await execPromise("npm install --no-save --no-audit --no-fund");
+        globalThis.__celInstallPending = false;
+      } catch (err) {
+        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        return sock.sendMessage(m.from, {
+          text: res.error(`Kode baru sudah diunduh, tetapi pemasangan paket gagal. Restart dibatalkan. Coba lagi dengan ${m.prefix}update.\n\n${err.message.slice(-500)}`),
+          edit: waitMsg.key,
+        });
+      }
     }
 
     let caption = `*RESTART & AUTO UPDATE*\n\n`;
@@ -158,7 +151,7 @@ const setnamebotPlugin = {
   cmd: ["setnamebot", "setbotname", "setnamabot"],
   category: "owner",
   desc: "Mengubah nama tampilan bot di profil WhatsApp dan konfigurasi",
-  exec: async (m, { sock, text, query, args, command }) => {
+  exec: async (m, { sock, handler, text, query, args, command }) => {
     if (!m.isOwner) return m.reply(res.owner);
 
     const input = getInputText(m, { query, text, args });
@@ -173,13 +166,7 @@ const setnamebotPlugin = {
         console.warn("[SETNAMEBOT WARN] WhatsApp profile name update skipped:", errProfile.message);
       }
 
-      config.botName = input;
-      const configPath = path.join(process.cwd(), "src", "config.js");
-      if (fs.existsSync(configPath)) {
-        let fileContent = fs.readFileSync(configPath, "utf-8");
-        fileContent = fileContent.replace(/botName:\s*["'][^"']*["']/, () => `botName: ${JSON.stringify(input)}`);
-        fs.writeFileSync(configPath, fileContent, "utf-8");
-      }
+      await handler.changeConfig({ botName: input });
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
       return m.reply(res.success(`Nama bot berhasil diperbarui menjadi:\n> *${input}*`));
@@ -212,7 +199,7 @@ const setppPlugin = {
     }
 
     try {
-      const { buffer } = await getMedia(m, sock);
+      const { buffer } = await getMedia(m);
       const isFull = args[0] === "full" || command === "setppfull" || command === "setpppanjang";
 
       if (isFull) {
@@ -246,14 +233,14 @@ const ownPlugin = {
   cmd: ["owner", "own"],
   category: "owner",
   desc: "Kelola nomor telepon akses Owner bot.",
-  exec: async (m, { sock, args = [], command }) => {
+  exec: async (m, { sock, handler, args = [], command }) => {
     const action = args[0]?.toLowerCase();
     if (action !== "list" && !m.isOwner) return m.reply(res.owner);
 
     if (action === "list") {
-      const list = config.ownerNumbers || [];
+      const list = [...getOwnerNumbersSet()];
       if (!list.length) return m.reply("_Tidak ada list nomor Owner yang tercatat._");
-      const mappedOwners = list.map((num, i) => ({ name: i === 0 ? "Yenvy" : `Owner ${i + 1}`, number: num }));
+      const mappedOwners = list.map((num, i) => ({ name: num === config.ownerNumbers[0] ? "Yenvy" : `Owner ${i + 1}`, number: num }));
       return await sendMultiContact(sock, m.from, mappedOwners, m);
     }
 
@@ -265,22 +252,24 @@ const ownPlugin = {
 
       const finalJid = rawJid.endsWith("@lid") ? (await getLidMapping(rawJid)) || rawJid : rawJid;
       const targetNum = finalJid.split("@")[0];
-      const configPath = path.resolve("./src/config.js");
 
       if (!/^\d{10,15}$/.test(targetNum)) return m.reply(res.warn("Format nomor tidak valid (harus 10-15 digit angka)."));
 
       if (action === "add") {
-        if (config.ownerNumbers.includes(targetNum)) return m.reply("_Nomor telepon tersebut sudah terdaftar sebagai Owner._");
-        config.ownerNumbers.push(targetNum);
-        saveOwnerConfig(configPath, config.ownerNumbers);
+        if (getOwnerNumbersSet().has(targetNum)) return m.reply("_Nomor telepon tersebut sudah terdaftar sebagai Owner._");
+        await handler.changeConfig({ ownerNumbers: [...config.ownerNumbers, targetNum] });
         return m.reply(`_Sukses! @${targetNum} resmi ditambahkan sebagai Owner bot._`, { mentions: [`${targetNum}@s.whatsapp.net`] });
       }
 
       if (targetNum === config.ownerNumbers[0]) return m.reply("_Tidak bisa menghapus super-owner dari daftar._");
-      if (!config.ownerNumbers.includes(targetNum)) return m.reply("_Nomor tersebut tidak tercantum dalam list Owner._");
+      if (!getOwnerNumbersSet().has(targetNum)) return m.reply("_Nomor tersebut tidak tercantum dalam list Owner._");
 
-      config.ownerNumbers = config.ownerNumbers.filter((n) => n !== targetNum);
-      saveOwnerConfig(configPath, config.ownerNumbers);
+      if (config.ownerNumbers.includes(targetNum)) {
+        await handler.changeConfig({ ownerNumbers: config.ownerNumbers.filter((n) => n !== targetNum) });
+      }
+      if (getOwnerNumbersSet().has(targetNum)) {
+        return m.reply(res.warn(`Nomor ${targetNum} masih Owner karena tertulis di OWNER_NUMBERS dalam file .env. Hapus di sana, lalu mulai ulang bot.`));
+      }
       return m.reply(`_Sukses! Hak Owner untuk @${targetNum} telah dicabut._`, { mentions: [`${targetNum}@s.whatsapp.net`] });
     }
 

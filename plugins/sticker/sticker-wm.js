@@ -1,4 +1,3 @@
-import { downloadMediaMessage } from "baileys";
 import { addExif, writeExifImg, writeExifVid } from "../../src/lib/webp.js";
 import {
   downloadAudioStickerBuffers,
@@ -9,34 +8,6 @@ import {
 import { downloadStickerPack, sendCustomStickerPack } from "../../src/lib/stickerpack.js";
 import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
-
-const getMediaBuffer = async (sock, msgObj) => {
-  if (!msgObj) return null;
-  try {
-    if (typeof msgObj.download === "function") {
-      const b = await msgObj.download().catch(() => null);
-      if (b && Buffer.isBuffer(b) && b.length > 0) return b;
-    }
-    const realMsg = msgObj.fakeObj
-      ? msgObj.fakeObj
-      : msgObj.message
-        ? msgObj
-        : { message: msgObj.msg || msgObj, key: msgObj.key || {} };
-    const b = await downloadMediaMessage(
-      realMsg,
-      "buffer",
-      {},
-      {
-        reuploadRequest: sock?.updateMediaMessage,
-        logger: { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} },
-      }
-    ).catch(() => null);
-    if (b && Buffer.isBuffer(b) && b.length > 0) return b;
-  } catch (err) {
-    console.error("[STICKER-WM GET MEDIA ERROR]", err.message);
-  }
-  return null;
-};
 
 const parseInput = (text, defaults) => {
   const raw = String(text || "").trim();
@@ -152,7 +123,7 @@ const stickerWm = {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const buff = await getMediaBuffer(sock, m.quoted);
+      const buff = await m.quoted.download();
       if (!buff || !Buffer.isBuffer(buff) || buff.length === 0) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
         return m.reply(res.error("Gagal mengunduh media, coba ulangi."));

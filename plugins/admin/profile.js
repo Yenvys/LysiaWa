@@ -3,10 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import pb from "protobufjs/minimal.js";
-import { proto as WAProto, downloadContentFromMessage, generateMessageIDV2, writeRandomPadMax16 } from "baileys";
+import { proto as WAProto, generateMessageIDV2, writeRandomPadMax16 } from "baileys";
 import { getMedia } from "../../src/helper.js";
 import { res } from "../../src/response.js";
-import { getInputText } from "../../src/utils.js";
+import { getInputText, safeFetch } from "../../src/utils.js";
 
 const WRITER = pb.Writer || pb.default?.Writer;
 
@@ -69,7 +69,7 @@ function scanImagePayload(root) {
 
 async function resolveImageBytes(sock, m, urlText) {
   if (urlText) {
-    const resp = await fetch(urlText);
+    const resp = await safeFetch(urlText);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const ct = resp.headers.get("content-type") || "";
     if (!/^image\//i.test(ct)) throw new Error("URL bukan berkas gambar yang valid.");
@@ -80,13 +80,8 @@ async function resolveImageBytes(sock, m, urlText) {
   const hit = scanImagePayload(sourceMsg);
   if (!hit) return null;
 
-  let bytes = typeof sourceMsg.download === "function" ? await sourceMsg.download().catch(() => null) : null;
-  if (!Buffer.isBuffer(bytes)) {
-    const stream = await downloadContentFromMessage(hit.node, hit.kind);
-    const chunks = [];
-    for await (const c of stream) chunks.push(c);
-    bytes = Buffer.concat(chunks);
-  }
+  const bytes = await sourceMsg.download?.();
+  if (!bytes?.length) throw new Error("Gagal mengunduh gambar.");
 
   return { bytes, label: `Wallpaper (${hit.kind})` };
 }
@@ -254,7 +249,7 @@ const setppgcPlugin = {
 
     await m.react("⏳");
     try {
-      const { buffer } = await getMedia(m, sock);
+      const { buffer } = await getMedia(m);
       if (!buffer) {
         await m.react("❌");
         return m.reply(res.error);

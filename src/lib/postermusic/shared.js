@@ -1,7 +1,6 @@
 import { createCanvas, GlobalFonts, loadImage } from "@napi-rs/canvas";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import axios from "axios";
-import { downloadContentFromMessage } from "baileys";
 import FormData from "form-data";
 import { spawn } from "node:child_process";
 import fsSync from "node:fs";
@@ -323,25 +322,12 @@ export function resolveMediaSource(m) {
 }
 
 export async function downloadMediaSource(source) {
-  const { target, kind, isDoc } = source;
+  const { target, kind } = source;
   const maxBytes = kind === "video" ? 40 * 1024 * 1024 : 12 * 1024 * 1024;
   const tooBig = `Ukuran ${kind === "video" ? "video" : "foto"} maksimal ${maxBytes / 1048576} MB.`;
   if (Number(target.msg?.fileLength || 0) > maxBytes) throw new Error(tooBig);
 
-  let buf = null;
-  if (typeof target.download === "function") {
-    const raw = await target.download();
-    if (Buffer.isBuffer(raw) && raw.length) buf = raw;
-  }
-  if (!buf) {
-    const key = isDoc ? "documentMessage" : kind === "video" ? "videoMessage" : "imageMessage";
-    const mediaMsg = target.msg?.[key] || target.message?.[key] || target.msg;
-    if (!mediaMsg) throw new Error(`Struktur media ${kind} tidak ditemukan.`);
-    const stream = await downloadContentFromMessage(mediaMsg, isDoc ? "document" : kind);
-    const chunks = [];
-    for await (const chunk of stream) chunks.push(chunk);
-    buf = Buffer.concat(chunks);
-  }
+  const buf = await target.download?.();
   if (!buf?.length) throw new Error("Media gagal diunduh.");
   if (buf.length > maxBytes) throw new Error(tooBig);
   return Buffer.from(buf);

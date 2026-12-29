@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node main.js",
     "dev": "nodemon main.js",
-    "check": "node scripts/ci-check.mjs"
+    "check": "node scripts/ci-check.mjs && node --test --test-force-exit scripts/behavior-check.mjs"
   },
   "dependencies": {
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
@@ -15,7 +15,7 @@
     "@napi-rs/canvas": "^0.1.100",
     "archiver": "^8.0.0",
     "axios": "^1.13.6",
-    "baileys": "npm:@whiskeysockets/baileys@latest",
+    "baileys": "npm:@whiskeysockets/baileys@7.0.0-rc14",
     "better-sqlite3": "^12.6.2",
     "brat-canvas": "^1.0.30",
     "chalk": "^5.6.2",
@@ -26,12 +26,12 @@
     "form-data": "^4.0.6",
     "mime-types": "^3.0.2",
     "node-cron": "^4.2.1",
-    "node-fetch": "^3.3.2",
     "node-webpmux": "^3.2.1",
     "pino": "^9.14.0",
+    "protobufjs": "^7.6.6",
     "qrcode-terminal": "^0.12.0",
-    "qs": "^6.15.3",
     "sharp": "^0.34.5",
+    "undici": "^7.30.0",
     "yt-search": "^2.13.1"
   },
   "author": "Yenvys",

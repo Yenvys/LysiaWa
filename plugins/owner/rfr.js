@@ -6,6 +6,7 @@ import DATA_PATHS from "../../src/paths.js";
 import { res } from "../../src/response.js";
 import { getActiveSock } from "../../src/client.js";
 import { groupCache } from "../../src/helper.js";
+import { writeFileAtomic } from "../../src/utils.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -38,18 +39,6 @@ const unixNow = () => Math.floor(Date.now() / 1000);
 function envNonEmpty(name) {
   const val = String(process.env[name] || "").trim();
   return val || null;
-}
-
-function writeFileAtomic(filePath, content, mode) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmpPath, content, "utf-8");
-  if (mode && process.platform !== "win32") {
-    try {
-      fs.chmodSync(tmpPath, mode);
-    } catch {}
-  }
-  fs.renameSync(tmpPath, filePath);
 }
 
 function loadState() {

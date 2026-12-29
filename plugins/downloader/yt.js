@@ -4,6 +4,7 @@ import { exec } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
+import { pipeline } from "node:stream/promises";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import yts from "yt-search";
 import { res } from "../../src/response.js";
@@ -24,9 +25,9 @@ const YT_HEADERS = {
 
 const YT_URL_REGEX = /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i;
 const SESSION_TIMEOUT_MS = 3 * 60 * 1000; // Batas waktu sesi 3 menit
+const sessionKey = (m) => `${m.from}|${m.sender}`;
 
 async function downloadToFile(url, dest, cookies) {
-  const writer = fs.createWriteStream(dest);
   const headers = cookies
     ? {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -36,11 +37,8 @@ async function downloadToFile(url, dest, cookies) {
     : { "User-Agent": "Mozilla/5.0" };
 
   const response = await axios.get(url, { responseType: "stream", headers, maxRedirects: 5, timeout: 45000 });
-  response.data.pipe(writer);
-  return new Promise((resolve, reject) => {
-    writer.on("finish", resolve);
-    writer.on("error", reject);
-  });
+  // timeout axios berhenti berlaku setelah respons mulai mengalir.
+  await pipeline(response.data, fs.createWriteStream(dest), { signal: AbortSignal.timeout(10 * 60 * 1000) });
 }
 
 async function searchYoutube(query) {
@@ -229,29 +227,25 @@ async function sendResolvedYoutubeMedia(sock, m, videoUrl, targetType = "mp3") {
     const rawFile = path.join(tmpdir(), `yt_raw_${randomId}.mp3`);
     const readyFile = path.join(tmpdir(), `yt_ready_${randomId}.mp3`);
 
-    await downloadToFile(fileData.fileUrl, rawFile, fileData.cookies);
-
-    await new Promise((resolve) => {
-      exec(`"${ffmpegPath}" -i "${rawFile}" -b:a 128k -map a "${readyFile}" -y`, async (err) => {
-        const sendPath = err || !fs.existsSync(readyFile) ? rawFile : readyFile;
-        try {
-          await sock.sendMessage(
-            m.from,
-            {
-              audio: fs.readFileSync(sendPath),
-              mimetype: "audio/mpeg",
-              ptt: false,
-              fileName: `${fileData.title || "YouTube_Audio"}.mp3`,
-            },
-            { quoted: m }
-          );
-        } finally {
-          if (fs.existsSync(rawFile)) fs.unlinkSync(rawFile);
-          if (fs.existsSync(readyFile)) fs.unlinkSync(readyFile);
-          resolve();
-        }
+    try {
+      await downloadToFile(fileData.fileUrl, rawFile, fileData.cookies);
+      const err = await new Promise((resolve) => {
+        exec(`"${ffmpegPath}" -i "${rawFile}" -b:a 128k -map a "${readyFile}" -y`, { timeout: 180000 }, resolve);
       });
-    });
+      await sock.sendMessage(
+        m.from,
+        {
+          audio: fs.readFileSync(err || !fs.existsSync(readyFile) ? rawFile : readyFile),
+          mimetype: "audio/mpeg",
+          ptt: false,
+          fileName: `${fileData.title || "YouTube_Audio"}.mp3`,
+        },
+        { quoted: m }
+      );
+    } finally {
+      if (fs.existsSync(rawFile)) fs.unlinkSync(rawFile);
+      if (fs.existsSync(readyFile)) fs.unlinkSync(readyFile);
+    }
     return fileData.title || "YouTube Audio";
   }
 
@@ -376,28 +370,16 @@ export default {
       const isDirectMp4 = /-mp4|mp4|video/i.test(rawInput.replace(linkMatch[0], ""));
 
       if (isDirectMp3 || isDirectMp4) {
-        const linkSession = sock.ytdlLinkSession?.[m.sender];
-        let previewKey = null;
-
+        const linkSession = sock.ytdlLinkSession?.[sessionKey(m)];
         if (linkSession) {
-          // Validasi batas waktu 3 menit
+          delete sock.ytdlLinkSession[sessionKey(m)]; // 1x pakai
           if (Date.now() > linkSession.expired) {
-            delete sock.ytdlLinkSession[m.sender];
             return m.reply(res.warn("Sesi unduhan telah kedaluwarsa (batas waktu 3 menit). Silakan kirim tautan YouTube kembali."));
           }
-          // Validasi sesi 1x pakai
-          if (linkSession.isUsed) {
-            delete sock.ytdlLinkSession[m.sender];
-            return m.reply(res.warn("Sesi unduhan ini sudah tidak valid karena telah digunakan sebelumnya. Silakan kirim tautan baru."));
-          }
-
-          linkSession.isUsed = true;
-          previewKey = linkSession.previewKey;
-          delete sock.ytdlLinkSession[m.sender]; // Langsung hapus sesi setelah 1x digunakan
         }
 
         const targetFormat = isDirectMp3 ? "mp3" : "mp4";
-        return await handleDownload(sock, m, cleanUrl, targetFormat, previewKey);
+        return await handleDownload(sock, m, cleanUrl, targetFormat, linkSession?.previewKey);
       }
 
       // Tampilkan Preview & 1 Tombol Menu Single Select MP3 / MP4
@@ -455,12 +437,11 @@ export default {
 
         // Simpan sesi link 1x pakai dengan batas waktu 3 menit
         if (!sock.ytdlLinkSession) sock.ytdlLinkSession = {};
-        sock.ytdlLinkSession[m.sender] = {
+        sock.ytdlLinkSession[sessionKey(m)] = {
           url: cleanUrl,
           title,
           previewKey: msgId ? { id: msgId, remoteJid: m.from, fromMe: true } : null,
           expired: Date.now() + SESSION_TIMEOUT_MS,
-          isUsed: false,
         };
 
         return await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
@@ -490,7 +471,7 @@ export default {
       txt += `\n_📌 *Cara Download:*_\n> Balas *[nomor] -mp3* untuk format *MP3*\n> Balas *[nomor] -mp4* untuk format *MP4*`;
 
       if (!sock.ytdlSession) sock.ytdlSession = {};
-      sock.ytdlSession[m.sender] = { tracks, expired: Date.now() + SESSION_TIMEOUT_MS, isDone: false };
+      sock.ytdlSession[sessionKey(m)] = { tracks, expired: Date.now() + SESSION_TIMEOUT_MS };
 
       await sock.sendMessage(m.from, { text: txt }, { quoted: m });
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
@@ -503,56 +484,25 @@ export default {
 
   async after(m, { sock }) {
     const input = (m.text || m.body || "").toLowerCase().trim();
-    if (!input) return;
+    const key = sessionKey(m);
 
-    // 1. Cek Sesi Link YouTube (.ytdl <link> lalu balas 'mp3' / 'mp4')
-    const linkSession = sock.ytdlLinkSession?.[m.sender];
-    if (linkSession) {
-      // Validasi waktu kedaluwarsa 3 menit
+    // 1. Sesi tautan: .ytdl <link>, lalu balas 'mp3' / 'mp4'
+    const format = /^(-?mp3|audio|1)$/.test(input) ? "mp3" : /^(-?mp4|video|2)$/.test(input) ? "mp4" : null;
+    const linkSession = sock.ytdlLinkSession?.[key];
+    if (format && linkSession) {
+      delete sock.ytdlLinkSession[key]; // 1x pakai
       if (Date.now() > linkSession.expired) {
-        delete sock.ytdlLinkSession[m.sender];
         return m.reply(res.warn("Sesi unduhan telah kedaluwarsa (batas waktu 3 menit). Silakan kirim tautan YouTube kembali."));
       }
-      // Validasi sesi 1x pakai
-      if (linkSession.isUsed) {
-        delete sock.ytdlLinkSession[m.sender];
-        return m.reply(res.warn("Sesi unduhan ini sudah tidak valid karena telah digunakan sebelumnya. Silakan kirim tautan baru."));
-      }
-
-      if (["mp3", "-mp3", "audio", "1"].includes(input)) {
-        linkSession.isUsed = true;
-        const url = linkSession.url;
-        const previewKey = linkSession.previewKey;
-        delete sock.ytdlLinkSession[m.sender]; // Sesi langsung hangus setelah dipilih
-        return await handleDownload(sock, m, url, "mp3", previewKey);
-      } else if (["mp4", "-mp4", "video", "2"].includes(input)) {
-        linkSession.isUsed = true;
-        const url = linkSession.url;
-        const previewKey = linkSession.previewKey;
-        delete sock.ytdlLinkSession[m.sender]; // Sesi langsung hangus setelah dipilih
-        return await handleDownload(sock, m, url, "mp4", previewKey);
-      }
+      return await handleDownload(sock, m, linkSession.url, format, linkSession.previewKey);
     }
 
-    // 2. Cek Sesi Search YouTube (.ytdl <query> lalu balas '[nomor] -mp3' / '[nomor] -mp4')
-    const searchSession = sock.ytdlSession?.[m.sender];
-    if (!searchSession || searchSession.isDone) return;
-
-    if (Date.now() > searchSession.expired) {
-      delete sock.ytdlSession[m.sender];
-      return;
-    }
-
-    const args = input.split(" ");
-    const index = parseInt(args[0], 10) - 1;
-    const downloadType = args.includes("-mp4") || args.includes("mp4") ? "mp4" : "mp3";
-
-    if (!isNaN(index) && index >= 0 && index < searchSession.tracks.length) {
-      const targetTrack = searchSession.tracks[index];
-      searchSession.isDone = true;
-      delete sock.ytdlSession[m.sender]; // 1x pakai, langsung dihapus
-
-      return await handleDownload(sock, m, targetTrack.url, downloadType);
-    }
+    // 2. Sesi pencarian: .ytdl <kata kunci>, lalu balas '1', '1 -mp3', atau '1 -mp4'
+    const choice = input.match(/^(\d{1,2})(?:\s+-?(mp3|mp4))?$/);
+    const searchSession = sock.ytdlSession?.[key];
+    const track = choice && searchSession?.tracks[Number(choice[1]) - 1];
+    if (!track) return;
+    delete sock.ytdlSession[key]; // 1x pakai
+    if (Date.now() < searchSession.expired) return await handleDownload(sock, m, track.url, choice[2] || "mp3");
   },
 };

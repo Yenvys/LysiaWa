@@ -1,8 +1,8 @@
-import { getContentType, jidNormalizedUser, downloadMediaMessage } from "baileys";
+import { getContentType, jidNormalizedUser } from "baileys";
 import db, { getLidMapping, saveContact, saveMetadata } from "./database.js";
 import fs from "node:fs";
 import path from "node:path";
-import { getMessageFromStoreById, getRawMessageFromStoreById, groupCache, getAlbumMessages } from "./helper.js";
+import { getMessageFromStoreById, getRawMessageFromStoreById, groupCache, getAlbumMessages, downloadMessage } from "./helper.js";
 import { normJid } from "./utils.js";
 
 const GROUP_CACHE_TTL = 300000;
@@ -268,7 +268,7 @@ export async function serialize(sock, m) {
     m.query = m.args.join(" ");
     m.expiration = contextInfo?.expiration || 0;
     m.mentionedJid = contextInfo?.mentionedJid || [];
-    m.download = () => downloadMediaMessage(m, "buffer").catch(() => null);
+    m.download = () => downloadMessage(m, sock);
 
     const quotedHeader = contextInfo?.quotedMessage;
     if (quotedHeader) {
@@ -361,19 +361,7 @@ export async function serialize(sock, m) {
               : ["imageMessage", "videoMessage", "documentMessage"].includes(qType)
                 ? qMsg?.caption
                 : "",
-        download: () =>
-          downloadMediaMessage(
-            {
-              key: quotedKey,
-              message: qMessage,
-            },
-            "buffer",
-            {},
-            {
-              reuploadRequest: sock?.updateMediaMessage,
-              logger: { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} },
-            }
-          ).catch(() => null),
+        download: () => downloadMessage({ key: quotedKey, message: qMessage }, sock),
       };
     }
   }

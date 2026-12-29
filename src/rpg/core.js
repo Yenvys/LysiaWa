@@ -15,6 +15,23 @@ export const checkLevelUp = (xpSekarang, levelSekarang) => {
   return { isNaik: false };
 };
 
+export function applyLevelUps(user) {
+  const startLevel = user.level;
+  let totalBonus = 0;
+  while (true) {
+    const up = checkLevelUp(user.exp, user.level);
+    if (!up.isNaik) break;
+    user.level = up.levelBaru;
+    user.exp = up.sisaXp;
+    user.yen += up.hadiah;
+    totalBonus += up.hadiah;
+  }
+  if (user.level > startLevel) {
+    return `\n\n🎊 *LEVEL UP!* 🎊\n📈 Level: *${startLevel}* ➔ *${user.level}*\n🎁 Bonus Kenaikan: *${formatYen(totalBonus)}*`;
+  }
+  return "";
+}
+
 export const getCooldown = (lastTime, cooldownMs) => {
   const sisa = (new Date(lastTime).getTime() || 0) + cooldownMs - Date.now();
   return {

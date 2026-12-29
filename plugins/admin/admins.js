@@ -1,6 +1,6 @@
 import { proto } from "baileys";
-import { config } from "../../src/config.js";
 import { getGroupSettings, updateGroupSettings } from "../../src/database.js";
+import { hasOwnerNumber } from "../../src/defender.js";
 import { groupCache } from "../../src/helper.js";
 import { res } from "../../src/response.js";
 import * as serializeMod from "../../src/serialize.js";
@@ -28,12 +28,6 @@ const collectParticipantNums = async (sock, p) => {
 
 const raidTracker = new Map();
 const KUDETA_CMD_REGEX = /^[./!#]\s*(kudeta|kudet|kickall|kicksemua|bantai|ratain|culikall)\b/i;
-
-const isOwnerJid = (jid) => {
-  const num = normJid(jid);
-  const owners = Array.isArray(config.ownerNumbers) ? config.ownerNumbers : [];
-  return owners.some((o) => normJid(o) === num);
-};
 
 const resolveRoleTargets = async (sock, m, rawTargets) => {
   if (typeof serializeMod.resolveGroupTargetJids === "function") {
@@ -213,7 +207,7 @@ function setupParticipantListener(sock) {
 
   sock.ev.on("group-participants.update", async (update) => {
     try {
-      const { id: groupJid, author, participants = [], action } = update || {};
+      const { id: groupJid, author, authorPn, participants = [], action } = update || {};
       if (!groupJid?.endsWith("@g.us") || !["remove", "demote"].includes(action) || !author) return;
 
       const settings = getGroupSettings(groupJid);
@@ -221,12 +215,13 @@ function setupParticipantListener(sock) {
 
       const botNums = await collectBotNums(sock);
       const authorNum = normJid(author);
-      if (!authorNum || botNums.has(authorNum) || isOwnerJid(author)) return;
+      const authorNums = await collectParticipantNums(sock, { id: author, phoneNumber: authorPn });
+      if (!authorNum || [...authorNums].some((n) => botNums.has(n)) || hasOwnerNumber(authorNums)) return;
 
       const participantJids = participants
         .map((p) => (typeof p === "string" ? p : p?.id || p?.jid || ""))
         .filter(Boolean);
-      const affected = participantJids.filter((jid) => normJid(jid) !== authorNum);
+      const affected = participantJids.filter((jid) => !authorNums.has(normJid(jid)));
       if (!affected.length) return;
 
       const meta = await sock.groupMetadata(groupJid).catch(() => null);
@@ -263,7 +258,7 @@ function setupParticipantListener(sock) {
           if (!checkAdminFlag(p)) continue;
           const pNums = await collectParticipantNums(sock, p);
           const isBot = [...pNums].some((n) => botNums.has(n));
-          if (!isBot && !isOwnerJid(p.id) && !pNums.has(authorNum)) {
+          if (!isBot && !hasOwnerNumber(pNums) && !pNums.has(authorNum)) {
             otherAdmins.push(p.id);
           }
         }

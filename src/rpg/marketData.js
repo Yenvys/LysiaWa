@@ -8,6 +8,7 @@ export const MAX_BUSINESS_LEVEL = 5;
 export const MAX_COLLECT_HOURS = 12;
 
 export const BUSINESSES = {
+  __proto__: null, // supaya kata seperti "constructor" tidak dianggap usaha
   angkringan: {
     id: "angkringan",
     name: "Angkringan 24 Jam",

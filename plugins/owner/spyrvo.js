@@ -1,5 +1,5 @@
-import { config } from "../../src/config.js";
 import { getChatFeature, getGroupSettings, getSpyRvoChats, updateChatFeature } from "../../src/database.js";
+import { getOwnerNumbersSet } from "../../src/defender.js";
 import { getRawMessageFromStoreById, getViewOnceFromStoreById } from "../../src/helper.js";
 import {
   MEDIA_TYPE_MAP,
@@ -13,17 +13,6 @@ import { res } from "../../src/response.js";
 import { normJid } from "../../src/utils.js";
 
 const GLOBAL_SCOPE = "__GLOBAL__";
-
-function resolveOwnerJids() {
-  const envOwners = process.env.OWNER_NUMBERS
-    ? process.env.OWNER_NUMBERS.split(",").map((n) => n.replace(/\D/g, "")).filter(Boolean)
-    : [];
-  const cfgOwners = Array.isArray(config.ownerNumbers)
-    ? config.ownerNumbers.map((n) => String(n).replace(/\D/g, "")).filter(Boolean)
-    : [];
-  const nums = [...new Set([...envOwners, ...cfgOwners])];
-  return nums.map((n) => `${n}@s.whatsapp.net`);
-}
 
 const spyrvo = {
   cmd: ["spyrvo", "autorvo"],
@@ -132,7 +121,7 @@ const spyrvo = {
       );
       if (!isVo) return false;
 
-      const ownerJids = resolveOwnerJids();
+      const ownerJids = [...getOwnerNumbersSet()].map((n) => `${n}@s.whatsapp.net`);
       if (!ownerJids.length) return false;
 
       // Hindari loop jika pesan berasal dari PC owner sendiri

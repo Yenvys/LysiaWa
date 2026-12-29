@@ -7,17 +7,16 @@ import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
-import { downloadContentFromMessage } from "baileys";
 import DATA_PATHS from "../paths.js";
+import { enqueueHeavy } from "../helper.js";
 import { res } from "../response.js";
-import { assertSafePublicUrl } from "../utils.js";
+import { safeFetch } from "../utils.js";
 
 const FFMPEG_BIN = ffmpegInstaller.path || "ffmpeg";
 const DEFAULT_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const FFMPEG_TIMEOUT_MS = Number(process.env.SWHD_FFMPEG_TIMEOUT || 10 * 60 * 1000);
-const MAX_URL_SIZE = 100 * 1024 * 1024;
 const MAX_DOC_SIZE = 100 * 1024 * 1024;
 const MAX_IMAGE_DIM = 4096;
 const VIDEO_EXT_RE = /\.(mp4|mov|m4v|webm|mkv|flv|avi|wmv|ts|3gp|mpeg|mpg)$/i;
@@ -452,26 +451,16 @@ function getTargetMedia(m) {
     }
     if (type === "documentMessage" || msgObj.documentMessage) {
       const docMime = msgObj.mimetype || msgObj.documentMessage?.mimetype || mime;
-      if (/^image\//i.test(docMime)) return { target, kind: "image", mime: docMime, isDoc: true };
-      if (/^video\//i.test(docMime)) return { target, kind: "video", mime: docMime, isDoc: true };
+      if (/^image\//i.test(docMime)) return { target, kind: "image", mime: docMime };
+      if (/^video\//i.test(docMime)) return { target, kind: "video", mime: docMime };
     }
   }
   return null;
 }
 
-async function downloadMediaBuffer(target, kind, isDoc = false) {
-  if (typeof target.download === "function") {
-    const buf = await target.download();
-    if (Buffer.isBuffer(buf) && buf.length) return buf;
-  }
-  const msgKey = isDoc ? "documentMessage" : kind === "video" ? "videoMessage" : "imageMessage";
-  const mediaMsg = target.msg?.[msgKey] || target.message?.[msgKey] || target.msg;
-  if (!mediaMsg) throw new Error(`Struktur pesan ${kind} tidak ditemukan.`);
-  const stream = await downloadContentFromMessage(mediaMsg, isDoc ? "document" : kind);
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  const buf = Buffer.concat(chunks);
-  if (!buf.length) throw new Error(`Gagal mengunduh media ${kind}.`);
+async function downloadMediaBuffer(target, kind) {
+  const buf = await target.download?.();
+  if (!buf?.length) throw new Error(`Gagal mengunduh media ${kind}.`);
   return buf;
 }
 
@@ -528,21 +517,16 @@ const swhd = {
             ? "⏳ _Sedang meningkatkan kualitas video ke HD (2x) & menyiapkan dokumen anti-pecah..._"
             : `⏳ _Sedang meningkatkan kualitas foto ke HD (${scale}x) & menyiapkan dokumen anti-pecah..._`
         );
-        rawBuffer = await downloadMediaBuffer(media.target, media.kind, media.isDoc);
+        rawBuffer = await downloadMediaBuffer(media.target, media.kind);
       } else {
-        const safeUrl = await assertSafePublicUrl(urlArg);
         statusMsg = await m.reply("⏳ _Mengunduh media dari URL & meningkatkan kualitas ke HD..._");
-        const resp = await axios.get(safeUrl, {
-          responseType: "arraybuffer",
-          timeout: 180000,
-          maxContentLength: MAX_URL_SIZE,
-          headers: { "User-Agent": DEFAULT_UA },
-        });
-        const ct = String(resp.headers["content-type"] || "").toLowerCase();
-        rawBuffer = Buffer.from(resp.data);
+        const resp = await safeFetch(urlArg, { timeoutMs: 180000, headers: { "User-Agent": DEFAULT_UA } });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const ct = String(resp.headers.get("content-type") || "").toLowerCase();
+        rawBuffer = Buffer.from(await resp.arrayBuffer());
         if (rawBuffer.length < 512) throw new Error("Media dari URL kosong atau terlalu kecil.");
 
-        if (ct.startsWith("video/") || VIDEO_EXT_RE.test(new URL(safeUrl).pathname)) {
+        if (ct.startsWith("video/") || VIDEO_EXT_RE.test(new URL(urlArg).pathname)) {
           kind = "video";
         } else if (ct.startsWith("image/")) {
           kind = "image";
@@ -597,7 +581,7 @@ const swhd = {
 
         fs.writeFileSync(inputPath, rawBuffer);
         const inSize = fs.statSync(inputPath).size;
-        const { inMeta, outMeta } = await enhanceVideo2x(inputPath, outPath);
+        const { inMeta, outMeta } = await enqueueHeavy(() => enhanceVideo2x(inputPath, outPath));
         const outSize = fs.statSync(outPath).size;
         if (outSize > MAX_DOC_SIZE) throw new Error("Ukuran video HD melebihi batas 100 MB.");
 

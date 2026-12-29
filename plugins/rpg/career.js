@@ -1,6 +1,6 @@
 import UserRPG from "../../src/rpg/schema.js";
 import { jobs } from "../../src/rpg/jobs.js";
-import { refreshUser, formatYen, checkLevelUp, getCooldown, getRandom } from "../../src/rpg/core.js";
+import { refreshUser, formatYen, applyLevelUps, getCooldown, getRandom } from "../../src/rpg/core.js";
 import {
   SIDEJOB_COOLDOWN_MS,
   SIDEJOB_STAMINA_COST,
@@ -16,23 +16,6 @@ import { res } from "../../src/response.js";
 const parseState = (raw) => {
   try { return JSON.parse(raw); } catch { return null; }
 };
-
-function applyLevelUps(user) {
-  const startLevel = user.level;
-  let totalBonus = 0;
-  while (true) {
-    const up = checkLevelUp(user.exp, user.level);
-    if (!up.isNaik) break;
-    user.level = up.levelBaru;
-    user.exp = up.sisaXp;
-    user.yen += up.hadiah;
-    totalBonus += up.hadiah;
-  }
-  if (user.level > startLevel) {
-    return `\n\n🎊 *LEVEL UP!* 🎊\n📈 Level: *${startLevel}* ➔ *${user.level}*\n🎁 Bonus Kenaikan: *${formatYen(totalBonus)}*`;
-  }
-  return "";
-}
 
 function formatWait(seconds) {
   const s = Math.max(1, Math.ceil(Number(seconds) || 0));
@@ -239,7 +222,9 @@ const kerja = {
       const task = jobData.tasks[Math.floor(Math.random() * jobData.tasks.length)];
 
       if (!sock.workSession) sock.workSession = {};
+      const sessionId = Date.now();
       sock.workSession[m.sender] = {
+        sessionId,
         jawaban: task.jawab,
         expired: Date.now() + 12000,
         jobKey,
@@ -250,7 +235,7 @@ const kerja = {
 
       setTimeout(async () => {
         const session = sock.workSession?.[m.sender];
-        if (session && !session.isDone) {
+        if (session?.sessionId === sessionId && !session.isDone) {
           delete sock.workSession[m.sender];
           await sock
             .sendMessage(

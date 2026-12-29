@@ -5,18 +5,16 @@ import path from "node:path";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import sharp from "sharp";
 import yts from "yt-search";
-import { downloadContentFromMessage } from "baileys";
-import { OmDownloader } from "../../src/omdown.js";
 import DATA_PATHS from "../../src/paths.js";
+import { enqueueHeavy } from "../../src/helper.js";
 import { res } from "../../src/response.js";
 import { removeBackground } from "../../src/scrape/backgroundremover.js";
 import ytMusic from "../../src/scrape/ytmusic.js";
-import { ytDlpDownload } from "../../src/scrape/ytdlp.js";
-import { assertSafePublicUrl } from "../../src/utils.js";
+import { downloadYoutubeAudio } from "../../src/scrape/youtubeAudio.js";
+import { safeFetch } from "../../src/utils.js";
 import postermusic from "../../src/lib/postermusic/plugin.js";
 
 const FFMPEG_BIN = ffmpegInstaller.path || "ffmpeg";
-const omDownloader = new OmDownloader();
 
 const DEFAULT_MODEL = "orbit";
 const DEFAULT_RATIO = "9:16";
@@ -24,7 +22,6 @@ const DEFAULT_DURATION = 12;
 const MAX_SONGS = 5;
 const MAX_DURATION = 30;
 const MIN_DURATION = 5;
-const MAX_AUDIO_SIZE = 25 * 1024 * 1024;
 const MAX_VIDEO_SIZE = 64 * 1024 * 1024;
 
 const RATIO_DIMS = {
@@ -88,31 +85,15 @@ function getImageSource(m) {
 }
 
 async function downloadImageBuffer(target) {
-  if (typeof target.download === "function") {
-    const result = await target.download();
-    if (Buffer.isBuffer(result) && result.length) return result;
-    if (result instanceof Uint8Array && result.length) return Buffer.from(result);
-  }
-
-  const imgMsg =
-    target.msg?.imageMessage ||
-    target.message?.imageMessage ||
-    target.msg;
-  if (!imgMsg) throw new Error("Struktur pesan gambar tidak ditemukan.");
-
-  const stream = await downloadContentFromMessage(imgMsg, "image");
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  const buffer = Buffer.concat(chunks);
-  if (!buffer.length) throw new Error("Gagal mengunduh gambar.");
+  const buffer = await target.download();
+  if (!buffer?.length) throw new Error("Gagal mengunduh gambar.");
   return buffer;
 }
 
 async function fetchBufferSafe(url, timeoutMs = 20000) {
-  const safe = await assertSafePublicUrl(url);
-  const resp = await fetch(safe, {
+  const resp = await safeFetch(url, {
     headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
-    signal: AbortSignal.timeout(timeoutMs),
+    timeoutMs,
   });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return Buffer.from(await resp.arrayBuffer());
@@ -162,41 +143,6 @@ async function searchTrackMetadata(query) {
     thumbnail: vid.thumbnail || vid.image || "",
     durationSec: Number(vid.seconds) || 180,
   };
-}
-
-async function resolveAudioBuffer(videoUrl) {
-  if (!videoUrl) throw new Error("URL lagu tidak ditemukan.");
-
-  // Engine 1: OmDownloader
-  try {
-    const data = await omDownloader.resolve(videoUrl);
-    const audioFmt = data.formats?.find((f) => f.kind === "audio" && f.dl);
-    if (audioFmt?.dl) {
-      const buffer = await omDownloader.downloadBuffer(audioFmt.dl, { cookies: data.sessionCookies });
-      if (buffer.length > 0 && buffer.length <= MAX_AUDIO_SIZE) return buffer;
-    }
-  } catch (err) {
-    console.warn("[MUSICVID_AUDIO_OM]", err.message);
-  }
-
-  // Engine 2: YouTube Music Innertube
-  try {
-    const ytm = await ytMusic.download(videoUrl, { format: "mp3", buffer: true });
-    if (ytm?.buffer?.length > 0 && ytm.buffer.length <= MAX_AUDIO_SIZE) return ytm.buffer;
-  } catch (err) {
-    console.warn("[MUSICVID_AUDIO_YTM]", err.message);
-  }
-
-  // Engine 3: yt-dlp
-  const dl = await ytDlpDownload(videoUrl, "mp3");
-  try {
-    const buffer = fs.readFileSync(dl.filePath);
-    if (buffer.length > 0 && buffer.length <= MAX_AUDIO_SIZE) return buffer;
-  } finally {
-    dl.cleanup();
-  }
-
-  throw new Error("Gagal mengambil audio lagu secara lokal.");
 }
 
 async function createBackdropImage(photoBuffer, w, h, model, { autoBlur = false } = {}) {
@@ -658,7 +604,7 @@ async function renderLocalMusicVideo({
         outPath,
       ];
 
-      await runFfmpeg(ffmpegArgs);
+      await enqueueHeavy(() => runFfmpeg(ffmpegArgs));
       const outBuffer = fs.readFileSync(outPath);
       if (!outBuffer.length) throw new Error("Hasil render video kosong.");
       if (outBuffer.length > MAX_VIDEO_SIZE) throw new Error("Ukuran video melebihi batas 64 MB.");
@@ -776,7 +722,7 @@ async function renderLocalMusicVideo({
       outPath,
     ];
 
-    await runFfmpeg(ffmpegArgs);
+    await enqueueHeavy(() => runFfmpeg(ffmpegArgs));
     const outBuffer = fs.readFileSync(outPath);
     if (!outBuffer.length) throw new Error("Hasil render video kosong.");
     if (outBuffer.length > MAX_VIDEO_SIZE) throw new Error("Ukuran video melebihi batas 64 MB.");
@@ -936,12 +882,12 @@ const musicvid = {
         audioDurationSec = 180;
       } else if (params.audio_song) {
         const audioTrack = await searchTrackMetadata(params.audio_song);
-        audioBuffer = await resolveAudioBuffer(audioTrack.url);
+        ({ buffer: audioBuffer } = await downloadYoutubeAudio(audioTrack.url));
         audioDurationSec = audioTrack.durationSec || 180;
       } else {
         const firstPlayable = tracks.find((t) => t.url);
         if (!firstPlayable) throw new Error("Tidak ada lagu yang ditemukan untuk diputar.");
-        audioBuffer = await resolveAudioBuffer(firstPlayable.url);
+        ({ buffer: audioBuffer } = await downloadYoutubeAudio(firstPlayable.url));
         audioDurationSec = firstPlayable.durationSec || 180;
       }
 

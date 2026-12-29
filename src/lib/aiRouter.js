@@ -20,7 +20,7 @@ const DEFAULT_CONFIG = {
   },
   claude: {
     baseUrl: "https://api.anthropic.com/v1/messages",
-    model: "claude-3-5-sonnet-latest",
+    model: "claude-haiku-5-5",
     apiKey: "",
   },
   openai: {
@@ -197,7 +197,7 @@ async function callGeminiText({ apiKey, model, prompt, system, json, temperature
   throw lastErr || new Error("Gemini gagal merespons.");
 }
 
-async function callClaudeApi({ baseUrl, apiKey, model, prompt, system, temperature = 0.4, timeoutMs = 45000 }) {
+async function callClaudeApi({ baseUrl, apiKey, model, prompt, system, timeoutMs = 45000 }) {
   const resp = await fetch(baseUrl, {
     method: "POST",
     headers: {
@@ -207,8 +207,7 @@ async function callClaudeApi({ baseUrl, apiKey, model, prompt, system, temperatu
     },
     body: JSON.stringify({
       model,
-      max_tokens: 2048,
-      temperature,
+      max_tokens: 16000, // model berpikir dulu, dan itu ikut dihitung
       ...(system ? { system } : {}),
       messages: [{ role: "user", content: prompt }],
     }),
@@ -304,7 +303,6 @@ export async function routeText({
             model: chosenModel,
             prompt,
             system,
-            temperature,
             timeoutMs,
           });
           return { text, provider: "claude", model: chosenModel };

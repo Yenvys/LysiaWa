@@ -7,7 +7,7 @@ import FormData from "form-data";
 import sharp from "sharp";
 import ffmpeg from "fluent-ffmpeg";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
-import { prepareWAMessageMedia, generateWAMessageFromContent, downloadMediaMessage } from "baileys";
+import { prepareWAMessageMedia, generateWAMessageFromContent } from "baileys";
 import { removeBackground } from "../../src/scrape/backgroundremover.js";
 import { res } from "../../src/response.js";
 import swhd from "../../src/lib/swhd.js";
@@ -17,36 +17,6 @@ ffmpeg.setFfmpegPath(ffmpegInstaller.path || "ffmpeg");
 
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-
-async function downloadMediaBuffer(m, q) {
-  return (
-    (await q.download?.()) ||
-    (await downloadMediaMessage(
-      { key: m.quoted ? { id: m.quoted.id, remoteJid: m.from } : m.key, message: q.message || q },
-      "buffer"
-    ).catch(() => null))
-  );
-}
-
-async function reminiHD(buffer) {
-  try {
-    const form = new FormData();
-    form.append("reqtype", "fileupload");
-    form.append("fileToUpload", buffer, { filename: "remini.jpg" });
-    const { data } = await axios.post("https://catbox.moe/user/api.php", form, {
-      headers: form.getHeaders(),
-      timeout: 25000,
-    });
-    const url = String(data).trim();
-    return {
-      output: { url },
-      input: { size: buffer.length, width: 1080, height: 1080 },
-      upscale: "4x",
-    };
-  } catch (err) {
-    return { error: err?.message || "Gagal memproses gambar." };
-  }
-}
 
 async function getIloveImgConfig() {
   const { data } = await axios.get("https://www.iloveimg.com/upscale-image", {
@@ -158,7 +128,7 @@ async function upscaleImage(buffer, scale = 2) {
 const hdimg = {
   cmd: ["hd", "hdimg", "upscale", "remini", "enhance"],
   category: "media",
-  desc: "Meningkatkan resolusi serta ketajaman foto (v1 / v2 Remini)",
+  desc: "Meningkatkan resolusi serta ketajaman foto",
   async exec(m, { sock, args, handler, command }) {
     const log = handler?.log || console;
     const q = m.quoted || m;
@@ -169,56 +139,37 @@ const hdimg = {
         res.format(
           m.prefix,
           command,
-          ["v1 (Lanczos / iLoveIMG HD)", "v2 (Remini AI Ultra HD)"],
-          "Kirim atau reply gambar dengan pilihan engine (v1 / v2).",
-          "AI Image Upscaler & Enhancer"
+          ["(reply foto)", "4x (reply foto)"],
+          "Kirim atau reply gambar yang ingin dipertajam.",
+          "Image Upscaler & Enhancer"
         )
       );
     }
 
     const opt = (args[0] || "").toLowerCase().trim();
-    const isV2 = command === "remini" || /v2|remini|2/i.test(opt);
     const scale = ["4", "4x", "ultra", "high"].includes(opt) ? 4 : 2;
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const buffer = await downloadMediaBuffer(m, q);
+      const buffer = await q.download();
       if (!buffer?.length) throw new Error("Gagal mengunduh berkas gambar.");
 
-      if (isV2) {
-        log.info?.(`[HDIMG] Processing V2 Remini for ${m.sender}`);
-        const result = await reminiHD(buffer);
-        if (result.error || !result.output?.url) {
-          throw new Error(result.error || "Gagal memproses gambar pada engine Remini.");
-        }
+      log.info?.(`[HDIMG] Upscale for ${m.sender} | Scale: ${scale}x`);
+      const result = await upscaleImage(buffer, scale);
 
-        const kb = (result.input.size / 1024).toFixed(1);
-        const caption =
-          `*IMAGE UPSCALED [ V2 Remini ]*\n\n` +
-          `> *Resolusi:* ${result.input.width}x${result.input.height} ➔ HD Ultra\n` +
-          `> *Ukuran Awal:* ${kb} KB\n` +
-          `> *Engine:* Remini AI Enhancer\n\n` +
-          `_Gambar berhasil ditingkatkan kualitasnya._`;
-
-        await sock.sendMessage(m.from, { image: { url: result.output.url }, caption }, { quoted: m });
-      } else {
-        log.info?.(`[HDIMG] Processing V1 Upscaler for ${m.sender} | Scale: ${scale}x`);
-        const result = await upscaleImage(buffer, scale);
-
-        await sock.sendMessage(
-          m.from,
-          {
-            image: result,
-            caption:
-              `*IMAGE UPSCALED [ V1 ]*\n\n` +
-              `> *Rasio:* ${scale === 4 ? "4x (400% Ultra HD)" : "2x (200% HD)"}\n` +
-              `> *Engine:* iLoveIMG / Lanczos Upscaler\n\n` +
-              `_Gambar berhasil ditingkatkan kualitasnya._`,
-          },
-          { quoted: m }
-        );
-      }
+      await sock.sendMessage(
+        m.from,
+        {
+          image: result,
+          caption:
+            `*IMAGE UPSCALED*\n\n` +
+            `> *Rasio:* ${scale === 4 ? "4x (400% Ultra HD)" : "2x (200% HD)"}\n` +
+            `> *Engine:* iLoveIMG / Lanczos Upscaler\n\n` +
+            `_Gambar berhasil ditingkatkan kualitasnya._`,
+        },
+        { quoted: m }
+      );
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
     } catch (e) {
@@ -260,7 +211,7 @@ const removebg = {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const buffer = await downloadMediaBuffer(m, q);
+      const buffer = await q.download();
       if (!buffer?.length) throw new Error("Gagal mengunduh gambar.");
 
       const result = await removeBackground(buffer, mime, model);
@@ -311,7 +262,7 @@ const fotolive = {
     const tmpThumb = path.join(os.tmpdir(), `lv_thumb_${Date.now()}.jpg`);
 
     try {
-      const videoBuffer = await downloadMediaBuffer(m, q);
+      const videoBuffer = await q.download();
       if (!videoBuffer || videoBuffer.length === 0) throw new Error("Gagal mengunduh video.");
 
       await fs.promises.writeFile(tmpVideo, videoBuffer);
@@ -379,7 +330,7 @@ const hd = {
     "swhd", "uphd", "hddoc",
   ],
   category: "media",
-  desc: "Upscale/HD foto atau video otomatis (v1/v2 Remini, atau tambah -doc untuk kirim dokumen tanpa kompresi)",
+  desc: "Upscale/HD foto atau video otomatis (tambah -doc untuk kirim dokumen tanpa kompresi)",
   async exec(m, ctx) {
     const cmd = String(ctx.command || "hd").toLowerCase();
     const args = ctx.args || [];
@@ -409,8 +360,8 @@ const hd = {
       return m.reply(
         res.format(
           m.prefix,
-          `${cmd} [v1|v2|-doc]`,
-          ["(reply foto)", "v2 (Remini foto)", "v1 (reply video)", "-doc (kirim dokumen anti pecah)"],
+          `${cmd} [4x|v1|v2|-doc]`,
+          ["(reply foto)", "4x (reply foto)", "v1 (reply video)", "-doc (kirim dokumen anti pecah)"],
           "Auto-deteksi foto atau video. Alias lama .remini, .hdvid, dan .swhd tetap bisa dipakai langsung.",
           "HD Upscaler Foto & Video (3-in-1)"
         )

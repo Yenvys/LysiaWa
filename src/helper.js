@@ -1,8 +1,6 @@
 import {
   generateMessageID,
-  generateWAMessageFromContent,
   jidNormalizedUser,
-  prepareWAMessageMedia,
   downloadMediaMessage,
   proto,
 } from "baileys";
@@ -15,17 +13,30 @@ import fs from "node:fs";
 import path from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { tmpdir } from "node:os";
-import fetch from "node-fetch";
 import { execFile } from "node:child_process";
 import config from "./config.js";
 import DATA_PATHS from "./paths.js";
 import { recordViewOnceSnapshot } from "./lib/viewOnce.js";
 import { isThreatRawMessage } from "./defender.js";
+import { readLimited } from "./utils.js";
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
 const customTemp = DATA_PATHS.tmpDir;
 if (!fs.existsSync(customTemp)) fs.mkdirSync(customTemp, { recursive: true });
+
+export const downloadMessage = (msg, sock) =>
+  downloadMediaMessage(
+    msg,
+    "stream",
+    {},
+    {
+      reuploadRequest: sock?.updateMediaMessage,
+      logger: { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} },
+    }
+  )
+    .then((stream) => readLimited(stream))
+    .catch(() => null);
 
 export const groupCache = new Map();
 
@@ -171,7 +182,7 @@ export function saveViewOnceMessage(msg) {
 
 export const getViewOnceFromStoreById = (id) => (id ? viewOnceCache.get(id) || null : null);
 
-function unwrapContainerMessage(msg) {
+export function unwrapContainerMessage(msg) {
   let content = msg;
   for (let depth = 0; depth < 6 && content && typeof content === "object"; depth++) {
     if (content.deviceSentMessage?.message) content = content.deviceSentMessage.message;
@@ -180,6 +191,7 @@ function unwrapContainerMessage(msg) {
     else if (content.viewOnceMessageV2?.message) content = content.viewOnceMessageV2.message;
     else if (content.viewOnceMessageV2Extension?.message) content = content.viewOnceMessageV2Extension.message;
     else if (content.documentWithCaptionMessage?.message) content = content.documentWithCaptionMessage.message;
+    else if (content.editedMessage?.message) content = content.editedMessage.message;
     else break;
   }
   return content;
@@ -211,16 +223,7 @@ function trackAlbumMessage(msg, sock = null) {
   );
 
   if (hasMedia && typeof msg.download !== "function") {
-    msg.download = () =>
-      downloadMediaMessage(
-        msg,
-        "buffer",
-        {},
-        {
-          reuploadRequest: sock?.updateMediaMessage,
-          logger: { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} },
-        }
-      ).catch(() => null);
+    msg.download = () => downloadMessage(msg, sock);
   }
 
   // 1. If this message is the album placeholder / header
@@ -646,10 +649,10 @@ export const stickerToImage = async (buf) => {
   return sharp(buf).trim().png().toBuffer();
 };
 
-export const getMedia = async (m, sock) => {
+export const getMedia = async (m) => {
   const q = m.quoted || m;
   const mime = (q.msg || q).mimetype || "";
-  const buffer = (await q.download?.()) || (sock ? await downloadMediaMessage(q, "buffer").catch(() => null) : null);
+  const buffer = (await q.download?.()) || null;
   return { mime, buffer };
 };
 
@@ -663,15 +666,26 @@ export const cleanup = (...files) => {
   }
 };
 
+// Mengolah video memakai CPU penuh, jadi dikerjakan satu per satu. Jangan memanggilnya dari dalam pekerjaan yang sudah antre: keduanya akan saling menunggu.
+let heavyQueue = Promise.resolve();
+export function enqueueHeavy(run) {
+  const job = heavyQueue.then(run);
+  heavyQueue = job.catch(() => {});
+  return job;
+}
+
+// Batas waktu (detik) agar satu video macet tidak menahan seluruh antrean.
+export const FFMPEG_LIMIT = { timeout: 600 };
+
 export const toGif = (input, output) =>
-  new Promise((res, rej) => {
-    ffmpeg(input)
+  enqueueHeavy(() => new Promise((res, rej) => {
+    ffmpeg(input, FFMPEG_LIMIT)
       .outputOptions(["-vf", "scale=480:-1:flags=lanczos,fps=12", "-loop", "0", "-t", "10", "-pix_fmt", "yuv420p"])
       .toFormat("mp4")
       .on("end", res)
       .on("error", rej)
       .save(output);
-  });
+  }));
 
 export const convertToMp4 = async (input) => {
   const tmpIn = path.join(customTemp, `vid_in_${Date.now()}.webm`);
@@ -690,8 +704,8 @@ export const convertToMp4 = async (input) => {
       fs.writeFileSync(tmpIn, buffer);
     }
 
-    return await new Promise((resolve, reject) => {
-      ffmpeg(tmpIn)
+    return await enqueueHeavy(() => new Promise((resolve, reject) => {
+      ffmpeg(tmpIn, FFMPEG_LIMIT)
         .outputOptions([
           "-vcodec libx264",
           "-pix_fmt yuv420p",
@@ -710,7 +724,7 @@ export const convertToMp4 = async (input) => {
           resolve(result);
         })
         .save(tmpOut);
-    });
+    }));
   } catch (e) {
     cleanup(tmpIn, tmpOut);
     throw e;
@@ -845,69 +859,6 @@ export default async function wrapSocket(sock) {
   };
 
   return sock;
-}
-
-export async function buildCarouselMessage(sock, jid, pins, title = "Pinterest") {
-  const sharp = (await import("sharp")).default;
-  const cards = [];
-
-  for (let i = 0; i < pins.length; i++) {
-    try {
-      const res = await fetch(pins[i].image);
-      if (!res.ok) continue;
-
-      const raw = Buffer.from(await res.arrayBuffer());
-      const finalBuffer = await sharp(raw).jpeg({ quality: 80 }).toBuffer();
-      const media = await prepareWAMessageMedia({ image: finalBuffer }, { upload: sock.waUploadToServer });
-
-      cards.push({
-        header: { title: `Result ${i + 1}/${pins.length}`, hasMediaAttachment: true, ...media },
-        body: { text: `Pinterest Image: ${title}` },
-        footer: { text: "Pinterest search" },
-        nativeFlowMessage: {
-          buttons: [
-            {
-              name: "cta_url",
-              buttonParamsJson: JSON.stringify({
-                display_text: "Source",
-                url: pins[i].link,
-                merchant_url: pins[i].link,
-              }),
-            },
-          ],
-        },
-      });
-    } catch {}
-  }
-
-  if (!cards.length) throw new Error("Semua gambar gagal diproses");
-
-  return generateWAMessageFromContent(
-    jid,
-    {
-      viewOnceMessage: {
-        message: {
-          interactiveMessage: {
-            body: { text: `*PINTEREST SEARCH*\nResults for: ${title}` },
-            footer: { text: "Swipe to see more" },
-            carouselMessage: { cards },
-            contextInfo: {
-              forwardedNewsletterMessageInfo: {
-                newsletterJid: "120363200000000000@newsletter",
-                newsletterName: "Pinterest",
-                serverMessageId: 1,
-              },
-            },
-          },
-        },
-      },
-    },
-    { userJid: sock.user.id }
-  );
-}
-
-export function pickRandomPins(pins, total = 5) {
-  return [...pins].sort(() => 0.5 - Math.random()).slice(0, total);
 }
 
 export const sendMultiContact = async (sock, jid, contactList = [], quoted = "") => {

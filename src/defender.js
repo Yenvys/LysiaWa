@@ -34,6 +34,10 @@ const SENDER_HEAVY_CHARS = 4096;
 const ACTION_COOLDOWN_MS = 60_000;
 const NOTIFY_COOLDOWN_MS = 60_000;
 
+const STATUS_TYPE_REASON = "Pesan status dengan tipe yang tidak diizinkan";
+const HEAVY_FLOOD_REASON = "Spam / flood payload berat beruntun";
+const FAST_FLOOD_REASON = "Flood pesan beruntun terlalu cepat";
+
 const senderBursts = new Map();
 const actionCooldowns = new Map();
 const notifyCooldowns = new Map();
@@ -79,6 +83,11 @@ export function getOwnerNumbersSet() {
     ? config.ownerNumbers.map((n) => String(n).replace(/\D/g, "")).filter(Boolean)
     : [];
   return new Set([...envOwners, ...cfgOwners]);
+}
+
+export function hasOwnerNumber(numbers) {
+  const owners = getOwnerNumbersSet();
+  return [...numbers].some((num) => owners.has(num));
 }
 
 function isOwnerRaw(rawMsg, senderNum) {
@@ -170,7 +179,7 @@ export function inspectMessageThreat(input, { cfg = null } = {}) {
   const topKeys = Object.keys(msgObj);
   const topType = input.type || topKeys.find((k) => k !== "messageContextInfo" && k !== "senderKeyDistributionMessage") || topKeys[0];
   if (isStatus && topType && Array.isArray(activeCfg.allow_status) && !activeCfg.allow_status.includes(topType)) {
-    return "Pesan status dengan tipe yang tidak diizinkan";
+    return STATUS_TYPE_REASON;
   }
 
   let nodeCount = 0;
@@ -286,7 +295,8 @@ export function inspectMessageThreat(input, { cfg = null } = {}) {
 function estimateRawTextWeight(msgObj) {
   let bytes = 0;
   try {
-    bytes = JSON.stringify(msgObj || {}).length;
+    // Isi biner (misal thumbnail foto) bukan teks, jadi foto biasa tidak ikut dihitung berat.
+    bytes = JSON.stringify(msgObj || {}, (_, v) => (v?.type === "Buffer" ? undefined : v)).length;
   } catch {
     bytes = 0;
   }
@@ -312,10 +322,10 @@ function checkSenderFlood(senderKey, rawMsg) {
   senderBursts.set(senderKey, rec);
 
   if (rec.heavyCount >= SENDER_HEAVY_BURST_MAX) {
-    return "Spam / flood payload berat beruntun";
+    return HEAVY_FLOOD_REASON;
   }
   if (rec.count >= SENDER_BURST_MAX_MSGS) {
-    return "Flood pesan beruntun terlalu cepat";
+    return FAST_FLOOD_REASON;
   }
   return "";
 }
@@ -339,7 +349,10 @@ export function isThreatRawMessage(rawMsg, { trackFlood = false } = {}) {
   if (threat) return threat;
 
   const isStatus = rawMsg.key?.remoteJid === "status@broadcast";
-  if (trackFlood && !isStatus && rawParticipant && !rawParticipant.endsWith("@newsletter")) {
+  // Isi album datang sebagai banyak pesan sekaligus (associationType 1 = MEDIA_ALBUM).
+  const contextInfo = rawMsg.message.messageContextInfo || rawMsg.message.ephemeralMessage?.message?.messageContextInfo;
+  const isAlbumPart = contextInfo?.messageAssociation?.associationType === 1;
+  if (trackFlood && !isStatus && !isAlbumPart && rawParticipant && !rawParticipant.endsWith("@newsletter")) {
     return checkSenderFlood(senderNum || rawParticipant, rawMsg);
   }
   return "";
@@ -402,6 +415,7 @@ export async function enforceThreatAction({
   const senderNum = normJid(senderJid);
 
   if (key.fromMe || isOwnerRaw(rawMsg || m, senderNum)) return false;
+  if (reason === STATUS_TYPE_REASON) return true;
 
   defenseStats.blockedCount++;
   defenseStats.lastBlockedAt = Date.now();
@@ -411,15 +425,17 @@ export async function enforceThreatAction({
 
   handler?.log?.warn?.("DEFENDER", `Pertahanan: ${reason} dari ${senderJid} di ${chatJid}`);
 
+  // Banjir pesan sering tidak disengaja, jadi cukup dihapus tanpa blokir atau kick.
+  const isFlood = reason === HEAVY_FLOOD_REASON || reason === FAST_FLOOD_REASON;
   const cooldownKey = `${chatJid}:${senderNum || senderJid}`;
   const now = Date.now();
-  const isCooling = now - (actionCooldowns.get(cooldownKey) || 0) < ACTION_COOLDOWN_MS;
-  actionCooldowns.set(cooldownKey, now);
+  const punish = !isFlood && now - (actionCooldowns.get(cooldownKey) || 0) >= ACTION_COOLDOWN_MS;
+  if (!isFlood) actionCooldowns.set(cooldownKey, now);
 
   const actionsTaken = [];
 
   try {
-    if (!isCooling && isBlockableUserJid(senderJid)) {
+    if (punish && isBlockableUserJid(senderJid)) {
       await sock.updateBlockStatus(senderJid, "block").catch(() => {});
       actionsTaken.push("Block pengirim");
     }
@@ -446,11 +462,11 @@ export async function enforceThreatAction({
       await sock.sendMessage(chatJid, { delete: key }).catch(() => {});
       actionsTaken.push("Hapus pesan grup");
 
-      if (!isCooling && kickTarget && isBlockableUserJid(kickTarget)) {
+      if (punish && kickTarget && isBlockableUserJid(kickTarget)) {
         await sock.groupParticipantsUpdate(chatJid, [kickTarget], "remove").catch(() => {});
         actionsTaken.push("Kick pelaku");
       }
-    } else if (chatJid && key.id) {
+    } else if (!isFlood && chatJid && key.id) {
       await sock.chatModify(
         { deleteForMe: { deleteMedia: true, key, timestamp: Date.now() } },
         chatJid
@@ -458,7 +474,7 @@ export async function enforceThreatAction({
       actionsTaken.push("Hapus untuk saya");
     }
 
-    if (!isCooling) {
+    if (punish) {
       await notifyOwners(sock, {
         reason,
         senderJid,
@@ -484,10 +500,6 @@ export async function runDefender(m, { sock, handler, rawMsg = null, refreshAdmi
   if (!reason && rawMsg?.message) {
     reason = inspectMessageThreat(rawMsg, { cfg });
   }
-  if (!reason && !m.isNewsletter && m.from !== "status@broadcast") {
-    reason = checkSenderFlood(normJid(m.sender) || m.sender, rawMsg || m);
-  }
-
   if (!reason) return false;
 
   return enforceThreatAction({ sock, handler, rawMsg, m, reason, refreshAdminFn, resolveGroupContextFn });

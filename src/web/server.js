@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { config } from "../config.js";
 import { getWebPublicGroups } from "../database.js";
+import { getOwnerNumbersSet } from "../defender.js";
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 const GROUP_CACHE_TTL = 2 * 60 * 1000;
@@ -273,15 +274,7 @@ async function handleInvite(req, res, sock, health) {
     return sendJson(res, 429, { error: "Terlalu banyak permintaan. Tunggu sekitar 10 menit sebelum mengirim lagi." });
   }
 
-  const rawOwners = process.env.OWNER_NUMBERS
-    ? process.env.OWNER_NUMBERS.split(",")
-    : Array.isArray(config.ownerNumbers)
-      ? config.ownerNumbers
-      : [];
-  const owners = rawOwners
-    .map((n) => String(n).replace(/\D/g, ""))
-    .filter(Boolean)
-    .map((n) => `${n}@s.whatsapp.net`);
+  const owners = [...getOwnerNumbersSet()].map((n) => `${n}@s.whatsapp.net`);
   if (!owners.length) return sendJson(res, 500, { error: "Nomor owner belum diatur." });
 
   const text =

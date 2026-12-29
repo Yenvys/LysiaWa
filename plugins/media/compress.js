@@ -1,23 +1,15 @@
 import fs from "node:fs/promises";
-import zlib from "node:zlib";
+import path from "node:path";
+import { buffer as readAll } from "node:stream/consumers";
+import { ZipArchive } from "archiver";
 import sharp from "sharp";
 import ffmpeg from "fluent-ffmpeg";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
-import { createTemp, cleanup } from "../../src/helper.js";
+import { createTemp, cleanup, enqueueHeavy, FFMPEG_LIMIT } from "../../src/helper.js";
 import { res } from "../../src/response.js";
+import { Tools } from "../../src/utils.js";
 
 ffmpeg.setFfmpegPath(ffmpegInstaller?.path || "ffmpeg");
-
-/**
- * Format bytes ke string ukuran manusiawi (B, KB, MB, GB)
- */
-function formatBytes(bytes) {
-  if (!bytes || isNaN(bytes) || bytes === 0) return "0 B";
-  const k = 1024;
-  const sizes = ["B", "KB", "MB", "GB", "TB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
-}
 
 /**
  * Parsing opsi level kompresi (preset / persentase)
@@ -178,8 +170,8 @@ async function compressVideo(buffer, options) {
   await fs.writeFile(tmpIn, buffer);
 
   try {
-    await new Promise((resolve, reject) => {
-      ffmpeg(tmpIn)
+    await enqueueHeavy(() => new Promise((resolve, reject) => {
+      ffmpeg(tmpIn, FFMPEG_LIMIT)
         .outputOptions([
           "-vcodec libx264",
           `-crf ${options.videoCrf}`,
@@ -194,7 +186,7 @@ async function compressVideo(buffer, options) {
         .on("error", (err) => reject(err))
         .on("end", () => resolve())
         .save(tmpOut);
-    });
+    }));
 
     const resultBuf = await fs.readFile(tmpOut);
     return {
@@ -268,59 +260,11 @@ async function compressSticker(buffer, options) {
 /**
  * Kompresi Dokumen / File sembarang menjadi arsip ZIP standar PKZip
  */
-function makeZipBuffer(fileName, fileBuffer) {
-  const comp = zlib.deflateRawSync(fileBuffer);
-  const nameBuf = Buffer.from(fileName, "utf8");
-  const crc = zlib.crc32 ? zlib.crc32(fileBuffer) : 0;
-
-  // Local File Header (30 byte + nama)
-  const lfh = Buffer.alloc(30 + nameBuf.length);
-  lfh.writeUInt32LE(0x04034b50, 0);
-  lfh.writeUInt16LE(20, 4);
-  lfh.writeUInt16LE(0, 6);
-  lfh.writeUInt16LE(8, 8); // Deflate
-  lfh.writeUInt16LE(0, 10);
-  lfh.writeUInt16LE(0, 12);
-  lfh.writeUInt32LE(crc, 14);
-  lfh.writeUInt32LE(comp.length, 18);
-  lfh.writeUInt32LE(fileBuffer.length, 22);
-  lfh.writeUInt16LE(nameBuf.length, 26);
-  lfh.writeUInt16LE(0, 28);
-  nameBuf.copy(lfh, 30);
-
-  // Central Directory (46 byte + nama)
-  const cd = Buffer.alloc(46 + nameBuf.length);
-  cd.writeUInt32LE(0x02014b50, 0);
-  cd.writeUInt16LE(20, 4);
-  cd.writeUInt16LE(20, 6);
-  cd.writeUInt16LE(0, 8);
-  cd.writeUInt16LE(8, 10);
-  cd.writeUInt16LE(0, 12);
-  cd.writeUInt16LE(0, 14);
-  cd.writeUInt32LE(crc, 16);
-  cd.writeUInt32LE(comp.length, 20);
-  cd.writeUInt32LE(fileBuffer.length, 24);
-  cd.writeUInt16LE(nameBuf.length, 28);
-  cd.writeUInt16LE(0, 30);
-  cd.writeUInt16LE(0, 32);
-  cd.writeUInt16LE(0, 34);
-  cd.writeUInt16LE(0, 36);
-  cd.writeUInt32LE(0, 38);
-  cd.writeUInt32LE(0, 42);
-  nameBuf.copy(cd, 46);
-
-  // End of Central Directory (22 byte)
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(0, 4);
-  eocd.writeUInt16LE(0, 6);
-  eocd.writeUInt16LE(1, 8);
-  eocd.writeUInt16LE(1, 10);
-  eocd.writeUInt32LE(cd.length, 12);
-  eocd.writeUInt32LE(lfh.length + comp.length, 16);
-  eocd.writeUInt16LE(0, 20);
-
-  return Buffer.concat([lfh, comp, cd, eocd]);
+async function makeZipBuffer(name, data) {
+  const archive = new ZipArchive({ zlib: { level: 9 } });
+  archive.append(data, { name });
+  const [zip] = await Promise.all([readAll(archive), archive.finalize()]);
+  return zip;
 }
 
 export default {
@@ -383,6 +327,10 @@ export default {
       else if (mime.startsWith("image/") || mtype === "imageMessage") {
         targetType = "Gambar";
         compressedResult = await compressImage(origBuffer, options);
+        if (mtype === "documentMessage") {
+          compressedResult.document = true;
+          compressedResult.fileName = `${path.parse(msg.fileName || "gambar").name}.${compressedResult.ext}`;
+        }
       }
       // 3. Video (MP4, MKV, dsb)
       else if (mime.startsWith("video/") || mtype === "videoMessage") {
@@ -398,45 +346,13 @@ export default {
       // 5. Dokumen
       else if (mtype === "documentMessage" || mime.startsWith("application/") || msg.fileName) {
         const rawFileName = msg.fileName || "document";
-
-        if (mime.startsWith("image/")) {
-          targetType = "Dokumen Gambar";
-          const resImg = await compressImage(origBuffer, options);
-          compressedResult = {
-            buffer: resImg.buffer,
-            document: true,
-            fileName: rawFileName,
-            mimetype: resImg.mimetype,
-          };
-        } else if (mime.startsWith("video/")) {
-          targetType = "Dokumen Video";
-          const resVid = await compressVideo(origBuffer, options);
-          compressedResult = {
-            buffer: resVid.buffer,
-            document: true,
-            fileName: rawFileName.replace(/\.[^.]+$/, ".mp4"),
-            mimetype: "video/mp4",
-          };
-        } else if (mime.startsWith("audio/")) {
-          targetType = "Dokumen Audio";
-          const resAud = await compressAudio(origBuffer, options, false);
-          compressedResult = {
-            buffer: resAud.buffer,
-            document: true,
-            fileName: rawFileName.replace(/\.[^.]+$/, ".mp3"),
-            mimetype: "audio/mpeg",
-          };
-        } else {
-          targetType = "Dokumen (ZIP)";
-          const zipName = rawFileName.endsWith(".zip") ? rawFileName : `${rawFileName}.zip`;
-          const zipBuf = makeZipBuffer(rawFileName, origBuffer);
-          compressedResult = {
-            buffer: zipBuf,
-            document: true,
-            fileName: zipName,
-            mimetype: "application/zip",
-          };
-        }
+        targetType = "Dokumen (ZIP)";
+        compressedResult = {
+          buffer: await makeZipBuffer(rawFileName, origBuffer),
+          document: true,
+          fileName: rawFileName.endsWith(".zip") ? rawFileName : `${rawFileName}.zip`,
+          mimetype: "application/zip",
+        };
       } else {
         // Fallback coba kompres sebagai gambar atau zip
         try {
@@ -445,7 +361,7 @@ export default {
           compressedResult = resImg;
         } catch {
           targetType = "Arsip ZIP";
-          const zipBuf = makeZipBuffer("file.bin", origBuffer);
+          const zipBuf = await makeZipBuffer("file.bin", origBuffer);
           compressedResult = {
             buffer: zipBuf,
             document: true,
@@ -470,11 +386,11 @@ export default {
       if (compressedResult.width && compressedResult.height && compressedResult.origMeta) {
         infoText += `> • Resolusi    : ${compressedResult.origMeta.width}x${compressedResult.origMeta.height} ➔ ${compressedResult.width}x${compressedResult.height}\n`;
       }
-      infoText += `> • Ukuran Awal : ${formatBytes(origSize)}\n`;
-      infoText += `> • Ukuran Akhir: ${formatBytes(newSize)}\n`;
+      infoText += `> • Ukuran Awal : ${Tools.formatSize(origSize)}\n`;
+      infoText += `> • Ukuran Akhir: ${Tools.formatSize(newSize)}\n`;
 
       if (isSmaller) {
-        infoText += `> • Penghematan : ${savedPercent}% (${formatBytes(savedBytes)} lebih hemat)`;
+        infoText += `> • Penghematan : ${savedPercent}% (${Tools.formatSize(savedBytes)} lebih hemat)`;
       } else {
         infoText += `\n*Catatan :* _Berkas asli sudah sangat padat/terkompresi._`;
       }

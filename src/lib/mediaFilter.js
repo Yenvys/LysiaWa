@@ -1,40 +1,7 @@
 import sharp from "sharp";
-import { downloadMediaMessage } from "baileys";
 import { res } from "../response.js";
 
 const MAX_SKETCH_BYTES = 10 * 1024 * 1024;
-
-async function getVisualBuffer(m, sock, q) {
-  try {
-    if (typeof q.download === "function") {
-      const b = await q.download();
-      if (b?.length) return Buffer.from(b);
-    }
-  } catch (e) {
-    if (/not-authorized|expired|401/i.test(String(e?.message || e))) return "EXPIRED";
-  }
-
-  try {
-    const real = q.fakeObj || {
-      key: m.quoted ? m.quoted.key || { id: m.quoted.id, remoteJid: m.from } : m.key,
-      message: q.message || q.msg || q,
-    };
-    const b = await downloadMediaMessage(
-      real,
-      "buffer",
-      {},
-      {
-        reuploadRequest: sock?.updateMediaMessage,
-        logger: { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} },
-      }
-    );
-    if (b?.length) return Buffer.from(b);
-  } catch (e) {
-    if (/not-authorized|expired|401/i.test(String(e?.message || e))) return "EXPIRED";
-  }
-
-  return null;
-}
 
 async function runBlur(m, { sock, args, command }) {
   const q = m.quoted || m;
@@ -63,8 +30,8 @@ async function runBlur(m, { sock, args, command }) {
   await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } }).catch(() => {});
 
   try {
-    const buffer = await getVisualBuffer(m, sock, q);
-    if (!buffer || buffer === "EXPIRED") throw new Error("Gagal mengunduh gambar.");
+    const buffer = await q.download();
+    if (!buffer?.length) throw new Error("Gagal mengunduh gambar.");
 
     const blurred = await sharp(buffer)
       .rotate()
@@ -175,8 +142,8 @@ async function runPixelate(m, { sock, args, command }) {
   await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
   try {
-    const buffer = await getVisualBuffer(m, sock, q);
-    if (!buffer || buffer === "EXPIRED") throw new Error("Gagal mengunduh gambar.");
+    const buffer = await q.download();
+    if (!buffer?.length) throw new Error("Gagal mengunduh gambar.");
 
     const level = Number.isFinite(parsed) ? Math.min(100, Math.max(2, parsed)) : eightBit ? 30 : 100;
     const result = await pixelateImage(buffer, level, eightBit);
@@ -277,8 +244,8 @@ async function runSketsa(m, { sock, text, command }) {
   await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } }).catch(() => {});
 
   try {
-    const bufAwal = await getVisualBuffer(m, sock, q);
-    if (bufAwal === "EXPIRED" || !bufAwal) {
+    const bufAwal = await q.download();
+    if (!bufAwal?.length) {
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
       return m.reply(res.warn("Fotonya sudah kedaluwarsa atau gagal diunduh, silakan kirim ulang fotonya."));
     }

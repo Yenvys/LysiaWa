@@ -1,5 +1,5 @@
-import UserRPG, { getContactDisplayName, resolveRpgJid } from "../../src/rpg/schema.js";
-import { checkLevelUp, formatYen, getCooldown, getRandom, refreshUser } from "../../src/rpg/core.js";
+import UserRPG, { getContactDisplayName, parseAmountArg, resolveSingleTarget } from "../../src/rpg/schema.js";
+import { applyLevelUps, formatYen, getCooldown, getRandom, refreshUser } from "../../src/rpg/core.js";
 import {
   ADOPTION_COST,
   DATE_COOLDOWN_MS,
@@ -32,53 +32,9 @@ function formatWait(seconds) {
   return m > 0 ? `${m} menit ${rem} detik` : `${rem} detik`;
 }
 
-function resolveSingleTarget(m, args = []) {
-  if (m.quoted?.sender) return resolveRpgJid(m.quoted.sender);
-  if (m.mentionedJid?.length) return resolveRpgJid(m.mentionedJid[0]);
-  const numArg = args.find((a) => /^@?\d{7,}$/.test(String(a || "").replace(/[^0-9@]/g, "")));
-  if (numArg) {
-    const digits = numArg.replace(/[^0-9]/g, "");
-    if (digits.length >= 7) return `${digits}@s.whatsapp.net`;
-  }
-  return "";
-}
-
-function parseAmountArg(args = [], targetJid = "") {
-  const targetNum = normJid(targetJid);
-  for (const raw of args) {
-    const clean = String(raw || "").trim().toLowerCase();
-    if (!clean) continue;
-    if (clean === "all") return "all";
-    if (clean.startsWith("@")) continue;
-    const digits = clean.replace(/[^0-9]/g, "");
-    if (!digits) continue;
-    if (targetNum && digits === targetNum) continue;
-    const n = parseInt(digits, 10);
-    if (Number.isFinite(n) && n > 0) return n;
-  }
-  return null;
-}
-
 function formatDateId(ts) {
   if (!ts) return "-";
   return new Date(ts).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
-}
-
-function applyLevelUps(user) {
-  const startLevel = user.level;
-  let totalBonus = 0;
-  while (true) {
-    const up = checkLevelUp(user.exp, user.level);
-    if (!up.isNaik) break;
-    user.level = up.levelBaru;
-    user.exp = up.sisaXp;
-    user.yen += up.hadiah;
-    totalBonus += up.hadiah;
-  }
-  if (user.level > startLevel) {
-    return `\n\n🎊 *LEVEL UP!* 🎊\n📈 Level: *${startLevel}* ➔ *${user.level}*\n🎁 Bonus Kenaikan: *${formatYen(totalBonus)}*`;
-  }
-  return "";
 }
 
 // ==========================================
@@ -711,6 +667,7 @@ const keluarga = {
 
         const receiver = await UserRPG.findByAnyJid(targetJid);
         if (!receiver) return m.reply(res.warn(`@${normJid(targetJid)} belum terdaftar di RPG.`), { mentions: [targetJid] });
+        if (receiver.noWa === user.noWa) return m.reply(res.warn("Kamu tidak bisa memberi jajan ke dirimu sendiri."));
         if (!areSameFamily(user.noWa, receiver.noWa)) {
           return m.reply(res.warn(`@${normJid(receiver.noWa)} bukan anggota keluargamu! Gunakan \`${pfx}tf\` untuk pemain luar keluarga.`), {
             mentions: [receiver.noWa],
