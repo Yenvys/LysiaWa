@@ -1,126 +1,95 @@
-# Lysia - WhatsApp Bot
+<h1 align="center">Lysia</h1>
 
-Lysia adalah bot WhatsApp multi-fitur berbasis Node.js (ESM) menggunakan **Baileys** dan **SQLite** (`better-sqlite3`). Arsitektur *plugin-based* mendukung hot-reload plugin tanpa restart penuh, dilengkapi halaman **Web Direktori Grup** bawaan.
+<p align="center"><strong>Bot WhatsApp serbaguna</strong></p>
 
-## Fitur Utama
+## 📖 Tentang
 
-| Kategori | Fitur |
-|----------|-------|
-| **AI** | Gemini & ChatGPT tanpa API key (`.gemini`, `.gpt`), Chat AI via API (`.chat`), Claude AI (`.claude`), AI Router (`.airoute`), Web/Text Summarizer (`.summarize`) |
-| **Downloader** | YouTube (`ytdl` & `play` dengan `yt-dlp` + `yt-search` + fallback), Auto-Downloader (`autodl`), TikTok, Instagram, Threads, Facebook, Twitter/X, MediaFire, Pixeldrain, Krakenfiles, Mp4Upload |
-| **Search** | Google News, Google Image, Google Scholar, Google Lens, Wikipedia, Pinterest, Spotify, Apple Music, Sticker.ly, iQIYI, WeTV, LK21, Loklok |
-| **Grup** | Direktori Web (`.webgc`), Revoke Link (`.revoke`), Autoclose, Antilink, Antidelete, Antiraid, Welcome & Goodbye, Leaderboard, Mute/Unmute |
-| **Games** | Math Quiz, Tebak Gambar, Tebak Kata, TicTacToe |
-| **RPG** | Profil, Wallet & Bank, Market & Inventory, Bursa Kerja, Interview & Kerja |
-| **Tools** | Reminder (`remind`), Catatan/Vault (`note`), Sticker/StickerPack/Crop, Audio Sticker (`saudio`), Brat/QC/SMeme, HD Img/Vid, RemoveBG, OCR, Transcribe, TTS, Translate, Compress/Convert Media, Speedtest |
-| **Owner** | AI Coding Agent streaming + lanjut chat via reply (`ai`/`agent`), Git Manager (`git`), Eval, Exec (Sandbox Read-Only), File Manager (`data/storage/doc`), Broadcast, Mode, Prefix, Whitelist |
-| **Web & Sistem** | Portal web grup publik & daftar perintah (`src/web/`), Plugin hot-reload, Socket watchdog reconnect, Rate limiting, Auto-backup database harian, `npm run check` |
+**Lysia** adalah bot WhatsApp berbasis Node.js, [Baileys](https://github.com/WhiskeySockets/Baileys), dan SQLite. Setiap perintah adalah satu plugin, jadi fitur baru bisa ditambah tanpa restart.
 
-## Persyaratan
+> [!WARNING]
+> ### ⚠️ Important Warning
+> **Lysia tidak berafiliasi dengan WhatsApp, Meta, atau pihak terkait mana pun.** Proyek ini adalah perangkat lunak sumber terbuka yang dibuat untuk tujuan edukasi dan pengembangan.
+>
+> Bot ini menggunakan **API WhatsApp tidak resmi**, yang berarti akun WhatsApp Anda **berpotensi diblokir** oleh WhatsApp. Gunakan dengan bijak dan di bawah tanggung jawab Anda sendiri.
+>
+> Kami tidak bertanggung jawab atas penyalahgunaan, kerusakan, atau pemblokiran akun yang mungkin terjadi.
 
-- **Node.js** v20+ (direkomendasikan v22 LTS)
-- **Git**
-- **FFmpeg** (otomatis tersedia via `@ffmpeg-installer/ffmpeg` untuk konversi media & `yt-dlp`)
+## ✨ Fitur
 
-## Cara Instalasi
+- **AI**: Gemini dan ChatGPT tanpa API key, Claude, ringkas teks/web
+- **Downloader**: YouTube, TikTok, Instagram, Facebook, X, Threads, MediaFire
+- **Stiker & media**: pembuat stiker, HD foto/video, hapus background, konversi
+- **Grup**: antilink, antidelete, welcome, direktori grup di web
+- **Hiburan**: RPG, TicTacToe, tebak gambar, tebak kata
+- **Lainnya**: pencarian, pengingat, catatan, terjemahan
 
-### 1. Clone & Install
+Daftar lengkapnya ada di perintah `.menu`.
+
+## 🚀 Instalasi
+
+Butuh **Node.js 20+** (disarankan 22) dan **Git**. FFmpeg ikut terpasang otomatis.
 
 ```bash
 git clone https://github.com/Yenvys/LysiaWa.git
 cd LysiaWa
-npm install --omit=dev --no-audit --no-fund
-```
-
-### 2. Konfigurasi Environment
-
-```bash
+npm install
 cp .env.example .env
 ```
 
-Edit `.env` sesuai kebutuhan:
+Lalu isi `.env`:
 
-```env
-OWNER_NUMBERS=628...
-PAIRING_NUMBER=628...
-PREFIX=.
-GEMINI_API_KEY=your_gemini_api_key
-GEMINI_MODEL=gemini-2.0-flash
+| Variabel | Keterangan |
+| --- | --- |
+| `OWNER_NUMBERS` | Nomor owner, format `628...`, pisahkan dengan koma jika lebih dari satu |
+| `PAIRING_NUMBER` | Nomor bot untuk login dengan pairing code |
+| `GEMINI_API_KEY` | Opsional, untuk `.chat` dan beberapa fitur AI lain |
+| `WEB_ENABLED`, `WEB_PORT` | Opsional, web direktori grup (bawaan: aktif di port 3000) |
 
-# Opsional: GitHub PAT untuk .git push & port website direktori grup
-GITHUB_TOKEN=
-WEB_ENABLED=true
-WEB_PORT=3000
+Ganti juga `ownerNumbers` di `src/config.js` dengan nomormu, karena nomor di sana selalu dianggap owner.
+
+## ▶️ Menjalankan
+
+| Perintah | Kegunaan |
+| --- | --- |
+| `npm start` | Menjalankan bot |
+| `npm run dev` | Menjalankan bot, restart otomatis saat kode berubah |
+| `npm run check` | Mengecek semua plugin dan menjalankan tes |
+
+Saat pertama kali jalan, pilih login dengan **pairing code** atau **QR** di terminal, lalu buka WhatsApp > Perangkat Tertaut.
+
+Awalnya bot hanya merespons owner. Ketik `.mode public` supaya semua orang bisa memakainya.
+
+## 🛠️ Membuat Perintah Baru
+
+Buat file `.js` di dalam folder `plugins/`, misalnya `plugins/tools/halo.js`:
+
+```javascript
+export default {
+  cmd: ["halo", "hai"], // nama perintah, sisanya alias
+  category: "tools", // kelompok di .menu
+  desc: "Menyapa pengguna",
+  exec: async (m, { sock, args, query }) => {
+    await m.react("👋");
+    await m.reply(`Halo, ${query || m.pushName}!`);
+  },
+};
 ```
 
-*(Kredensial opsional seperti cookie Claude (`.claude setcookie`) dan `GITHUB_TOKEN` (`.git settoken`) juga dapat diatur langsung lewat WhatsApp.)*
+Simpan, lalu coba `.halo Budi`. Isi `query` adalah `"Budi"`, dan `args` adalah isi yang sama per kata.
 
-### 3. Jalankan & Verifikasi Bot
+Untuk membatasi siapa yang boleh memakai, taruh baris yang diperlukan di awal `exec`:
 
-```bash
-# Cek syntax, import plugin, duplikasi command, schema DB, & tes perilaku
-npm run check
+```javascript
+import { res } from "../../src/response.js"; // di paling atas file
 
-# Development (auto-restart)
-npm run dev
-
-# Production
-npm start
+if (!m.isOwner) return m.reply(res.owner); // khusus owner
+if (!m.isGroup) return m.reply(res.group); // khusus grup
+if (!m.isOwner && !m.isAdmin) return m.reply(res.admin); // khusus admin grup
+if (!m.isBotAdmin) return m.reply(res.botAdmin); // bot harus admin
 ```
 
-Saat pertama kali berjalan tanpa sesi, pilih metode login:
-1. **Pairing Code**: Masukkan nomor WA, lalu input kode di WhatsApp > Tautkan Perangkat
-2. **QR Code**: Scan QR code dari terminal
+Nama perintah tidak boleh sama dengan yang sudah ada. `npm run check` akan memberi tahu kalau bentrok.
 
-Saat bot aktif, halaman direktori web otomatis berjalan di `http://localhost:3000` (atau mengikuti `WEB_PORT` / `SERVER_PORT` pada panel hosting). Admin grup dapat mengatur visibilitas grup tambahan di web menggunakan perintah `.webgc on` dan `.webgc off`.
-
-## Struktur Folder
-
-```
-├── main.js              # Entry point, watchdog socket & inisialisasi web server
-├── plugins/             # Semua command/fitur bot
-│   ├── ai/              # AI Router, Chat, ChatGPT, Claude, Gemini, Summarize
-│   ├── downloader/      # YouTube, AutoDL, Sosmed & Filehost
-│   ├── general/         # Menu (Lysia Menu), info, ping
-│   ├── group/           # Moderasi, revoke link, webgc, automasi & profil grup
-│   ├── owner/           # AI Agent, Git manager, Eval/Exec, System
-│   ├── rpg/             # Sistem game RPG
-│   ├── search/          # Search & streaming engines
-│   └── tools/           # Reminder, Note, Sticker, Media & AI tools
-├── scripts/             # Skrip verifikasi (ci-check.mjs, behavior-check.mjs)
-├── src/                 # Core library
-│   ├── paths.js         # Pusat path folder data/ & auto-migrasi
-│   ├── config.js        # Konfigurasi bot (nama, prefix, mode, grup utama)
-│   ├── handler.js       # Plugin loader, hot-reload & message router
-│   ├── client.js        # Baileys socket & reconnect lifecycle
-│   ├── serialize.js     # Message serializer
-│   ├── database.js      # SQLite database & auto-backup
-│   ├── helper.js        # Media processing & message store
-│   ├── button.js        # Interactive button builder
-│   ├── defender.js      # Group protection / anti-raid
-│   ├── omdown.js        # Multi-platform media downloader client
-│   ├── logger.js        # Console logger
-│   ├── response.js      # Standardized response templates
-│   ├── utils.js         # Utility functions & persona WhatsApp
-│   ├── web/             # Server HTTP & tampilan web direktori grup (public/)
-│   ├── lib/             # WebP, Sticker.ly, StickerPack, Blacklist helpers
-│   ├── rpg/             # RPG core & schema SQLite
-│   └── scrape/          # Claude, YTMusic, yt-dlp, RemoveBG scrapers
-└── data/                # Runtime data (gitignored, auto-managed via src/paths.js)
-    ├── config/          # settings, agent_config, defense, token & cookie AI/GitHub
-    ├── core/            # session_*/ WA, database.db (+ backups), store.json
-    ├── storage/         # history/, notes_media/, doc/
-    └── cache/           # tmp/, bin/ (binary yt-dlp)
-```
-
-## Keamanan & Stabilitas
-
-- **Sandboxed AI Agent (`ai` / `agent`)**: Mendukung streaming langkah real-time & lanjut obrolan via reply khusus Owner. Bebas membaca struktur bot (`src/`, `main.js`), diblokir dari `.env`/`data/`, dan hanya diizinkan mengedit plugin non-owner (`plugins/<kategori>/<nama>.js`) dengan verifikasi `npm run check` + rollback otomatis jika gagal
-- **Sandboxed Exec (`$`)**: Terminal owner mode read-only allowlist tanpa shell interpreter
-- **Isolated File Manager (`fm`)**: Akses file dibatasi ke `data/storage/doc/`
-- **Socket Watchdog**: Deteksi otomatis zombie socket & auto-reconnect bersih tanpa kehilangan event
-- **Auto-Backup**: Database SQLite otomatis di-backup setiap 24 jam (maks 7 backup terakhir)
-
-## License
+## 📄 Lisensi
 
 MIT © [Yenvys](https://github.com/Yenvys)
