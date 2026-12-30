@@ -22,7 +22,7 @@ Setiap perintah adalah satu plugin di folder `plugins/`. Plugin baru atau yang d
 | --- | --- |
 | **AI** | Gemini (`.gemini`) dan ChatGPT (`.gpt`) tanpa API key, chat lewat API (`.chat`), Claude (`.claude`), ringkas teks atau web (`.summarize`) |
 | **Downloader** | YouTube (`.play`, `.ytdl`), TikTok, Instagram, Facebook, X, Threads, unduh otomatis dari tautan (`.autodl`) |
-| **Media** | Edit foto dengan AI (`.nanobanana`), HD foto (`.hd`) dan video (`.hdvid`), hapus background (`.removebg`), hapus watermark (`.unwatermark`), kompres, konversi |
+| **Media** | HD foto (`.hd`) dan video (`.hdvid`), hapus background (`.removebg`), hapus watermark (`.unwatermark`), kompres, konversi |
 | **Stiker** | Foto atau video jadi stiker (`.sticker`), `.brat`, `.qc`, `.smeme`, ganti nama pack (`.wm`) |
 | **Pencarian** | Google, Google Lens, gambar, jurnal, Wikipedia, Pinterest, lirik, Spotify, film |
 | **Grup** | Antilink dan antidelete (`.anti`), welcome dan goodbye, tutup grup terjadwal (`.autoclose`), hidetag, kick, mute, reset tautan |

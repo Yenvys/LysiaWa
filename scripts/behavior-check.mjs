@@ -11,7 +11,6 @@ import { fileURLToPath } from "node:url";
 import axios from "axios";
 import { proto } from "baileys";
 import sharp from "sharp";
-import undici from "undici";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "cel-uji-"));
@@ -928,58 +927,4 @@ test(".gpt memulai obrolan baru hanya bila yang lama hilang, dan menolak file se
   const quoted = { mimetype: "application/pdf", msg: {}, download: async () => Buffer.from("isi") };
   assert.match(await gpt("rangkum", { sender, quoted }), /cuma bisa baca foto/);
   assert.equal(asked.length, 4);
-});
-
-// ---------- .nanobanana ----------
-// create berisi jawaban create-job secara berurutan; hasilnya mencatat tiap kiriman dan lewat proxy atau tidak.
-function fakeNano(t, create, job = { code: 100000, result: { status: 1, output_url: ["https://hasil.test/a.png"] } }) {
-  const sent = [];
-  t.mock.method(undici, "ProxyAgent", function ({ uri, token }) {
-    return { uri, login: Buffer.from(token.split(" ")[1], "base64").toString(), destroy: async () => {} };
-  });
-  t.mock.method(undici, "fetch", async (url, { method, body, dispatcher } = {}) => {
-    // Akun "habis" dan "salah" ditolak proxy, jadi yang bisa dipakai hanya akun "ok" di dua IP yang sama.
-    if (String(url).includes("proxy-free")) {
-      return Response.json(["rusak", ...["10.0.0.1", "10.0.0.2"].flatMap((ip) => ["habis:x", "salah:x", "ok:x:y"].map((login) => `${ip}:80:${login}`))]);
-    }
-    if (method === "HEAD") {
-      const refused = { "habis:x": 402, "salah:x": 407 }[dispatcher.login];
-      if (!refused) return new Response(null);
-      const cause = new Error("Request was cancelled.", { cause: new Error(`Proxy response (${refused}) !== 200 when HTTP Tunneling`) });
-      throw new TypeError("fetch failed", { cause });
-    }
-    if (!url.endsWith("/create-job")) return Response.json(job);
-    sent.push({ proxy: dispatcher?.uri, body: String(body) });
-    return Response.json(create.shift());
-  });
-  return sent;
-}
-const photo = { mimetype: "image/jpeg", download: async () => Buffer.from("foto") };
-const nano = (input, sock, quoted = photo) => run("plugins/media/nanobanana.js", "nanobanana", fakeMsg({ quoted }), { input, sock });
-const LIMIT = { code: 300017, message: { en: "Insufficient free usage." } };
-
-test(".nanobanana memakai koneksi sendiri dulu, lalu proxy bila jatahnya habis", async (t) => {
-  const sent = fakeNano(t, [LIMIT, LIMIT, { code: 300000, result: { job_id: "x" } }]);
-  const sock = fakeSock();
-  assert.equal(await nano("-r 16:9 jadi anime", sock), "");
-  assert.equal(sent[0].proxy, undefined);
-  assert.deepEqual([sent[1].proxy, sent[2].proxy].sort(), ["http://10.0.0.1:80", "http://10.0.0.2:80"]);
-  assert.match(sent[2].body, /name="prompt"\s+jadi anime\s[\s\S]*name="ratio"\s+16:9\s/);
-  assert.equal(sock.did("sendMessage")[0][1].image.url, "https://hasil.test/a.png");
-});
-
-test(".nanobanana berhenti saat ditolak, dan tidak mengirim apa pun tanpa foto, perintah, atau rasio yang benar", async (t) => {
-  const sent = fakeNano(t, [{ code: 300301, message: { id: "Format salah" } }, { code: 300000, result: { job_id: "x" } }], {
-    code: 300008,
-    message: { id: "Tugas gagal" },
-  });
-  const sock = fakeSock();
-  assert.match(await nano("jadi anime", sock), /Format salah/);
-  assert.match(await nano("jadi anime", sock), /Tugas gagal/);
-  assert.equal(sent.length, 2);
-  for (const args of [["jadi anime", sock, null], ["", sock], ["-r 16:9", sock], ["-r 5:1 jadi anime", sock]]) {
-    assert.match(await nano(...args), /Rasio yang bisa dipilih/);
-  }
-  assert.equal(sent.length, 2);
-  assert.equal(sock.did("sendMessage").length, 0);
 });

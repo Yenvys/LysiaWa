@@ -14,7 +14,7 @@ function getMimeType(filename = "image.jpg") {
   return "image/jpeg";
 }
 
-export function buildHeaders(deviceSerial, token = "") {
+function buildHeaders(deviceSerial, token = "") {
   const headers = {
     "User-Agent": DEFAULT_UA,
     Origin: BASE_URL,
