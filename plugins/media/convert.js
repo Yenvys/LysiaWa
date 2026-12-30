@@ -14,7 +14,7 @@ import { convertWithConvertio, getConvertioQuota } from "../../src/lib/convertio
 import { res } from "../../src/response.js";
 import { Tools } from "../../src/utils.js";
 import efek from "../../src/lib/mediaFilter.js";
-import { fotolive } from "./image-enhancer.js";
+import { fotolive } from "./fotolive.js";
 
 ffmpeg.setFfmpegPath(ffmpegInstaller?.path || "ffmpeg");
 

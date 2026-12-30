@@ -141,7 +141,16 @@ export class Handler {
       const name = path.basename(loc, ".js");
       this._unloadPlugin(loc);
 
-      const { default: exported } = await import(`${pathToFileURL(loc).href}?t=${Date.now()}`);
+      const url = pathToFileURL(loc).href;
+      const mod = await import(`${url}?t=${Date.now()}`);
+      if (!mod.default) {
+        // Bagian dari perintah gabungan, misalnya antilink.js untuk .anti. Perintah itu memegang modul tanpa ?t=,
+        // jadi isinya ditimpa supaya hasil edit langsung terpakai.
+        const used = await import(url);
+        for (const [key, part] of Object.entries(mod)) Object.assign(used[key], part);
+        return Object.keys(mod).length > 0;
+      }
+      const exported = mod.default;
       const list = Array.isArray(exported) ? exported : exported ? [exported] : [];
       let loadedCount = 0;
 

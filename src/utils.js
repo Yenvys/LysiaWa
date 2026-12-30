@@ -263,3 +263,14 @@ export function suppressNoisyLogs() {
     return origLog.apply(console, args);
   };
 }
+
+export const formatUptime = (seconds) => {
+  const s = Math.floor(seconds);
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return [d && `${d} hari`, h && `${h} jam`, m && `${m} menit`, `${sec} detik`].filter(Boolean).join(" ");
+};
+
+export const canManage = (m, creatorJid) => creatorJid === m.sender || m.isAdmin || m.isOwner;

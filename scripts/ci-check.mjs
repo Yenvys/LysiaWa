@@ -33,11 +33,18 @@ console.log(`[CI] Syntax OK (${syntaxTargets.length} files)`);
 
 // 2. Import and export integrity check for all plugins (detect broken imports & duplicate aliases)
 const pluginFiles = walkJs("plugins");
+const pluginSources = pluginFiles.map((file) => fs.readFileSync(file, "utf8"));
 const aliases = new Map();
 const duplicates = [];
 
 for (const file of pluginFiles) {
   const mod = await import(pathToFileURL(path.resolve(file)).href);
+  if (!mod.default) {
+    // Bagian dari perintah gabungan, misalnya antilink.js untuk .anti
+    const used = pluginSources.some((source) => source.includes(`"./${path.basename(file)}"`));
+    assert.ok(used, `Plugin ${file} has no default export and no other plugin imports it`);
+    continue;
+  }
   const entries = Array.isArray(mod.default) ? mod.default : mod.default ? [mod.default] : [];
   assert.ok(entries.length > 0, `Plugin ${file} has no default export`);
 

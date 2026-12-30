@@ -115,6 +115,10 @@ if (!m.isOwner && !m.isAdmin) return m.reply(res.admin); // khusus admin grup
 if (!m.isBotAdmin) return m.reply(res.botAdmin); // bot harus admin
 ```
 
+Satu perintah satu file. Kode yang dipakai beberapa perintah ditaruh di `src/lib/`.
+
+Perintah gabungan seperti `.anti` dan `.film` juga punya satu file untuk tiap bagiannya. Misalnya `antilink.js` memakai `export const antilinkPlugin`, lalu diimpor oleh `anti.js`.
+
 Setelah selesai, jalankan `npm run check` untuk memastikan tidak ada yang salah tulis atau nama perintah yang bentrok.
 
 ## Struktur Folder

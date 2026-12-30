@@ -61,3 +61,19 @@ export const refreshUser = async (user) => {
   }
   return user;
 };
+
+export function formatWait(seconds) {
+  const s = Math.max(1, Math.ceil(Number(seconds) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return m > 0 ? `${m} menit ${rem} detik` : `${rem} detik`;
+}
+
+export function formatDurationShort(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  if (h > 0) return `${h} jam ${m} menit`;
+  if (m > 0) return `${m} menit`;
+  return `${totalSec} detik`;
+}

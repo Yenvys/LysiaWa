@@ -246,7 +246,7 @@ function buildSystemInstruction() {
     "Balas HANYA 1 objek JSON valid tanpa teks lain di luar JSON (`dir` untuk `list_files` harus folder, `path` untuk `read_file` harus file). Pilih salah satu tool:\n" +
     `1. {"tool":"list_files","dir":"plugins"}\n` +
     `2. {"tool":"search_code","pattern":"res\\\\.format","dir":"plugins"}\n` +
-    `3. {"tool":"read_file","path":"plugins/tools/assistant.js","start":1,"end":120}\n` +
+    `3. {"tool":"read_file","path":"plugins/tools/remind.js","start":1,"end":120}\n` +
     `4. {"tool":"write_file","path":"plugins/tools/namafitur.js","content":"...full code..."}\n` +
     `5. {"tool":"edit_file","path":"plugins/tools/namafitur.js","target":"exact old text","replacement":"new text"}\n` +
     `6. {"tool":"delete_file","path":"plugins/tools/namafitur.js"}\n` +

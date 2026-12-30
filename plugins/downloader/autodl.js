@@ -1,10 +1,8 @@
-import {
-  downloadAndSendFacebook,
-  downloadAndSendInstagram,
-  downloadAndSendThreads,
-  downloadAndSendTikTok,
-  downloadAndSendTwitter,
-} from "./social.js";
+import { downloadAndSendFacebook } from "./facebook.js";
+import { downloadAndSendInstagram } from "./instagram.js";
+import { downloadAndSendThreads } from "./threads.js";
+import { downloadAndSendTikTok } from "./tiktok.js";
+import { downloadAndSendTwitter } from "./twitter.js";
 import { downloadAndSendYoutubeMp4 } from "./yt.js";
 import { getChatFeature, isMessageAllowedByMode, updateChatFeature } from "../../src/database.js";
 import { res } from "../../src/response.js";

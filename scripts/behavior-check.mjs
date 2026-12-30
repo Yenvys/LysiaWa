@@ -180,10 +180,10 @@ test(".rvo tidak mengirim foto sekali lihat dari obrolan lain", async () => {
   const secret = viewOncePhoto("foto rahasia dari obrolan lain");
   respond = (url) => (url.includes(secret.directPath) ? { body: secret.body } : null);
   const sock = fakeSock();
-  await (await plugin("plugins/tools/misc.js", "rvo")).attach(sock);
+  await (await plugin("plugins/tools/rvo.js", "rvo")).attach(sock);
   proto.Message.decode(proto.Message.encode(secret.message).finish());
 
-  await run("plugins/tools/misc.js", "rvo", fakeMsg({ quoted: quoteViewOnce("TAK-PERNAH-SAMPAI") }), { sock });
+  await run("plugins/tools/rvo.js", "rvo", fakeMsg({ quoted: quoteViewOnce("TAK-PERNAH-SAMPAI") }), { sock });
   assert.deepEqual(sentImages(sock), []);
 });
 
@@ -192,13 +192,13 @@ test(".rvo mengirim foto sekali lihat yang dibalas", async () => {
   respond = (url) => (url.includes(photo.directPath) ? { body: photo.body } : null);
   const sock = fakeSock();
   (await load("src/helper.js")).store.bind(sock.ev, sock);
-  await (await plugin("plugins/tools/misc.js", "rvo")).attach(sock);
+  await (await plugin("plugins/tools/rvo.js", "rvo")).attach(sock);
   sock.ev.emit("messages.upsert", {
     type: "notify",
     messages: [{ key: { id: "VO-1", remoteJid: GROUP, participant: "620000000002@s.whatsapp.net" }, message: photo.message }],
   });
 
-  await run("plugins/tools/misc.js", "rvo", fakeMsg({ quoted: quoteViewOnce("VO-1") }), { sock });
+  await run("plugins/tools/rvo.js", "rvo", fakeMsg({ quoted: quoteViewOnce("VO-1") }), { sock });
   assert.deepEqual(sentImages(sock), ["foto yang dibalas"]);
 });
 
@@ -226,12 +226,12 @@ const redirect = (location) => ({ status: 302, headers: { location } });
 const newPhoto = () => sharp({ create: { width: 40, height: 30, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 40 } } }).jpeg().toBuffer();
 
 for (const [file, cmd, input] of [
-  ["plugins/downloader/social.js", "fb", `${INSIDE}?facebook.com`],
-  ["plugins/downloader/social.js", "fb", `${INSIDE}/share/?facebook.com`],
-  ["plugins/downloader/social.js", "fb", "https://www.facebook.com/reel/1"],
-  ["plugins/admin/profile.js", "tema", INSIDE],
-  ["plugins/admin/profile.js", "tema", PUBLIC],
-  ["plugins/media/image-enhancer.js", "swhd", PUBLIC],
+  ["plugins/downloader/facebook.js", "fb", `${INSIDE}?facebook.com`],
+  ["plugins/downloader/facebook.js", "fb", `${INSIDE}/share/?facebook.com`],
+  ["plugins/downloader/facebook.js", "fb", "https://www.facebook.com/reel/1"],
+  ["plugins/admin/setgc.js", "tema", INSIDE],
+  ["plugins/admin/setgc.js", "tema", PUBLIC],
+  ["plugins/media/hd.js", "swhd", PUBLIC],
   ["plugins/media/musicvid.js", "musicvid", `lagu media=${PUBLIC}`],
 ]) {
   test(`.${cmd} ${input} tidak membuka alamat dalam jaringan`, async () => {
@@ -257,7 +257,7 @@ test(".fb tetap mengikuti tautan pendek Facebook", async () => {
       "https://scontent.xx.fbcdn.net/a.jpg": { body: photo },
     })[url];
   const sock = fakeSock();
-  await run("plugins/downloader/social.js", "fb", fakeMsg(), { sock, input: "https://fb.watch/abc" });
+  await run("plugins/downloader/facebook.js", "fb", fakeMsg(), { sock, input: "https://fb.watch/abc" });
   assert.deepEqual(sock.did("sendMessage").map(([, c]) => c.image).filter(Boolean), [photo]);
 });
 
@@ -265,17 +265,17 @@ test(".swhd memproses foto dari tautan umum dan menolak yang di atas 100 MB", as
   const photo = await newPhoto();
   respond = (url) => (url === PUBLIC ? { body: photo, headers: { "content-type": "image/jpeg" } } : null);
   const sock = fakeSock();
-  await run("plugins/media/image-enhancer.js", "swhd", fakeMsg(), { sock, input: PUBLIC });
+  await run("plugins/media/hd.js", "swhd", fakeMsg(), { sock, input: PUBLIC });
   assert.ok(sock.did("sendMessage").some(([, c]) => c.document), "foto HD tidak terkirim");
 
   respond = (url) => (url === PUBLIC ? { body: Buffer.alloc(101 * 1024 * 1024), headers: { "content-type": "image/jpeg" } } : null);
-  assert.match(await run("plugins/media/image-enhancer.js", "swhd", fakeMsg(), { input: PUBLIC }), /melebihi batas 100 MB/);
+  assert.match(await run("plugins/media/hd.js", "swhd", fakeMsg(), { input: PUBLIC }), /melebihi batas 100 MB/);
 });
 
 test(".remini memperbesar foto sendiri dan tidak mengunggahnya ke tempat umum", async () => {
   const photo = await newPhoto();
   const sock = fakeSock();
-  await run("plugins/media/image-enhancer.js", "remini", fakeMsg({ quoted: { mimetype: "image/jpeg", download: async () => photo } }), { sock });
+  await run("plugins/media/hd.js", "remini", fakeMsg({ quoted: { mimetype: "image/jpeg", download: async () => photo } }), { sock });
   assert.ok(!requested.some((url) => url.includes("catbox")), "foto diunggah ke catbox");
   const { width } = await sharp(sock.did("sendMessage").map(([, c]) => c.image).find(Boolean)).metadata();
   assert.equal(width, 80);
@@ -361,7 +361,7 @@ test("anti-link membiarkan tautan grup sendiri dan menghapus tautan grup lain se
   updateGroupSettings(chat, "whitelist", 1);
   updateGroupSettings(chat, "antilink", 1);
   const handler = await newHandler();
-  handler.plugins.set("antilink", await plugin("plugins/admin/automation.js", "antilink"));
+  handler.plugins.set("antilink", await plugin("plugins/admin/anti.js", "antilink"));
   const deletions = async (link) => {
     const sock = fakeSock({ groupInviteCode: async () => "KODEGRUP" });
     await handler._handleIncomingMessage(sock, incoming({ conversation: `https://chat.whatsapp.com/${link}` }, { sender: USER, key: { remoteJid: chat } }));
@@ -376,7 +376,7 @@ async function antiKudetaRemovals(event) {
   getGroupSettings(GROUP);
   updateGroupSettings(GROUP, "antikudeta", 1);
   const sock = fakeSock();
-  await (await plugin("plugins/admin/automation.js", "antikudeta")).attach(sock);
+  await (await plugin("plugins/admin/anti.js", "antikudeta")).attach(sock);
   sock.ev.emit("group-participants.update", { id: GROUP, participants: [{ id: "620000000020@s.whatsapp.net" }], action: "remove", ...event });
   await settle();
   return sock.did("groupParticipantsUpdate").filter(([, , action]) => action === "remove").map(([, targets]) => targets[0]);
@@ -402,7 +402,7 @@ test(".kickall tidak mengeluarkan owner, bot, dan admin", async () => {
       ],
     }),
   });
-  await run("plugins/admin/moderation.js", "kickall", fakeMsg({ isAdmin: true }), { sock });
+  await run("plugins/admin/kick.js", "kickall", fakeMsg({ isAdmin: true }), { sock });
   assert.deepEqual(sock.did("groupParticipantsUpdate"), [[GROUP, ["60000000000060@lid"], "remove"]]);
 });
 
@@ -411,7 +411,7 @@ test(".kick menolak owner yang nomornya disamarkan WhatsApp (LID)", async () => 
   const sock = fakeSock({
     groupMetadata: async () => ({ subject: "Grup Uji", participants: [{ id: "91000000000091@lid", phoneNumber: `${OWNER}@s.whatsapp.net`, admin: null }] }),
   });
-  await run("plugins/admin/moderation.js", "kick", fakeMsg({ from, isAdmin: true, mentionedJid: ["91000000000091@lid"] }), { sock });
+  await run("plugins/admin/kick.js", "kick", fakeMsg({ from, isAdmin: true, mentionedJid: ["91000000000091@lid"] }), { sock });
   assert.deepEqual(sock.did("groupParticipantsUpdate"), []);
 });
 
@@ -422,7 +422,7 @@ test("pengingat tidak hilang saat gagal terkirim", async (t) => {
     t.mock.timers.tick(10_000);
     for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   };
-  const remind = await plugin("plugins/tools/assistant.js", "remind");
+  const remind = await plugin("plugins/tools/remind.js", "remind");
   const due = (chatJid) => addReminder({ chatJid, userJid: USER, message: "minum obat", dueAt: Date.now() - 1000 });
   let online = false;
   let sent = 0;
@@ -458,7 +458,7 @@ test("pengingat tidak hilang saat gagal terkirim", async (t) => {
 
 test("pengingat berulang di bawah 1 jam dan pengingat ke-11 ditolak", async () => {
   const chat = "120363000000000003@g.us";
-  const remind = (input, extra) => run("plugins/tools/assistant.js", "remind", fakeMsg({ from: chat, ...extra }), { input });
+  const remind = (input, extra) => run("plugins/tools/remind.js", "remind", fakeMsg({ from: chat, ...extra }), { input });
   await remind("tiap 59 menit spam");
   assert.equal(listReminders(chat).length, 0);
   for (let i = 0; i < 11; i++) await remind("tiap 1 jam minum");
@@ -470,7 +470,7 @@ test("pengingat berulang di bawah 1 jam dan pengingat ke-11 ditolak", async () =
 test("catatan dan pengingat hanya bisa diubah pembuatnya, admin, atau owner", async () => {
   const chat = "120363000000000006@g.us";
   const other = { sender: "620000000002@s.whatsapp.net" };
-  const act = (cmd, input, extra) => run("plugins/tools/assistant.js", cmd, fakeMsg({ from: chat, ...extra }), { input });
+  const act = (cmd, input, extra) => run(`plugins/tools/${cmd}.js`, cmd, fakeMsg({ from: chat, ...extra }), { input });
   const { getNote } = await load("src/database.js");
 
   await act("note", "save aturan asli");
@@ -547,9 +547,9 @@ test(".setnamebot dan .owner add tersimpan tanpa mengubah kode bot", async () =>
   fs.writeFileSync("src/config.js", code);
   const handler = await newHandler();
   await handler.initGlobalSettings();
-  const { setnamebotPlugin } = await load("plugins/owner/system.js");
+  const { setnamebotPlugin } = await load("plugins/owner/setnamebot.js");
   await setnamebotPlugin.exec(fakeMsg({ isOwner: true }), { sock: fakeSock(), handler, command: "setnamebot", args: ["Mawar"], query: "Mawar", text: "Mawar" });
-  await run("plugins/owner/system.js", "owner", fakeMsg({ isOwner: true }), { handler, input: "add 620000000077" });
+  await run("plugins/owner/owner.js", "owner", fakeMsg({ isOwner: true }), { handler, input: "add 620000000077" });
   assert.equal(fs.readFileSync("src/config.js", "utf8"), code);
 
   // Bot dinyalakan ulang.
@@ -563,7 +563,7 @@ test(".owner del tidak mengaku berhasil untuk nomor yang tertulis di .env", asyn
   t.after(() => delete process.env.OWNER_NUMBERS);
   process.env.OWNER_NUMBERS = "620000000088";
   const handler = await newHandler();
-  const reply = await run("plugins/owner/system.js", "owner", fakeMsg({ isOwner: true, sender: `${OWNER}@s.whatsapp.net` }), { handler, input: "del 620000000088" });
+  const reply = await run("plugins/owner/owner.js", "owner", fakeMsg({ isOwner: true, sender: `${OWNER}@s.whatsapp.net` }), { handler, input: "del 620000000088" });
   assert.match(reply, /OWNER_NUMBERS/);
   assert.doesNotMatch(reply, /dicabut/i);
 });
@@ -592,7 +592,7 @@ test(".update batal memulai ulang bila pemasangan paket gagal", async (t) => {
     delete globalThis.__celInstallPending;
   });
   const sock = fakeSock();
-  const update = () => run("plugins/owner/system.js", "update", fakeMsg({ isOwner: true }), { sock });
+  const update = () => run("plugins/owner/restart.js", "update", fakeMsg({ isOwner: true }), { sock });
   await update();
   fake("git", "echo Already up to date.", "echo Already up to date.");
   await update(); // paketnya masih belum terpasang
@@ -603,24 +603,24 @@ test(".update batal memulai ulang bila pemasangan paket gagal", async (t) => {
 
 test(".eval menjalankan kode sekali saja walau kodenya gagal", async () => {
   globalThis.evalRuns = 0;
-  await run("plugins/owner/devtools.js", "eval", fakeMsg({ isOwner: true }), { input: "globalThis.evalRuns++; throw new Error('x')" });
+  await run("plugins/owner/eval.js", "eval", fakeMsg({ isOwner: true }), { input: "globalThis.evalRuns++; throw new Error('x')" });
   assert.equal(globalThis.evalRuns, 1);
-  assert.equal(await run("plugins/owner/devtools.js", "eval", fakeMsg({ isOwner: true }), { input: "return await Promise.resolve(7)" }), "7");
+  assert.equal(await run("plugins/owner/eval.js", "eval", fakeMsg({ isOwner: true }), { input: "return await Promise.resolve(7)" }), "7");
 });
 
 test(".sablacklist ditolak untuk admin grup yang bukan owner", async () => {
-  assert.match(await run("plugins/owner/access.js", "sablacklist", fakeMsg({ isAdmin: true }), { input: "list" }), /khusus untuk Owner/);
+  assert.match(await run("plugins/owner/sablacklist.js", "sablacklist", fakeMsg({ isAdmin: true }), { input: "list" }), /khusus untuk Owner/);
 });
 
 test(".wl add menyimpan grup yang belum pernah dikenal bot", async () => {
   const jid = "120363000000000004@g.us";
-  await run("plugins/owner/access.js", "wl", fakeMsg({ isOwner: true }), { input: `add ${jid}` });
+  await run("plugins/owner/whitelist.js", "wl", fakeMsg({ isOwner: true }), { input: `add ${jid}` });
   assert.ok(getWhitelistedGroups().some((g) => g.jid === jid));
 });
 
 test(".welcome on memberi tahu bila sambutan belum akan terkirim", async () => {
   const chat = "120363000000000005@g.us";
-  const turnOn = () => run("plugins/admin/automation.js", "welcome", fakeMsg({ from: chat, isAdmin: true }), { input: "on" });
+  const turnOn = () => run("plugins/admin/welcome.js", "welcome", fakeMsg({ from: chat, isAdmin: true }), { input: "on" });
   assert.match(await turnOn(), /whitelist/i);
   updateGroupSettings(chat, "whitelist", 1);
   assert.doesNotMatch(await turnOn(), /whitelist/i);
@@ -629,7 +629,7 @@ test(".welcome on memberi tahu bila sambutan belum akan terkirim", async () => {
 test(".bcgc batal bila medianya gagal diunduh", async () => {
   const sock = fakeSock({ groupFetchAllParticipating: async () => ({ [OTHER_GROUP]: { id: OTHER_GROUP, subject: "Lain" } }) });
   const quoted = { id: "FOTO", mimetype: "image/jpeg", message: { imageMessage: { mimetype: "image/jpeg" } } };
-  await run("plugins/owner/broadcast.js", "bcgc", fakeMsg({ isOwner: true, quoted }), { sock, input: "Pengumuman" });
+  await run("plugins/owner/broadcastgc.js", "bcgc", fakeMsg({ isOwner: true, quoted }), { sock, input: "Pengumuman" });
   assert.deepEqual(sock.did("sendMessage").filter(([jid]) => jid === OTHER_GROUP), []);
 });
 
@@ -644,14 +644,14 @@ test(".jajan ke diri sendiri tidak menambah uang", async () => {
   const player = await newPlayer({ noWa: "620000000041@s.whatsapp.net", yen: 5000 });
   (await load("src/rpg/family.js")).createMarriage("620000000041@s.whatsapp.net", "620000000042@s.whatsapp.net");
   const m = fakeMsg({ sender: "620000000041@s.whatsapp.net", mentionedJid: ["620000000041@s.whatsapp.net"] });
-  await run("plugins/rpg/family.js", "jajan", m, { input: "@620000000041 5000" });
+  await run("plugins/rpg/keluarga.js", "jajan", m, { input: "@620000000041 5000" });
   assert.equal((await player()).yen, 5000);
 });
 
 for (const [file, cmd, input] of [
-  ["plugins/rpg/economy.js", "buy", "constructor"],
-  ["plugins/rpg/invest.js", "bisnis", "buka constructor"],
-  ["plugins/rpg/character.js", "use", "constructor"],
+  ["plugins/rpg/market.js", "buy", "constructor"],
+  ["plugins/rpg/bisnis.js", "bisnis", "buka constructor"],
+  ["plugins/rpg/inv.js", "use", "constructor"],
 ]) {
   test(`.${cmd} ${input} tidak mengosongkan uang atau stamina`, async () => {
     const noWa = `6200000000${50 + cmd.length}@s.whatsapp.net`;
@@ -665,7 +665,7 @@ for (const [file, cmd, input] of [
 test("nominal bertitik terbaca utuh dan nominal negatif ditolak", async () => {
   const noWa = "620000000061@s.whatsapp.net";
   const player = await newPlayer({ noWa, yen: 8000, bank: 0 });
-  const deposit = (input) => run("plugins/rpg/economy.js", "deposit", fakeMsg({ sender: noWa }), { input });
+  const deposit = (input) => run("plugins/rpg/deposit.js", "deposit", fakeMsg({ sender: noWa }), { input });
   await deposit("-500");
   await deposit("abc");
   assert.equal((await player()).bank, 0);
@@ -681,7 +681,7 @@ test("batas waktu .kerja yang lama tidak membatalkan tugas berikutnya", async (t
   const noWa = "620000000062@s.whatsapp.net";
   await newPlayer({ noWa, pekerjaan: Object.values(jobs)[0].nama, stamina: 100 });
   const sock = fakeSock();
-  const work = () => run("plugins/rpg/career.js", "kerja", fakeMsg({ sender: noWa }), { sock });
+  const work = () => run("plugins/rpg/kerja.js", "kerja", fakeMsg({ sender: noWa }), { sock });
   await work();
   t.mock.timers.tick(6000);
   await work();
@@ -744,7 +744,7 @@ test(".convert -totxt menolak PDF dan tetap membaca berkas teks", async () => {
 // ---------- Lagu ----------
 test(".song dengan judul berakhiran angka dicari utuh, dan pilihannya tetap berlaku", async () => {
   respond = (url) => (url.includes("action=search") ? { body: { success: true, data: { results: [{ title: "Dammit", artist: "Blink", url: "u" }] } } } : null);
-  const song = (input) => run("plugins/search/media.js", "song", fakeMsg(), { input }).catch(() => {});
+  const song = (input) => run("plugins/search/song.js", "song", fakeMsg(), { input }).catch(() => {});
   await song("Blink 182");
   assert.match(requested[0], /query=Blink%20182/);
   requested = [];
@@ -927,4 +927,23 @@ test(".gpt memulai obrolan baru hanya bila yang lama hilang, dan menolak file se
   const quoted = { mimetype: "application/pdf", msg: {}, download: async () => Buffer.from("isi") };
   assert.match(await gpt("rangkum", { sender, quoted }), /cuma bisa baca foto/);
   assert.equal(asked.length, 4);
+});
+
+test("mengedit bagian perintah gabungan langsung terpakai tanpa restart", async () => {
+  const dir = path.join(TMP, "plugin-uji");
+  const [part, whole] = ["bagian.js", "gabungan.js"].map((name) => path.join(dir, name));
+  const savePart = (result) => fs.writeFileSync(part, `export const bagian = { cmd: ["bagian"], exec: () => ${result} };`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "package.json"), '{ "type": "module" }');
+  savePart(1);
+  fs.writeFileSync(whole, 'import { bagian } from "./bagian.js"; export default { cmd: ["gabungan"], exec: () => bagian.exec() };');
+  const handler = await newHandler();
+  assert.deepEqual(await Promise.all([part, whole].map((loc) => handler._loadPlugin(loc))), [true, true]);
+  assert.deepEqual([...handler.aliases.keys()], ["gabungan"]);
+  assert.equal(handler.aliases.get("gabungan").exec(), 1);
+
+  savePart(2);
+  await settle();
+  await handler._loadPlugin(part);
+  assert.equal(handler.aliases.get("gabungan").exec(), 2);
 });

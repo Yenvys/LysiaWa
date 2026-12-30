@@ -1,0 +1,313 @@
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { res } from "../../src/response.js";
+import { execFileAsync, ffmpegPath, runFfmpeg } from "../../src/lib/ffmpeg.js";
+
+const PRODUCT_CODE = "067003";
+const USER_AGENTS = [
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+];
+
+const pickUA = () => USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const baseHeaders = (ua) => ({
+  "user-agent": ua,
+  accept: "application/json, text/plain, */*",
+  "accept-language": "en-US,en;q=0.9",
+  origin: "https://unblurimage.ai",
+  referer: "https://unblurimage.ai/",
+  "product-serial": "fallback_" + Math.random().toString(36).substring(2, 11),
+  "product-code": PRODUCT_CODE,
+});
+
+async function jsonRequest(url, options) {
+  const response = await fetch(url, options);
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${options?.method || "GET"} -> ${response.status} ${text.slice(0, 300)}`);
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+async function pollJob(jobId, headers) {
+  const url = `https://api.unwatermark.ai/api/web/unblurimage/v2/video-enhancer/get-job/${jobId}`;
+  let delay = 2000;
+  for (let i = 0; i < 30; i++) {
+    const data = await jsonRequest(url, { headers });
+    const r = data?.result;
+    if (r?.status === 1 && r?.output_url?.length) return r;
+    if (r?.status === 2) throw new Error("Job ditolak server AI.");
+    await sleep(delay);
+    delay = Math.min(delay + 500, 4000);
+  }
+  throw new Error("Timeout polling job AI.");
+}
+
+async function enhanceVideoAI(videoBuffer, resolution = "2k") {
+  const ua = pickUA();
+  const headers = baseHeaders(ua);
+
+  const upForm = new FormData();
+  upForm.append("video_file_name", `video_${Date.now()}.mp4`);
+
+  const upRes = await jsonRequest("https://api.unwatermark.ai/api/web/common/upload/video", {
+    method: "POST",
+    headers,
+    body: upForm,
+  });
+
+  const uploadUrl = upRes?.result?.url;
+  if (!uploadUrl) throw new Error("Gagal mendapatkan storage upload URL.");
+
+  const putRes = await fetch(uploadUrl, {
+    method: "PUT",
+    headers: { "user-agent": ua, "content-type": "video/mp4", referer: "https://unblurimage.ai/" },
+    body: videoBuffer,
+  });
+  if (!putRes.ok) throw new Error(`Upload video gagal: ${putRes.status}`);
+
+  const targetRes = resolution === "4k" ? "2k" : resolution;
+  const jobForm = new FormData();
+  jobForm.append("original_video_url", uploadUrl.split("?")[0]);
+  jobForm.append("resolution", targetRes);
+  jobForm.append("is_preview", "false");
+
+  const jobRes = await jsonRequest("https://api.unwatermark.ai/api/web/unblurimage/v2/video-enhancer/create-job", {
+    method: "POST",
+    headers,
+    body: jobForm,
+  });
+
+  if (jobRes?.code !== 100000 && !jobRes?.result?.job_id) {
+    throw new Error(`AI Job Gagal: ${jobRes?.message?.id || jobRes?.message?.en || "Unknown error"}`);
+  }
+
+  const done = await pollJob(jobRes.result.job_id, headers);
+  const outUrl = done?.output_url?.[0];
+  if (!outUrl) throw new Error("URL output AI tidak ditemukan.");
+
+  const outRes = await fetch(outUrl, { headers: { "user-agent": ua } });
+  return {
+    buffer: Buffer.from(await outRes.arrayBuffer()),
+    originalRes: "Auto",
+    targetRes: targetRes.toUpperCase(),
+    duration: "Auto",
+    resolution: targetRes.toUpperCase(),
+    engine: "V2 Ultra HD (Cloud AI)",
+  };
+}
+
+async function getVideoInfo(filePath) {
+  try {
+    const resInfo = await execFileAsync(ffmpegPath, ["-i", filePath]).catch((err) => err);
+    const text = (resInfo.stderr || "") + (resInfo.stdout || "");
+    const durMatch = text.match(/Duration:\s*(\d+):(\d+):([\d\.]+)/);
+    const duration = durMatch
+      ? parseInt(durMatch[1]) * 3600 + parseInt(durMatch[2]) * 60 + parseFloat(durMatch[3])
+      : null;
+    const resMatch = text.match(/Video:.*?,\s*(\d{2,5})x(\d{2,5})/);
+    return {
+      width: resMatch ? parseInt(resMatch[1]) : null,
+      height: resMatch ? parseInt(resMatch[2]) : null,
+      duration,
+    };
+  } catch {
+    return { width: null, height: null, duration: null };
+  }
+}
+
+async function enhanceVideoLocal(videoBuffer, resolution = "2k") {
+  const tmpId = crypto.randomBytes(6).toString("hex");
+  const inputPath = path.join(os.tmpdir(), `hdvid_in_${tmpId}.mp4`);
+  const outputPath = path.join(os.tmpdir(), `hdvid_out_${tmpId}.mp4`);
+
+  await fsp.writeFile(inputPath, videoBuffer);
+
+  try {
+    const info = await getVideoInfo(inputPath);
+    const origWidth = info.width || 640;
+    const origHeight = info.height || 360;
+    const duration = info.duration || 0;
+
+    if (duration > 180) throw new Error("Durasi video terlalu panjang (maksimal 3 menit).");
+
+    const scaleFactor = resolution === "4k" ? 4 : resolution === "2k" ? 2.5 : 2;
+    const targetMax = resolution === "4k" ? 3840 : resolution === "2k" ? 2560 : 1920;
+
+    let targetW = Math.round(origWidth * scaleFactor);
+    let targetH = Math.round(origHeight * scaleFactor);
+
+    const maxSide = Math.max(targetW, targetH);
+    if (maxSide > targetMax) {
+      const ratio = targetMax / maxSide;
+      targetW = Math.round(targetW * ratio);
+      targetH = Math.round(targetH * ratio);
+    }
+
+    targetW = Math.max(2, Math.round(targetW / 2) * 2);
+    targetH = Math.max(2, Math.round(targetH / 2) * 2);
+
+    const filterComplex = [
+      `scale=${targetW}:${targetH}:flags=lanczos`,
+      "unsharp=5:5:0.8:5:5:0.0",
+      "eq=contrast=1.05:saturation=1.05:brightness=0.01",
+      "hqdn3d=1.5:1.5:4:4",
+    ].join(",");
+
+    const ffmpegArgs = [
+      "-y", "-i", inputPath, "-vf", filterComplex,
+      "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+      "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+      "-movflags", "+faststart", outputPath,
+    ];
+
+    await runFfmpeg(ffmpegArgs, { timeout: 600000 });
+    const outputBuffer = await fsp.readFile(outputPath);
+
+    return {
+      buffer: outputBuffer,
+      originalRes: `${origWidth}x${origHeight}`,
+      targetRes: `${targetW}x${targetH}`,
+      duration: `${duration ? duration.toFixed(1) + " detik" : "N/A"}`,
+      resolution: resolution.toUpperCase(),
+      engine: "V2 Ultra HD (FFmpeg Lanczos)",
+    };
+  } finally {
+    await fsp.unlink(inputPath).catch(() => {});
+    await fsp.unlink(outputPath).catch(() => {});
+  }
+}
+
+async function enhanceVideoFast(videoBuffer) {
+  const inputId = crypto.randomUUID();
+  const inputPath = path.join(os.tmpdir(), `hdvid_fast_in_${inputId}.mp4`);
+  const outputPath = path.join(os.tmpdir(), `hdvid_fast_out_${inputId}.mp4`);
+
+  await fsp.writeFile(inputPath, videoBuffer);
+
+  try {
+    const ffmpegArgs = [
+      "-y", "-i", inputPath,
+      "-vf", "scale=w=min(1280\\,iw*1.5):h=-2:flags=bicubic,unsharp=5:5:0.8:5:5:0.0",
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+      "-c:a", "copy", outputPath,
+    ];
+
+    await runFfmpeg(ffmpegArgs, { timeout: 120000 });
+    const outputBuffer = await fsp.readFile(outputPath);
+
+    return { buffer: outputBuffer, engine: "V1 Fast HD Enhancer", resolution: "HD 720p/1080p" };
+  } finally {
+    await fsp.unlink(inputPath).catch(() => {});
+    await fsp.unlink(outputPath).catch(() => {});
+  }
+}
+
+export const hdvid = {
+  cmd: ["hdvid", "enhancevid", "hdvideo"],
+  category: "media",
+  desc: "Meningkatkan resolusi serta kejernihan video (v1 / v2)",
+  exec: async (m, { sock, args, command }) => {
+    const q = m.quoted || m;
+    const mime = (q.msg || q).mimetype || "";
+
+    if (!/video/.test(mime)) {
+      return m.reply(
+        `🎬 *HD VIDEO ENHANCER (v1 / v2)*\n\n` +
+        `Kirim atau reply video dengan opsi engine:\n` +
+        `> • *${m.prefix + command} v1* (Fast HD Enhancer - Proses Cepat)\n` +
+        `> • *${m.prefix + command} v2* (Ultra HD 2K/4K - Kualitas Maksimal)\n\n` +
+        `*Contoh:* Balas video dengan \`${m.prefix + command} v1\``
+      );
+    }
+
+    const inputParam = args.join(" ").toLowerCase();
+    const isV2 = /v2|2|ultra|4k|2k/.test(inputParam);
+    const isV1 = /v1|1|fast|cepat/.test(inputParam);
+
+    if (!isV1 && !isV2) {
+      return m.reply(
+        `🎬 *PILIHAN VERSI HD VIDEO*\n\n` +
+        `Silakan tentukan versi engine yang ingin digunakan:\n\n` +
+        `1️⃣ *V1 (Fast HD)*\n` +
+        `   Ketik: \`${m.prefix + command} v1\`\n` +
+        `   _Proses cepat, optimal untuk video durasi sedang._\n\n` +
+        `2️⃣ *V2 (Ultra HD 2K/4K)*\n` +
+        `   Ketik: \`${m.prefix + command} v2\`\n` +
+        `   _Filter ketajaman multi-pass dengan resolusi hingga 2K/4K._\n\n` +
+        `_Balas video kembali dengan pilihan di atas._`
+      );
+    }
+
+    await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+
+    const selectedEngineName = isV2 ? "V2 (Ultra HD)" : "V1 (Fast HD)";
+    const sentLoading = await sock.sendMessage(
+      m.from,
+      { text: `_Mengunduh video dan memproses via *${selectedEngineName}*..._` },
+      { quoted: m }
+    );
+
+    try {
+      const mediaBuffer = await q.download();
+      if (!mediaBuffer?.length) {
+        return sock.sendMessage(m.from, {
+          text: "_Gagal mengunduh berkas video, silakan kirim ulang._",
+          edit: sentLoading.key,
+        });
+      }
+
+      let result;
+      if (isV2) {
+        const resolution = inputParam.includes("4k") ? "4k" : "2k";
+        if (inputParam.includes("ai")) {
+          try {
+            result = await enhanceVideoAI(mediaBuffer, resolution);
+          } catch {
+            result = await enhanceVideoLocal(mediaBuffer, resolution);
+          }
+        } else {
+          result = await enhanceVideoLocal(mediaBuffer, resolution);
+        }
+      } else {
+        try {
+          result = await enhanceVideoFast(mediaBuffer);
+        } catch (errFast) {
+          console.warn("[HDVID] V1 gagal, fallback ke V2 local:", errFast.message);
+          result = await enhanceVideoLocal(mediaBuffer, "2k");
+        }
+      }
+
+      if (!result?.buffer) throw new Error("Output video kosong.");
+
+      await sock.sendMessage(
+        m.from,
+        {
+          video: result.buffer,
+          caption:
+            `*VIDEO UPSCALED [ ${result.resolution || "HD"} ]*\n\n` +
+            (result.originalRes ? `> *Resolusi:* ${result.originalRes} ➔ ${result.targetRes}\n` : "") +
+            (result.duration ? `> *Durasi:* ${result.duration}\n` : "") +
+            `> *Engine:* ${result.engine}\n\n` +
+            `_Video berhasil ditingkatkan kualitasnya._`,
+          mimetype: "video/mp4",
+        },
+        { quoted: m }
+      );
+
+      await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+      return await sock.sendMessage(m.from, { delete: sentLoading.key }).catch(() => {});
+    } catch (e) {
+      console.error("[HDVID ERROR]", e);
+      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+      return sock.sendMessage(m.from, { text: res.error(`Upscale Error: ${e.message || e}`), edit: sentLoading.key });
+    }
+  },
+};
