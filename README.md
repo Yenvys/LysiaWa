@@ -6,7 +6,7 @@ Lysia adalah bot WhatsApp multi-fitur berbasis Node.js (ESM) menggunakan **Baile
 
 | Kategori | Fitur |
 |----------|-------|
-| **AI** | Google Gemini (`.gemini`), Claude AI (`.claude`), AI Router (`.airoute`), Web/Text Summarizer (`.summarize`) |
+| **AI** | Gemini & ChatGPT tanpa API key (`.gemini`, `.gpt`), Chat AI via API (`.chat`), Claude AI (`.claude`), AI Router (`.airoute`), Web/Text Summarizer (`.summarize`) |
 | **Downloader** | YouTube (`ytdl` & `play` dengan `yt-dlp` + `yt-search` + fallback), Auto-Downloader (`autodl`), TikTok, Instagram, Threads, Facebook, Twitter/X, MediaFire, Pixeldrain, Krakenfiles, Mp4Upload |
 | **Search** | Google News, Google Image, Google Scholar, Google Lens, Wikipedia, Pinterest, Spotify, Apple Music, Sticker.ly, iQIYI, WeTV, LK21, Loklok |
 | **Grup** | Direktori Web (`.webgc`), Revoke Link (`.revoke`), Autoclose, Antilink, Antidelete, Antiraid, Welcome & Goodbye, Leaderboard, Mute/Unmute |
@@ -79,7 +79,7 @@ Saat bot aktif, halaman direktori web otomatis berjalan di `http://localhost:300
 ```
 ├── main.js              # Entry point, watchdog socket & inisialisasi web server
 ├── plugins/             # Semua command/fitur bot
-│   ├── ai/              # AI Router, Claude, Gemini, Summarize
+│   ├── ai/              # AI Router, Chat, ChatGPT, Claude, Gemini, Summarize
 │   ├── downloader/      # YouTube, AutoDL, Sosmed & Filehost
 │   ├── general/         # Menu (Lysia Menu), info, ping
 │   ├── group/           # Moderasi, revoke link, webgc, automasi & profil grup

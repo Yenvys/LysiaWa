@@ -805,3 +805,126 @@ for (const [file, cmd, choice] of [
     assert.equal(await startsDownload({ text: choice }), true);
   });
 }
+
+// ---------- .gemini ----------
+const geminiPiece = (text, id = "1") => {
+  const inner = JSON.stringify([null, [`c_${id}`, `r_${id}`], null, null, [[`rc_${id}`, [text]]]]);
+  return `99\n${JSON.stringify([["wrb.fr", null, inner]])}\n`;
+};
+const geminiRefused = `)]}'\n\n202\n${JSON.stringify([["wrb.fr", null, null, null, null, [13, null, [["BardErrorInfo", [1097]]]]]])}\n`;
+
+// Mencatat isi setiap pertanyaan yang sampai ke Gemini; answers dipakai berurutan.
+function fakeGemini(t, answers) {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url, { body }) => {
+    if (url.includes("batchexecute")) return new Response("", { headers: { "set-cookie": "NID=uji; path=/" } });
+    if (url.includes("content-push")) return new Response("/id-berkas");
+    asked.push(JSON.parse(JSON.parse(body.get("f.req"))[1]));
+    return new Response(answers.shift());
+  });
+  return asked;
+}
+const gemini = (input, extra) => run("plugins/ai/gemini.js", "gemini", fakeMsg(extra), { input });
+
+test(".gemini melanjutkan obrolan orang yang sama saja, dan reset memulai dari awal", async (t) => {
+  const asked = fakeGemini(t, [geminiPiece("Hal") + geminiPiece("Halo **Budi**"), ...Array(3).fill(geminiPiece("ok"))]);
+  assert.match(await gemini("-i kayak bajak laut | nama gw Budi"), /Halo \*Budi\*$/);
+  await gemini("siapa gw?");
+  await gemini("siapa gw?", { sender: "620000000003@s.whatsapp.net" });
+  await gemini("reset");
+  await gemini("siapa gw?");
+
+  assert.equal(asked[0].length, 42);
+  assert.equal(asked[0][0][0], "nama gw Budi");
+  assert.match(asked[0][24][2], /kayak bajak laut$/);
+  assert.deepEqual(asked[1][2], ["c_1", "r_1", "rc_1"]);
+  assert.match(asked[1][24][2], /kayak bajak laut$/);
+  for (const fresh of [asked[2], asked[3]]) {
+    assert.equal(fresh[2][0], "");
+    assert.doesNotMatch(fresh[24][2], /bajak laut/);
+  }
+});
+
+test(".gemini mengirim file yang dibalas dan mengingatnya di pertanyaan berikutnya", async (t) => {
+  const asked = fakeGemini(t, [geminiPiece("4821"), geminiPiece("Sari")]);
+  const quoted = { mimetype: "application/pdf", msg: { fileName: "laporan.pdf" }, download: async () => Buffer.from("isi") };
+  const sender = "620000000004@s.whatsapp.net";
+  await gemini("", { sender, quoted });
+  await gemini("siapa manajernya?", { sender });
+  assert.equal(asked[0][0][0], "Jelaskan isi kiriman ini.");
+  for (const request of asked) assert.deepEqual(request[0][3], [[["/id-berkas", 3, null, "application/pdf"], "laporan.pdf"]]);
+});
+
+test(".gemini memulai obrolan baru bila yang lama ditolak Google, dan menyebut kode penolakannya", async (t) => {
+  const asked = fakeGemini(t, [geminiPiece("satu"), geminiRefused, geminiPiece("dua"), geminiRefused, geminiRefused]);
+  const sender = "620000000005@s.whatsapp.net";
+  await gemini("halo", { sender });
+  assert.match(await gemini("lanjut", { sender }), /dua\n\n> Obrolan sebelumnya .* dimulai dari awal/);
+  assert.equal(asked[2][2][0], "");
+  assert.match(await gemini("lagi", { sender }), /kode 1097/);
+});
+
+test("jawaban Gemini diubah ke format WhatsApp tanpa merusak kode", async () => {
+  const { markdownToWhatsApp } = await load("src/lib/webChat.js");
+  for (const [markdown, expected] of [
+    ["**tebal** dan *miring*", "*tebal* dan _miring_"],
+    ["***dua-duanya***", "*_dua-duanya_*"],
+    ["**malas (*lazy*)** itu", "*malas (_lazy_)* itu"],
+    ["## Judul **penting**", "*Judul penting*"],
+    ["*   **Satu:** isi\n    * dua", "- *Satu:* isi\n    - dua"],
+    ["2*3*4 = 24, 5 * 6 * 7", "2*3*4 = 24, 5 * 6 * 7"],
+    ["pakai `a ** b ** c`", "pakai `a ** b ** c`"],
+    ["[Tokio](https://tokio.rs)", "Tokio (https://tokio.rs)"],
+    ["satu\n\n---\n\ndua", "satu\n\ndua"],
+    ["kucing\n\nhttp://googleusercontent.com/lmdx_content/AbC\n\nlagi?", "kucing\n\nlagi?"],
+    ["```c\n*p = *q;\n\n\n# c\n```\nok", "```\n*p = *q;\n\n\n# c\n```\nok"],
+    ["Namanya **Paijo**[cite: 1], umurnya 3.", "Namanya *Paijo*, umurnya 3."],
+  ]) {
+    assert.equal(markdownToWhatsApp(markdown), expected, markdown);
+  }
+});
+
+// ---------- .gpt ----------
+// Bentuk aslinya: awal teks datang bersama pesannya, sisanya sebagai tambalan.
+const gptStream = (...pieces) =>
+  [
+    { v: { message: { id: "tanya", author: { role: "user" }, recipient: "all", content: { content_type: "text", parts: ["bukan jawaban"] } }, conversation_id: "obrolan" } },
+    { v: { message: { id: "jawab", author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: [pieces[0]] } }, conversation_id: "obrolan" } },
+    ...pieces.slice(1).map((v) => ({ v: [{ p: "/message/content/parts/0", o: "append", v }, { p: "/message/metadata/x", o: "append", v: "bukan jawaban" }] })),
+  ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n";
+
+function fakeGpt(t, answers) {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url, { body }) => {
+    if (url.endsWith("/chat-requirements/prepare")) return Response.json({ proofofwork: { required: true, seed: "0.1", difficulty: "0fffff" } });
+    if (!url.endsWith("/f/conversation")) return Response.json({ token: "uji" });
+    asked.push(JSON.parse(body));
+    const answer = answers.shift();
+    return typeof answer === "number" ? new Response("{}", { status: answer }) : new Response(answer);
+  });
+  return asked;
+}
+const gpt = (input, extra) => run("plugins/ai/chatgpt.js", "gpt", fakeMsg(extra), { input });
+
+test(".gpt menampilkan jawaban utuh tanpa tanda sumber, lalu melanjutkan obrolannya", async (t) => {
+  const asked = fakeGpt(t, [gptStream("Halo", ", **Budi**!", ' <Cite refs={["turn1news1"]}/>'), gptStream("ok")]);
+  assert.match(await gpt("-i kayak bajak laut | nama gw Budi"), /\n\nHalo, \*Budi\*!$/);
+  await gpt("-s siapa gw?");
+  assert.match(asked[0].messages[0].content.parts[0], /kayak bajak laut\]\n\nPesan user: nama gw Budi$/);
+  assert.equal(asked[0].force_use_search, undefined);
+  assert.deepEqual([asked[1].conversation_id, asked[1].parent_message_id], ["obrolan", "jawab"]);
+  assert.equal(asked[1].messages[0].content.parts[0], "siapa gw?");
+  assert.equal(asked[1].force_use_search, true);
+});
+
+test(".gpt memulai obrolan baru hanya bila yang lama hilang, dan menolak file selain foto", async (t) => {
+  const asked = fakeGpt(t, [gptStream("satu"), 404, gptStream("dua"), 429]);
+  const sender = "620000000006@s.whatsapp.net";
+  await gpt("halo", { sender });
+  assert.match(await gpt("lanjut", { sender }), /dua\n\n> Obrolan sebelumnya .* dimulai dari awal/);
+  assert.equal(asked[2].conversation_id, undefined);
+  assert.match(await gpt("lagi", { sender }), /Batas pemakaian/);
+  const quoted = { mimetype: "application/pdf", msg: {}, download: async () => Buffer.from("isi") };
+  assert.match(await gpt("rangkum", { sender, quoted }), /cuma bisa baca foto/);
+  assert.equal(asked.length, 4);
+});
