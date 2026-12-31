@@ -947,3 +947,109 @@ test("mengedit bagian perintah gabungan langsung terpakai tanpa restart", async 
   await handler._loadPlugin(part);
   assert.equal(handler.aliases.get("gabungan").exec(), 2);
 });
+
+// ---------- .inspect, .robloxstalk, dan game baru ----------
+test(".inspect memanggil info grup/saluran Baileys sesuai tautan tanpa API eksternal", async () => {
+  const sock = fakeSock({
+    groupGetInviteInfo: async (code) => ({
+      id: "120363000@g.us",
+      subject: `Grup ${code}`,
+      owner: USER,
+      size: 12,
+      creation: 1700000000,
+      desc: "Deskripsi grup",
+    }),
+    newsletterMetadata: async (type, key) => ({
+      id: `${key}@newsletter`,
+      name: `Saluran ${type}`,
+      subscribers: 99,
+      verification: "UNVERIFIED",
+      state: "ACTIVE",
+    }),
+  });
+
+  await run("plugins/tools/inspect.js", "inspect", fakeMsg(), {
+    sock,
+    input: "https://chat.whatsapp.com/ABC123",
+  });
+  assert.match(sock.did("sendMessage").at(-1)[1].text, /Grup ABC123/);
+
+  const replyCh = await run("plugins/tools/inspect.js", "inspect", fakeMsg(), {
+    sock,
+    input: "https://whatsapp.com/channel/CH999",
+  });
+  assert.match(replyCh, /Saluran invite/);
+});
+
+test(".robloxstalk mengambil profil resmi Roblox melalui API publik", async () => {
+  respond = (url) => {
+    if (url.includes("users.roblox.com/v1/users/search")) {
+      return { body: { data: [{ id: 123, name: "Linkmon99", hasVerifiedBadge: true }] } };
+    }
+    if (url.includes("users.roblox.com/v1/users/123")) {
+      return { body: { id: 123, name: "Linkmon99", displayName: "Linkmon", created: "2020-01-01T00:00:00Z", description: "Halo" } };
+    }
+    if (url.includes("thumbnails.roblox.com")) {
+      return { body: { data: [{ imageUrl: "https://tr.rbxcdn.com/avatar.png" }] } };
+    }
+    if (url.includes("/count")) return { body: { count: 42 } };
+    if (url.includes("presence.roblox.com")) {
+      return { body: { userPresences: [{ userPresenceType: 1, lastLocation: "Website" }] } };
+    }
+    return { body: { data: [] } };
+  };
+
+  const sock = fakeSock();
+  await run("plugins/tools/robloxstalk.js", "robloxstalk", fakeMsg(), { sock, input: "Linkmon99" });
+  const sent = sock.did("sendMessage").find((args) => args[1]?.image);
+  assert.ok(sent);
+  assert.equal(sent[1].image.url, "https://tr.rbxcdn.com/avatar.png");
+  assert.match(sent[1].caption, /Linkmon99/);
+  assert.match(sent[1].caption, /Friends:\* 42/);
+});
+
+test(".caklontong, .family100, .suit, .dungeon, dan .fisht berjalan penuh", async () => {
+  const sock = fakeSock();
+
+  // caklontong (quizpack)
+  const cak = await plugin("plugins/games/quizpack.js", "caklontong");
+  await cak.exec(fakeMsg(), { sock });
+  const qMsg = sock.did("sendMessage").at(-1)[1].text;
+  assert.match(qMsg, /CAK LONTONG/);
+  await cak.after(fakeMsg({ body: "nyerah", quoted: { id: "TERKIRIM", sender: BOT } }), { sock });
+  assert.match(sock.did("sendMessage").at(-1)[1].text, /Menyerah!/);
+
+  // family100
+  const f100 = await plugin("plugins/games/family100.js", "family100");
+  await f100.exec(fakeMsg(), { sock });
+  assert.match(sock.did("sendMessage").at(-1)[1].text, /FAMILY 100/);
+  await f100.after(fakeMsg({ body: "nyerah", quoted: { id: "TERKIRIM", sender: BOT } }), { sock });
+  assert.match(sock.did("sendMessage").at(-1)[1].text, /Menyerah!/);
+
+  // suitpvp
+  const p2 = "620000000002@s.whatsapp.net";
+  const suit = await plugin("plugins/games/suitpvp.js", "suit");
+  await suit.exec(fakeMsg({ mentionedJid: [p2] }), { sock, command: "suit" });
+  assert.equal(await suit.before(fakeMsg({ sender: p2, body: "gas" }), { sock }), true);
+  assert.equal(await suit.before(fakeMsg({ isGroup: false, from: USER, sender: USER, body: "batu" }), { sock }), true);
+  assert.equal(await suit.before(fakeMsg({ isGroup: false, from: p2, sender: p2, body: "gunting" }), { sock }), true);
+  assert.match(sock.did("sendMessage").at(-1)[1].text, /HASIL SUIT PVP/);
+
+  // dungeon & fisht
+  await new UserRPG({ noWa: USER, level: 5, stamina: 100, yen: 1000 }).save();
+  const dg = await plugin("plugins/games/adventure.js", "dungeon");
+  const mLobby = fakeMsg();
+  await dg.exec(mLobby, { sock });
+  assert.match(mLobby.replies[0], /LOBI DUNGEON/);
+  const mPick = fakeMsg({ body: "1", quoted: { id: "BALASAN", sender: BOT } });
+  await dg.after(mPick, { sock });
+  assert.match(mPick.replies[0], /MEMASUKI/);
+  const mFight = fakeMsg({ body: "serang", quoted: { id: "BALASAN", sender: BOT } });
+  await dg.after(mFight, { sock });
+  assert.match(mFight.replies[0], /KEMENANGAN|KALAH/);
+
+  const fishtReply = await run("plugins/games/fisht.js", "fisht", fakeMsg(), { input: "mancing" });
+  assert.match(fishtReply, /HASIL TANGKAPAN/);
+  const viewReply = await run("plugins/games/fisht.js", "fisht", fakeMsg(), { input: "view" });
+  assert.match(viewReply, /Tangkapan masuk ke tas/);
+});
