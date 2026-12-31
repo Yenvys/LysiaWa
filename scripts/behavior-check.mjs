@@ -1053,3 +1053,52 @@ test(".caklontong, .family100, .suit, .dungeon, dan .fisht berjalan penuh", asyn
   const viewReply = await run("plugins/games/fisht.js", "fisht", fakeMsg(), { input: "view" });
   assert.match(viewReply, /Tangkapan masuk ke tas/);
 });
+
+test(".lens mem-parse hasil visual, exact, harga, dan mendeteksi halaman captcha", async () => {
+  const { parseLensHtml, isChallengePage } = await load("plugins/search/lens.js");
+  const mockHtml = `<!doctype html><html><body>
+    <script>google.ldi = {"dimg_1": "https://encrypted-tbn0.gstatic.com/images?q\\u003dtbn:ANd9GcABC"};</script>
+    <div class="vEWxFf RCxtQc my5z3d">
+      <a class="LBcIee" href="https://tokopedia.com/produk/kucing-oren">
+        <div class="Yt787">Mainan Kucing Bulu Oren</div>
+        <div class="R8BTeb">tokopedia.com</div>
+      </a>
+      <img id="dimg_1" src="data:image/gif;base64,R0lGOD">
+      <div>Rp 45.000</div>
+    </div>
+    <div class="YxbOwd">
+      <a class="ngTNl" href="https://example.com/gambar-asli.jpg"></a>
+      <div class="ZhosBf">Foto kucing oren asli</div>
+      <div class="LbKnXb"><div class="xuPcX">example.com</div></div>
+      <div class="oYQBg"><span>1024 x 768</span></div>
+    </div>
+    <a class="Kg0xqe" href="/search?q=kucing+oren"><div class="I9S4yc">kucing oren</div></a>
+  </body></html>`;
+
+  const parsed = parseLensHtml(mockHtml);
+  assert.equal(parsed.visual_matches.length, 1);
+  assert.equal(parsed.visual_matches[0].title, "Mainan Kucing Bulu Oren");
+  assert.equal(parsed.visual_matches[0].price, "Rp 45.000");
+  assert.equal(parsed.visual_matches[0].thumbnail, "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcABC");
+  assert.equal(parsed.exact_matches[0].size, "1024 x 768");
+  assert.equal(parsed.related_searches[0].title, "kucing oren");
+  assert.equal(isChallengePage("<html>Our systems have detected unusual traffic</html>", ""), "captcha");
+
+  respond = (url) => {
+    if (url.startsWith("https://lens.google.com/v3/upload")) {
+      return { status: 302, headers: { location: "https://www.google.com/search?vsrid=TEST" }, body: "" };
+    }
+    if (url.startsWith("https://www.google.com/search?vsrid=TEST")) {
+      return { status: 200, headers: {}, body: mockHtml };
+    }
+    return null;
+  };
+
+  const reply = await run("plugins/search/lens.js", "lens", fakeMsg({
+    quoted: { mimetype: "image/jpeg", msg: {}, download: async () => sharp({ create: { width: 8, height: 8, channels: 3, background: "#ffffff" } }).jpeg().toBuffer() },
+  }));
+  assert.match(reply, /HASIL GOOGLE LENS/);
+  assert.match(reply, /Mainan Kucing Bulu Oren/);
+  assert.match(reply, /Rp 45\.000/);
+  assert.match(reply, /Foto kucing oren asli/);
+});
